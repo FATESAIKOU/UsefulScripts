@@ -27,11 +27,12 @@
 #   ADMIT_TIMEOUT_SEC  how long to wait in waiting room (default 1200)
 #   MAX_REC_SEC        safety cap on recording length (default 21600 = 6h)
 #   RES_W / RES_H      virtual display size (default 1920 / 1080)
+#   CROP_RECT          screen rectangle w:h:x:y, or off (default 1336:688:292:338)
 set -uo pipefail
 
 usage() {
     echo "usage: $0 <target> <zoomid> <zoompw> <outputmp4>" >&2
-    echo "  <target>: [user@]host[:port]; env: SSH_OPTS REC_NAME TEST_SECS ADMIT_TIMEOUT_SEC MAX_REC_SEC ALONE_SEC GONE_HITS RES_W RES_H" >&2
+    echo "  <target>: [user@]host[:port]; env: SSH_OPTS REC_NAME TEST_SECS ADMIT_TIMEOUT_SEC MAX_REC_SEC ALONE_SEC GONE_HITS RES_W RES_H CROP_RECT" >&2
 }
 
 [[ $# -eq 4 ]] || { usage; exit 2; }
@@ -64,7 +65,20 @@ RES_W="${RES_W:-1920}"
 RES_H="${RES_H:-1080}"
 ALONE_SEC="${ALONE_SEC:-300}"
 GONE_HITS="${GONE_HITS:-3}"
+CROP_RECT="${CROP_RECT:-1336:688:292:338}"
 [[ "$ALONE_SEC" =~ ^[0-9]+$ && "$GONE_HITS" =~ ^[1-9][0-9]*$ ]] || { echo "do_record: ALONE_SEC/GONE_HITS must be integers" >&2; exit 2; }
+if [[ "$CROP_RECT" != off ]]; then
+    if [[ ! "$CROP_RECT" =~ ^([0-9]{1,6}):([0-9]{1,6}):([0-9]{1,6}):([0-9]{1,6})$ ]]; then
+        echo "do_record: CROP_RECT must be w:h:x:y or off" >&2; exit 2
+    fi
+    cw=$((10#${BASH_REMATCH[1]})); ch=$((10#${BASH_REMATCH[2]}))
+    cx=$((10#${BASH_REMATCH[3]})); cy=$((10#${BASH_REMATCH[4]}))
+    if [[ ! "$RES_W" =~ ^[0-9]{1,6}$ || ! "$RES_H" =~ ^[0-9]{1,6}$ ]] ||
+        (( cw == 0 || ch == 0 || cw % 2 || ch % 2 || cx + cw > 10#$RES_W || cy + ch > 10#$RES_H )); then
+        echo "do_record: CROP_RECT requires positive even dimensions within RES_W x RES_H" >&2; exit 2
+    fi
+    CROP_RECT="$cw:$ch:$cx:$cy"
+fi
 
 command -v ssh >/dev/null || { echo "do_record: ssh not found" >&2; exit 2; }
 command -v scp >/dev/null || { echo "do_record: scp not found" >&2; exit 2; }
@@ -113,8 +127,12 @@ RES_W="${RES_W:-1920}"
 RES_H="${RES_H:-1080}"
 ALONE_SEC="${ALONE_SEC:-300}"
 GONE_HITS="${GONE_HITS:-3}"
-CROP_Y=140
-CROP_H=$((RES_H - CROP_Y))
+CROP_RECT="${CROP_RECT:-1336:688:292:338}"
+if [[ "$CROP_RECT" == off ]]; then
+    CROP_W="$RES_W"; CROP_H=$((RES_H - 140)); CROP_X=0; CROP_Y=140
+else
+    IFS=: read -r CROP_W CROP_H CROP_X CROP_Y <<< "$CROP_RECT"
+fi
 export RES_W RES_H
 
 log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >&2; }
@@ -290,7 +308,7 @@ ensure_pulse() {
 }
 start_ffmpeg() {
     DISPLAY=:99 ffmpeg -hide_banner -y -loglevel warning \
-        -video_size ${RES_W}x${CROP_H} -framerate 15 -f x11grab -i :99+0,${CROP_Y} \
+        -video_size ${CROP_W}x${CROP_H} -framerate 15 -f x11grab -i :99+${CROP_X},${CROP_Y} \
         -f pulse -ac 2 -i "$MON" \
         -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p \
         -c:a aac -b:a 128k -movflags +faststart "$OUTMP4" >"$RDIR/ffmpeg.log" 2>&1 &
@@ -546,7 +564,7 @@ shot admitted
 # ---- 6. record ----
 rm -f "$OUTMP4"
 log "recording to $OUTMP4 ..."
-# crop to page area only (y=140): no browser tabs/omnibox/infobar in the mp4.
+# Capture only the configured screen rectangle.
 if ! start_ffmpeg; then
     tail -n 5 "$RDIR/ffmpeg.log" >&2
     log "ffmpeg died at startup — repairing pulseaudio and retrying once ..."
@@ -629,7 +647,7 @@ printf 'ZID_B64=%s\nZPW_B64=%s\nZNAME_B64=%s\n' "$ZID_B64" "$ZPW_B64" "$ZNAME_B6
 echo "do_record: launching remote recorder on $DEST (name=$REC_NAME, detached) ..." >&2
 # shellcheck disable=SC2029
 "${SSH[@]}" -o BatchMode=yes -o ConnectTimeout=15 "$DEST" \
-    "rm -f /tmp/mlprec/run.out; TEST_SECS='$TEST_SECS' ADMIT_TIMEOUT_SEC='$ADMIT_TIMEOUT_SEC' MAX_REC_SEC='$MAX_REC_SEC' ALONE_SEC='$ALONE_SEC' GONE_HITS='$GONE_HITS' RES_W='$RES_W' RES_H='$RES_H' setsid bash /tmp/mlprec/run.sh </dev/null >>/tmp/mlprec/run.out 2>&1 & echo LAUNCHED" \
+    "rm -f /tmp/mlprec/run.out; TEST_SECS='$TEST_SECS' ADMIT_TIMEOUT_SEC='$ADMIT_TIMEOUT_SEC' MAX_REC_SEC='$MAX_REC_SEC' ALONE_SEC='$ALONE_SEC' GONE_HITS='$GONE_HITS' RES_W='$RES_W' RES_H='$RES_H' CROP_RECT='$CROP_RECT' setsid bash /tmp/mlprec/run.sh </dev/null >>/tmp/mlprec/run.out 2>&1 & echo LAUNCHED" \
     || { echo "do_record: remote launch failed" >&2; exit 1; }
 
 WAIT_BUDGET=$(( ADMIT_TIMEOUT_SEC + 300 ))
