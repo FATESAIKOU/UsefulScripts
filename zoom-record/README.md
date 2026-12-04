@@ -28,7 +28,7 @@ SSH_OPTS="-i ~/.ssh/key" do_record.sh ubuntu@1.2.3.4 ...               # 任意�
 |---|---|---|
 | `REC_NAME` | `rec-<host>` | 會議中顯示名稱 |
 | `TEST_SECS` | `0` | `>0` 時最多錄 N 秒（走跟正式錄影**同一個**停止迴圈，只是上限較短）；`0`＝錄到散會 |
-| `ALONE_SEC` | `300` | 曾經有別人在場之後，只剩 bot 自己持續這麼久就停 |
+| `ALONE_SEC` | `300` | 只剩 bot 自己持續這麼久就停（從入會就開始算）。提早入會時設成「提早的時間＋寬限」，例如提早 10 分鐘入會、寬限 5 分鐘 → `900` |
 | `GONE_HITS` | `3` | 連續幾次（每 5 秒一次）讀不到會議畫面就停 |
 | `ADMIT_TIMEOUT_SEC` | `1200` | 等候室等待上限 |
 | `MAX_REC_SEC` | `21600` | 錄影安全上限（6h） |
@@ -45,12 +45,13 @@ SSH_OPTS="-i ~/.ssh/key" do_record.sh ubuntu@1.2.3.4 ...               # 任意�
 - 入會狀態用截圖＋OCR 判斷（等候室／入會中／已結束／無效連結）。
 - 散會判定（錄影中）直接讀網頁（Chrome DevTools 協定，port 9222 只開在 worker 本機），
   每 5 秒讀一次 footer 的 Leave 按鈕和參加人數，交給 `decide_stop`（純函式）決定：
-  - **正常結束（exit 0）**：只剩 bot 自己持續 `ALONE_SEC`（要先看過別人在場，
-    所以提早入會等人不會被停）、會議畫面連續 `GONE_HITS` 次不見（主持人散會／被移出／離開）、
-    瀏覽器視窗消失 15 秒、達到 `MAX_REC_SEC`（或 `TEST_SECS`）。
-  - **提早停止（FATAL、exit 1）**：ffmpeg 中途結束、音訊 120 秒歸零。
+  - **正常結束（exit 0）**：只剩 bot 自己持續 `ALONE_SEC`、會議畫面連續 `GONE_HITS` 次不見
+    （主持人散會／被移出／離開）、瀏覽器視窗消失 15 秒、達到 `MAX_REC_SEC`（或 `TEST_SECS`）。
+  - 「要不要繼續錄」只看人數這一條：會議安靜不是停止理由（2026-12-02 曾因
+    「120 秒沒聲音」誤判斷線，13 人還在就停掉、又重新入會錄了一段空房間，已拿掉）。
+  - **提早停止（FATAL、exit 1）**：ffmpeg 中途結束。
   - CDP 連續 3 次讀不到時，退回 OCR 判斷（散會文字＋工具列消失，10 秒後再確認）。
-- 提早停止（ffmpeg 中途結束、音訊 120 秒歸零）算**失敗**：remote 印 `FATAL`、
+- 提早停止（ffmpeg 中途結束）算**失敗**：remote 印 `FATAL`、
   `do_record.sh` exit 1，讓外層可以重新入會；mp4 若還讀得到（ffprobe 有 duration）
   照樣取回 `<outputmp4>`。mp4 讀不到（ffmpeg 被殺、沒有 moov atom）一律算失敗。
 - 入會後任何結束（含 `die`）都會停 ffmpeg、關 Chrome，bot 不會留在會議裡。
