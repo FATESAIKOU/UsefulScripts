@@ -1,161 +1,166 @@
-# Windows STT 設計提案（#30）
+# Windows STT 設計提案第二版（#30）
 
-此文件是設計提案，待決事項尚未拍板；不含實作。
-目標：Windows 執行程式，可選麥克風、單一指定 app 或兩者混音，辨識中／日／英。
-建議首版：Windows 11 x64、C#/.NET WPF、WASAPI、whisper.cpp 多語模型，CPU 可用。
-最低 API 門檻是 Windows 10 build 20348；實際支援範圍仍須依相依套件與真機驗證。
+目標是 Windows 桌面程式：選麥克風、選定的一個 app，或兩者混音；本機辨識中、日、英。
+**主案：Electron + TypeScript + WASAPI 原生 addon + Transformers.js／Whisper 多語模型。**
+以 Windows 11 x64 為首版驗收平台；API 最低 build 與產品實測支援範圍是兩回事。
+這是設計預設與待驗證方案，並非已完成實作或本人已核准的決定。
 
-## 擷取與混音
+## Chrome 語音模型到底是什麼
 
-- 麥克風：WASAPI capture，選定或預設 capture endpoint，`IAudioClient`／`IAudioCaptureClient`；處理隱私權限、裝置拔除及預設裝置變更。
-- 單一 app：`ActivateAudioInterfaceAsync` 搭配 `AUDIOCLIENT_ACTIVATION_PARAMS` 的 `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`，填入目標 PID，使用 `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`。最低 Windows 10 build **20348**；不支援時明確提示，不能靜默改成全系統 loopback。
-- `EXCLUDE_TARGET_PROCESS_TREE` 是排除該行程樹後擷取其他聲音，與需求不符。include 也包含子行程，無法保證只包含 UI 上概念的一個 app：瀏覽器、共用音訊服務、既存或獨立行程可能不在樹內；需真機驗證並說明限制。
-- app 清單以 AudioSession 的 `IAudioSessionControl2` PID 為主，同 PID 多 session 去重；以行程名稱及 PID 顯示，可見視窗僅補充標籤，支援刷新。尚未出聲的 app 可能不在清單；多行程及跨行程樹的涵蓋率**未查證**。目標結束或 PID 重用時停止並要求重選，不能自動轉到其他 app。
-- app 尚未出聲可收到靜音；停止播放不代表擷取失敗。權限、裝置或啟動失敗要顯示原因；管理員權限 app 或 DRM 受保護音訊若無法擷取，提示可能受權限或保護限制，不擅自提權或繞過保護。靜音可能有多種原因，不可斷言原因。
-- 混音：各自擷取，將多聲道降成 mono，轉 float PCM，分別重取樣到 16 kHz；以 WASAPI 封包時間戳映射共同單調時鐘，放入有界緩衝對齊；延後一路以吸收啟動及封包抖動，缺資料補靜音並記錄中斷。僅麥克風或僅 app 時不加兩路對齊等待緩衝。
-- 長時間依時間戳估算兩路相對時脈漂移，緩慢調整重取樣比例，避免逐步錯位；失步過大時重新同步並顯示狀態。兩路各預設增益 0.5 相加，再限制峰值避免削波；耳機可降低喇叭聲重複進入麥克風的回音。同步容差、演算法和體感延遲須真機量測。
+- Chrome 139 公布 Web Speech API 的 on-device speech recognition；它不是單一可直接呼叫的「Chrome STT 模型」名稱，也不能斷定既有擴充套件用的是這個功能。
+- `SpeechRecognition.processLocally = true` 要求本機處理；用 `available()` 查語言包、`install()` 下載。已安裝且實作支援時可離線辨識，音訊及轉錄文字不送第三方辨識；預設 `false` 可能使用遠端服務。
+- `available()` 與 `install()` 的結果依瀏覽器、平台、語言、品質及權限而異；下載語言包需要網路。中／日／英在指定 Chrome 版本與 Windows 的本機語言包可用性**未查證**，不可由 API 存在推定全部支援。
+- W3C Web Speech 規格是 API 草案，不規定每個瀏覽器提供相同辨識引擎或模型；Chrome 的語音包具體授權、可否獨立再分發與版本固定方式**未查證**。不將其複製或隨程式發佈。
+- Electron 雖使用 Chromium，並不等於 Google Chrome：Electron 官方原始碼將 on-device speech recognition 綁定為回報不支援的 stub；其 issue 亦記錄 Google 遠端語音在 Electron 出現 network error。**標準 Electron 不能把 Chrome 本機語音包或 Google 語音後端當作現成可用功能。**
+- issue 內對遠端服務的說明是個案討論；特定版本或自訂 Chromium 的可行性不等於官方提供穩定整合。Google 雲端服務需另行整合與計費，亦不符合本案離線預設。
+- Chrome 的其他內建 AI 功能與 Web Speech 是不同 API，不能據此推定提供可移植的 STT 模型。
 
-| 函式庫 | 音訊能力 | per-process loopback |
+## 本機引擎與其他選項
+
+| 引擎／整合 | 中／日／英 | 即時性與延遲 | 費用、GPU、離線 |
+|---|---|---|---|
+| **Transformers.js + Whisper 多語 ONNX** | 支援；品質需實測 | VAD／分段近即時；延遲依模型和設備，未實測 | 無 API 費；CPU WASM，WebGPU 可選；備妥模型後離線 |
+| whisper.cpp WASM | 支援多語模型 | 分段近即時；WASM 效能未實測 | 無 API 費；CPU，備妥模型後離線 |
+| whisper.cpp Node 原生 addon | 支援多語模型 | 分段近即時；效能及跨執行緒成本未實測 | 無 API 費；CPU 可用、GPU 可選；備妥模型後離線；需編譯原生碼 |
+| faster-whisper | 支援多語模型 | 分段近即時；依設備，未實測 | 無 API 費；CPU 可用、GPU 可選；備妥模型後離線；需 Python 或額外程序 |
+| Azure Speech／OpenAI transcription | 支援中日英，依模型及 locale | 串流或分段；網路延遲未實測 | 依用量付費；不需本機 GPU；雲端模式不離線 |
+
+主案選 Transformers.js：Web 技術可直接使用 Whisper ONNX，與 Electron UI 相近；原生 addon 仍用於 per-app 擷取。
+選多語 `base` 而非 `.en` 起步，固定模型版本、量化格式及雜湊；GPU 不作必要條件。
+如 CER 超標，實測多語 `small`；須同時符合品質、延遲、CPU 門檻才切換。模型轉換版本與精度可能影響結果。
+WebGPU 可另行加速，實際 Electron 版本、驅動支援及 CPU fallback **未查證**；首版以 CPU WASM 為驗收基準。
+Windows 內建語音的自由聽寫依賴線上服務及系統語言設定；離線文法辨識不等同通用會議逐字稿，因此不作主案。
+Whisper 原始程式與權重為 MIT；實際選用的 ONNX 轉換權重、Transformers.js 與依賴須逐一核對版本及授權並附 license，不假定所有模型皆同授權。
+
+## 擷取、同步與混音
+
+- 麥克風：renderer `getUserMedia` 音訊裝置，Windows 底層由 Chromium 音訊系統處理；要求權限、可選裝置。此路沒有可直接取用的 WASAPI 封包時間戳。
+- Electron `desktopCapturer` + `getDisplayMedia`，由 main 的 `setDisplayMediaRequestHandler` 提供 `audio: 'loopback'`，可取得 Windows **系統**播放混音；選視窗不保證只抓該 app。它不滿足單一 app 隔離，不能靜默降級成系統音訊。
+- 選定 app：Windows 原生 C++ Node-API addon 呼叫 `ActivateAudioInterfaceAsync`、`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`，設目標 PID 與 `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`。Microsoft 範例最低 Windows 10 build **20348**；`EXCLUDE` 是排除該樹，不符需求。
+- include 包含子行程；Zoom／Teams 若音訊由樹外服務或另一個獨立行程播放，不能保證完全涵蓋。先以真機 PoC 驗證目標版本及隔離；失敗時明示限制，不改抓系統聲音。
+- app 清單以 Windows AudioSession 的 `IAudioSessionControl2` PID 為主，同 PID 多 session 去重，顯示名稱及 PID、允許刷新；視窗只補標籤。尚未出聲可能不在清單；行程退出或 PID 重用須停止並要求重選。
+- 函式庫：NAudio 與 Rust `wasapi` 有 process loopback 相關 API，但分別需要 .NET／Rust 原生橋接；實際版本與行為須驗證。PyAudioWPatch 文件證實裝置 loopback，per-process 支援**未查證**。首版直接封裝官方 API。
+- 混音：addon 將帶時間戳 PCM 經有界佇列送至 AudioWorklet；麥克風透過 MediaStreamAudioSourceNode。各路轉 mono float，以音訊時鐘／取樣數與單調時鐘校準到共同時間軸，重取樣、緩衝對齊；Web Audio 可混音，但不會自動修正跨裝置漂移。
+- 量測 mic 與 addon 相對漂移並緩慢調整重取樣比；缺資料補靜音，嚴重失步顯示並重新同步。跨 Chromium 時鐘映射、精度與可行性**未查證**，PoC 必測；單音源不等雙路對齊緩衝。
+- 預設兩路增益各 0.5 後限峰，避免削波；建議戴耳機以減少喇叭聲回授。裝置中斷、權限失敗、佇列滿、靜音及目標退出均顯示狀態；靜音不等於失敗，也不推斷原因。
+
+## 轉錄與輸出
+
+- 使用者手動指定中文／日文／英文；保留自動偵測選項但不預設，避免短分段誤判。
+- VAD 搭配片段長度上限，送至獨立 worker 的單一有界推論佇列，顯示待確認／定稿與積壓；停止時排空尾段。佇列達上限停止並提示未處理範圍，不靜默丟音。
+- 中文段落以 OpenCC 轉繁體，字幕與匯出一致；不對日文段落強行轉換，混語及詞彙轉換需實測。重疊說話不保證分離。
+- 預設繁中介面、字幕視窗並手動匯出 txt／srt：字幕方便即看，匯出可留存但增加檔案管理。txt 僅存定稿；SRT 用共同音訊時間軸，防止時間倒退或重疊。寫檔失敗保留文字並提示。
+- 模型安裝後與辨識期間不需網路；禁止把音訊或逐字稿送上雲端。模型首次下載只取得模型檔，不上傳錄音。
+
+## 主案與原案比較
+
+| 面向 | Electron + Transformers.js + 原生擷取（主案） | C# WPF + whisper.cpp（備案） |
 |---|---|---|
-| NAudio（C#） | WASAPI 擷取、轉格式 | 主分支 `WasapiRecorder` 已有 process loopback；正式套件版本與穩定 API **未查證**，不符合時以 P/Invoke 實作官方 API |
-| Rust `wasapi` | WASAPI 擷取 | 有 `new_application_loopback_client`；其 `include_tree=false` 文件與 Windows exclude 定義有歧義，實際行為須查原始碼及真機驗證 |
-| PyAudioWPatch | WASAPI 裝置 loopback | 文件僅證實裝置 loopback；per-process 支援**未查證**，不能據此承諾 |
+| 開發量 | 網頁 UI 熟悉；需 C++ addon、PCM 橋接與時間同步 | Windows API／桌面 UI 整合直接；需 .NET 與原生模型綁定 |
+| 準確度 | 同 Whisper 權重、語言、參數時預期接近；ONNX／量化需比較 | 同模型預期接近；實際不保證相同 |
+| 延遲 | WASM／WebGPU、橋接與分段影響；未量測 | 原生 CPU 推論可能較快；未量測 |
+| 大小 | Electron runtime + addon + 獨立模型；實際大小未量測 | self-contained .NET + 原生庫 + 獨立模型；實際大小未量測 |
+| CI | Windows 編譯 addon、合成 PCM、WAV 推論、封裝；實際音源須真機 | 同樣可編譯、測 WAV 與封裝；實際音源須真機 |
 
-## STT 引擎比較
-
-延遲為相對特性，不是保證值；語言支援不等於混語、方言或專有名詞辨識品質保證。
-
-| 引擎 | 中／日／英 | 模式 | 延遲 | 成本 | GPU 必要 | 離線 |
-|---|---|---|---|---|---|---|
-| whisper.cpp 多語 | 是 | 分段；滑動視窗可近即時 | 視分段與 CPU，可能數秒以上 | 軟體免費，運算及儲存成本 | 否 | 是，模型預先備妥 |
-| faster-whisper 多語 | 是 | 分段，可自行做近即時 | 視分段與硬體；實測未查證 | 軟體免費，運算及儲存成本 | 否 | 是，模型預先備妥 |
-| Azure Speech | 是，依 locale | 串流即時、分段 | 網路與服務決定；實測未查證 | 雲端按方案／用量計價 | 否 | 雲端模式否 |
-| OpenAI transcription | 是 | 檔案分段或 Realtime 串流 | 網路與服務決定；實測未查證 | API 按模型及用量計價 | 否 | 否 |
-
-建議 whisper.cpp 多語 `base` 起步：本機處理、免 GPU、無持續 API 費，與 .NET 可透過原生綁定整合；以待決的品質門檻驗收；若任一語言的字元錯誤率超標，改測 `small`，只有同時達到品質、延遲及 CPU 門檻才建議切換。
-短分段語言自動偵測容易誤判；已知語言時優先手動指定中／日／英，自動偵測為可選。
-這不是原生逐字即時引擎：使用 VAD／固定上限切段，顯示待確認與定稿狀態；停止時排空最後一段。
-是否達到可接受的延遲和中日英品質，需要以目標設備及代表性音檔驗收；混音重疊說話可能無法分離。
-推論排程採單一有界佇列：若推論落後，顯示積壓與延遲，達上限時停止並明示未處理範圍，避免靜默丟音。
-
-Windows 內建 `Windows.Media.SpeechRecognition` 暫不納入首版：自由聽寫須啟用線上語音服務，語言及語言包受系統設定限制；不符合此處優先離線、跨中日英的方向。離線文法約束與任意逐字稿的適用性仍須實測。
-
-## 輸出形式
-
-| 選項 | 優點 | 缺點 |
-|---|---|---|
-| 即時字幕視窗 | 可立即閱讀、無需管理檔案 | 關閉後可能無紀錄；視窗佔空間 |
-| txt／srt 檔 | 可留存；SRT 可供播放器配時 | 寫檔需指定路徑；時間戳及隱私需管理 |
-| 字幕＋可選匯出 | 同時觀看及保留 | UI 與測試範圍增加 |
-
-建議字幕＋手動匯出 txt／srt；實際輸出形式交待決。SRT 用音訊共同時間軸、定稿段落產生，避免重疊與時間倒退；txt 僅存定稿文字。檔案錯誤應提示且保留尚未匯出的文字。
+建議先做 Electron 可行性驗證，尤其是 app 行程樹、時鐘同步和 CPU 推論；若未達門檻再評估 WPF 備案。
 
 ## 三張圖
 
-### 實體：元件與資料流
+### 元件與資料流
 
 ```text
-[麥克風 WASAPI] ─┐
-                  ├→ [格式轉換／時間對齊／混音] → [VAD／切段]
-[選定 PID loopback]┘                              ↓
-                                    [有界佇列 → whisper.cpp]
+[麥克風 getUserMedia] ──────────┐
+                                 ├→ [AudioWorklet 對齊／混音／重取樣]
+[選定 PID] → [WASAPI C++ addon] ─┘                 ↓
+                                        [VAD／有界佇列]
+                                        [Worker: Whisper ONNX]
                                                   ↓
-                                      [字幕／定稿 → txt、srt]
-             [WPF 控制介面] → 選來源、啟停、狀態與錯誤
+                              [OpenCC → 字幕／定稿 → txt、srt]
+[Electron main + preload] ← 安全 IPC → [renderer UI／worker]
 ```
 
 ### 控制時序
 
 ```text
-使用者        UI         擷取／混音       STT        輸出
-  |--開啟---->|               |             |            |
-  |--選音源、app、開始------->|             |            |
-  |           |--啟動-------->|             |            |
-  |           |               |--音訊切段-->|            |
-  |           |               |             |--文字----->|
-  |<------------------------------字幕／狀態-------------|
-  |--停止---->|--停止擷取---->|--最後音訊-->|--排空----->|
-  |           |<-------------結束與可匯出----------------|
+使用者         UI／main       addon／音訊       STT worker       輸出
+  |--開啟、選音源／語言---------->|                 |               |
+  |--開始------>|--權限／PID----->|                 |               |
+  |             |                 |--PCM 切段------>|               |
+  |             |                 |                 |--定稿-------->|
+  |<-------------------------------字幕／狀態------------------------|
+  |--停止------>|--停止擷取------>|--最後片段------>|--排空-------->|
+  |             |<---------------------------完成，可匯出------------|
 ```
 
 ### 介面
 
 ```text
-+------------------------------------------------+
-| 音源 [麥克風 / 指定 app / 混音 v]             |
-| 麥克風 [預設裝置 v]  app [名稱 (PID) v] [刷新] |
-| 語言 [請選擇：中文 / 日文 / 英文 / 自動 v]     |
-| [開始] [停止]  狀態：錄音中 / 延遲 / 錯誤      |
-|------------------------------------------------|
-| 字幕：                                          |
-| 已確認的文字……                                  |
++-------------------------------------------------+
+| 音源 [麥克風 / 指定 app / 混音 v]               |
+| 麥克風 [裝置 v]    app [名稱 (PID) v] [刷新]    |
+| 語言 [請選中文 / 日文 / 英文 / 自動 v]          |
+| [開始] [停止]  狀態：收音中／積壓／錯誤         |
+|-------------------------------------------------|
+| 字幕：定稿文字……                                |
 | [待確認] 辨識中的文字……                         |
-|------------------------------------------------|
+|-------------------------------------------------|
 | [匯出 txt] [匯出 srt]                           |
-+------------------------------------------------+
++-------------------------------------------------+
 ```
 
-## CI、真機驗收
+## CI 與真機驗收
 
-- GitHub Actions `windows-latest` 可還原依賴、編譯、執行無裝置的單元測試，驗證混音增益、補靜音、時間戳、漂移、分段與 SRT。
-- 以可公開使用的固定 WAV 和固定模型版本做 CPU 管線測試：檢查輸出非空、關鍵詞及時間範圍，不要求逐字完全一致；模型快取並校驗雜湊。
-- CI 發佈 win-x64、檢查封裝內容與啟動 smoke test；桌面 UI 自動化／實際音訊設備不假定可用。`windows-latest` 映像會變動，固定版本的需求另行決定。
-- hosted runner 不保證有可用音訊裝置或互動桌面；per-app 實測還需正在出聲的目標 app。因此不能以 CI 通過當作實際擷取成功。
-- 真機：記錄 Windows build、CPU、裝置、模型版本；接麥克風及耳機，準備會分別播放可區分語句的 app A、B。
-- 僅麥克風：說測試句，確認字幕有自己的聲音，A／B 聲音不應進入（避免聲學回授）。
-- 僅 app：選 A，讓 A、B 同時播放不同句子；確認只有 A 內容，切選 B 重測；涵蓋多行程 app 並記錄限制。
-- 混音：同時說話及播放 A，確認兩路均可辨識；分別單獨發聲驗證來源，長時間運行量測漂移、削波及延遲。
-- 驗證停止尾段、重新開始、靜音、目標退出、裝置拔除、拒絕權限、缺模型和不支援版本的提示；匯出檔內容及 SRT 時間正確。
-- 分別測試目標 app 以管理員身分執行及受 DRM 保護音訊；記錄可否擷取，失敗或持續靜音時顯示可能原因，不聲稱必然受阻。
-- 乾淨 Windows x64 機器離線啟動已備模型的發佈包，記錄 CPU 指令集、首次啟動、模型載入、資源與警告；依待決門檻量測品質及延遲。
+- GitHub Actions `windows-latest`：固定 Node／Electron／依賴，編譯 x64 addon 與程式；測音訊格式、時間戳映射、漂移模擬、補靜音、佇列、尾段、OpenCC 與 SRT。
+- 固定版本及校驗雜湊的模型和可公開 WAV，跑 CPU WASM 辨識，驗非空、關鍵詞與時間範圍；建置 Windows 發行包，檢查原生檔、模型配置及可行的啟動 smoke test。
+- hosted runner 不保證音訊裝置或互動桌面；無法代替真實麥克風、正在出聲 app、長時間會議及 UI 驗收。
+- 真機記錄 Windows build、CPU／RAM、裝置、Electron／addon／模型版本；準備耳機、麥克風及可播放不同語句的 app A、B。
+- 僅麥克風：說話並讓 A、B 播放，確認自己的聲音可辨識、無其他來源滲入；避免聲學回授。
+- 僅 app：A、B 同時播放不同句，選 A 確認只收到 A，再換 B；另測 Zoom／Teams 多行程及樹外音訊，記錄版本與限制。
+- 混音：先各路單獨發聲、再同時發聲，確認兩路可辨識；持續至少 10 分鐘，量測相對漂移、削波及端到端延遲。重疊語音品質另記。
+- 測停止尾段、重啟、靜音、PID 退出與重用、拔裝置、拒權限、缺模型、低版本、佇列滿；另測管理員 app 與受 DRM 保護音訊，失敗／靜音提示可能原因，不繞過保護。
+- 在指定目標機及各語言至少 10 分鐘代表性單人標註音檔，驗句末至定稿 P95 ≤ 5 秒、連續 10 分鐘整體 CPU 平均 ≤ 80%（所有邏輯核心合計 100%）、每語言 CER ≤ 20%；CER 先統一標點、空白、繁簡。這是提案門檻，非實測保證；混語和重疊語音另記。
+- 在乾淨 Windows x64 機器斷網，使用已備妥模型的包測啟動、三音源及匯出；記錄 CPU 指令集、記憶體、效能、SmartScreen 與錯誤。
 
 ## 打包與分發
 
-- .NET `win-x64` self-contained single-file 發佈；WPF 與 whisper.cpp 原生 DLL 的實際封裝及載入須驗證。預設原生 DLL 可能留在 exe 旁；設定 `IncludeNativeLibrariesForSelfExtract=true` 將原生庫納入並於啟動時解壓，仍須確認綁定套件的實際資產。模型獨立放置，不把執行程式等同整個離線套件。
-- 確認 whisper.cpp 的 C# 綁定及原生二進位與目標 CPU 指令集（如 AVX2）相容；提供相容版本或明確提示不支援。最低指令集與 fallback **未查證**，須在不同 CPU 真機驗收。
-- 建議首次下載多語 `base` 至使用者資料目錄：明示大小、來源，支援重試及 SHA-256 校驗；亦提供可事先放入模型的離線包。下載不完整或無網路時清楚提示。
-- 參考 whisper.cpp 非量化模型：base 約 142 MiB、small 約 466 MiB；模型版本及量化會改變大小。exe 本身含 .NET runtime、UI 和原生庫的大小**未查證**，以實際 CI 產物量測，不把估計當承諾。
-- 下載的未簽章或尚無聲譽程式可能觸發 SmartScreen；Authenticode 簽章可標示發行者，但不保證免警告。Smart App Control 亦可能阻擋未簽章程式；簽章成本和發行流程待決。
+- 發佈 Windows x64 安裝程式或可攜目錄；安裝入口可為 exe，但 Electron runtime、`.node` 原生 addon、相依 DLL／WASM 與模型構成完整發行包，**不宣稱只有單一 exe**。
+- 固定 Electron ABI／Node-API 與架構，針對 Electron 重建 addon；原生 `.node`／DLL 放在 ASAR 外可載入的位置，打包後測實際載入、相依 DLL、CPU 指令集及無支援硬體提示。
+- 預設首次下載模型至使用者資料目錄，顯示來源、大小與進度，驗證 SHA-256、支援重試；提供預放模型的離線包。缺模型或網路時明確提示，不轉用雲端。
+- whisper.cpp 未量化 base 約 142 MiB、small 約 466 MiB，僅供量級參考；**ONNX 所選量化檔、Electron 套件及安裝包大小未查證**，以 CI 產物與模型檔實測公布。
+- 實際分發前逐項附授權聲明。未簽章或缺乏聲譽可能觸發 SmartScreen；Authenticode 可標示發行者但不保證無警告，先內部驗收再決定簽章。
+- Electron 採 context isolation、sandbox 與最小 preload IPC；原生擷取與檔案功能不直接暴露給任意網頁。
 
-## 實作拆單建議（不在此建立工單）
+## 實作拆單建議（不建立工單）
 
-1. 擷取雛形：第一步確認正式 NAudio 套件版本的 process loopback API 可用並真機驗證；不可用即拍板改用 P/Invoke。接著完成裝置選擇、PID 樹擷取及例外處理。
-   CI：介面及狀態轉換測試、建置；真機：三音源各可收音，A/B 隔離、PID 結束與權限錯誤。
-2. 音訊管線：格式轉換、混音、對齊、漂移及有界緩衝。
-   CI：合成 PCM 驗增益、長時漂移、缺包與溢位；真機：混音、長時間同步及回音情形。
-3. 辨識：封裝 whisper.cpp、模型管理、分段及佇列。
-   CI：固定 WAV／模型辨識、尾段和錯誤測試；真機：中日英品質、延遲、CPU 及積壓。
-4. UI 與輸出：音源選擇、狀態、字幕和選定的匯出形式。
-   CI：狀態及 txt/SRT 內容時間測試；真機：完整啟停、異常提示、操作與輸出。
-5. 發佈：single-file、自解壓原生庫、模型離線配置與說明。
-   CI：win-x64 打包及產物檢查；真機：乾淨環境安裝／離線啟動、簽章及 SmartScreen 記錄。
+1. **可行性 PoC**：固定 Electron／模型版本，先驗證 C++ process loopback、PCM 橋接與 WASM 模型本機推論。
+   CI：addon 編譯、固定 WAV 推論；真機：Zoom／Teams 及 A/B 隔離、基本延遲與離線。失敗先回報，不偷換系統音源。
+2. **音訊管線**：裝置／PID 選擇、去重、混音、同步、漂移與異常。
+   CI：合成 PCM、時間軸、缺包及佇列；真機：三模式、長時間同步、目標退出及裝置錯誤。
+3. **辨識與輸出**：VAD、worker、模型管理、語言指定、OpenCC、字幕及匯出。
+   CI：固定 WAV、尾段、文字轉換與 SRT；真機：中日英依上述品質／延遲／CPU 門檻驗收。
+4. **發佈**：打包原生相依、模型下載／離線包、第三方授權。
+   CI：win-x64 包與內容檢查；真機：乾淨機離線啟動、實際 addon 載入及 SmartScreen 記錄。
 
 ## 待決
 
-- 輸出：字幕／txt 或 srt／兩者；**建議字幕＋手動匯出 txt、srt**。
-- 引擎：本機 whisper.cpp／faster-whisper／Azure／OpenAI；**建議本機 whisper.cpp base 多語**，雲端後續再考慮。
-- 技術棧：C# WPF＋WASAPI／Rust 桌面程式／Python；**建議 C# WPF**，Windows 整合直接；NAudio 版本可行性須先驗證。
-- 介面語言：繁中／日文／英文／多語切換；**建議繁中首版**。
-- 作業系統：build 20348 以上廣泛支援／Windows 11 x64 先行；**建議 Windows 11 x64 先行**，API 版本不等於已測支援。
-- 模型：隨包附帶／首次下載＋離線包；**建議後者**。
-- 中文輸出轉換：保留模型原文／使用 OpenCC 轉繁體；**建議轉繁體**，僅對中文段落處理，字幕與匯出一致；混語判別與轉換字詞正確性須驗證。
-- 驗收門檻：嚴格／寬鬆／自訂；**建議**在指定目標機、代表性中／日／英各至少 10 分鐘標註音檔及穩定單人語音下，句末到定稿端到端延遲 P95 ≤ 5 秒，連續運行 10 分鐘的整體 CPU 平均 ≤ 80%（全部邏輯核心合計為 100%），各語言字元錯誤率 CER ≤ 20%。計算 CER 前統一標點、空白及繁簡；記錄設備與方法，這是提案而非實測保證，混語及重疊語音另行記錄。
-- 分發：未簽章／購買並使用簽章；**建議先內部驗收，再評估簽章**。
+- **方案**：Electron 主案／C# WPF 備案；建議 Electron 主案，先完成 PoC 再確認可交付性。
+- **輸出形式**：字幕／文字檔／字幕加手動匯出；建議字幕加 txt、srt 匯出。
+- **驗收門檻與目標機**：採上述 CER、P95、CPU 提案／調整數值；建議採上述數值，並指定實際目標機。
 
 ## 查證來源
 
-- Microsoft process loopback 範例及最低 build：https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/
-- Microsoft process loopback 參數：https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params
-- NAudio 主分支：https://github.com/naudio/NAudio/blob/main/src/NAudio.Wasapi/WasapiRecorder.cs
-- Rust wasapi：https://docs.rs/wasapi/latest/wasapi/struct.AudioClient.html
-- PyAudioWPatch：https://pypi.org/project/PyAudioWPatch/
-- whisper.cpp（模型與執行）：https://github.com/ggml-org/whisper.cpp
-- faster-whisper：https://github.com/SYSTRAN/faster-whisper
+- Chrome 139 on-device Web Speech：https://developer.chrome.com/blog/new-in-chrome-139
+- MDN 本機辨識、下載及離線：https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API
+- W3C Web Speech API 草案：https://webaudio.github.io/web-speech-api/
+- Electron 原始碼（on-device stub）：https://github.com/electron/electron/blob/main/shell/browser/electron_browser_client.cc
+- Electron Web Speech issue：https://github.com/electron/electron/issues/46143
+- Electron desktopCapturer：https://www.electronjs.org/docs/latest/api/desktop-capturer
+- Microsoft per-process loopback 與 build：https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/
+- Transformers.js、ONNX、WebGPU：https://huggingface.co/docs/transformers.js/guides/webgpu
+- Whisper 模型與授權：https://github.com/openai/whisper ；https://github.com/ggml-org/whisper.cpp
+- OpenCC：https://github.com/BYVoid/OpenCC
+- Windows 語音：https://learn.microsoft.com/en-us/windows/uwp/ui-input/speech-recognition
 - Azure 語言：https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=stt
 - OpenAI STT：https://platform.openai.com/docs/guides/speech-to-text
-- .NET 單檔與原生庫：https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/overview
-- Actions 映像：https://github.com/actions/runner-images
+- Electron ASAR：https://www.electronjs.org/docs/latest/tutorial/asar-archives
 - SmartScreen：https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/
-
-- Windows 語音辨識及線上聽寫：https://learn.microsoft.com/en-us/windows/uwp/ui-input/speech-recognition
-- OpenCC 繁簡轉換：https://github.com/BYVoid/OpenCC
