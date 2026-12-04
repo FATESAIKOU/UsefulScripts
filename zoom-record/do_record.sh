@@ -20,8 +20,9 @@
 #                      (no spaces inside values; key-auth required)
 #   REC_NAME           display name in meeting (default: rec-<target>)
 #   TEST_SECS          >0: cap recording at N sec (same stop loop as real runs; default 0)
-#   ALONE_SEC          stop after the bot has been the ONLY participant this long,
-#                      once someone else was seen (default 300)
+#   ALONE_SEC          stop after the bot has been the ONLY participant this long
+#                      (default 300). Counted from the join, so when joining early
+#                      set it to (minutes early + grace), e.g. 10 min early -> 900
 #   GONE_HITS          consecutive 5s probes without the meeting UI before stop (default 3)
 #   ADMIT_TIMEOUT_SEC  how long to wait in waiting room (default 1200)
 #   MAX_REC_SEC        safety cap on recording length (default 21600 = 6h)
@@ -397,16 +398,18 @@ JS_LEAVE_CONFIRM='(() => { const c = [...document.querySelectorAll("button")].fi
 
 decide_stop() {
     # Pure stop policy (#17; no I/O, unit-testable). Args:
-    #   elapsed max ff_alive win_miss quiet_ticks gone_hits alone_sec seen_others
+    #   elapsed max ff_alive win_miss gone_hits alone_sec
+    # The ONE "should we keep recording" rule is the participant count: the bot
+    # alone for ALONE_SEC -> stop. Silence is never a stop reason (2026-12-02:
+    # a quiet meeting with 13 people was cut as "no audio" and rejoined).
     # -> CONTINUE | ENDED:<why> | ABNORMAL:<why>
     # ENDED = normal end (exit 0). ABNORMAL = early stop (FATAL, exit 1, caller rejoins).
-    local elapsed=$1 max=$2 ff=$3 wmiss=$4 quiet=$5 gone=$6 alone=$7 seen=$8
+    local elapsed=$1 max=$2 ff=$3 wmiss=$4 gone=$5 alone=$6
     [[ "$ff" -eq 1 ]]            || { echo "ABNORMAL:ffmpeg exited unexpectedly"; return; }
     [[ "$elapsed" -lt "$max" ]]  || { echo "ENDED:max rec cap reached"; return; }
     [[ "$wmiss" -lt 3 ]]         || { echo "ENDED:browser window gone"; return; }
     [[ "$gone" -lt "$GONE_HITS" ]] || { echo "ENDED:meeting page gone (ended by host / removed / left)"; return; }
-    if [[ "$seen" -eq 1 && "$alone" -ge "$ALONE_SEC" ]]; then echo "ENDED:only the bot left for ${ALONE_SEC}s"; return; fi
-    [[ "$quiet" -lt 24 ]]        || { echo "ABNORMAL:no audio 120s (disconnected?)"; return; }
+    [[ "$alone" -lt "$ALONE_SEC" ]] || { echo "ENDED:only the bot in the meeting for ${ALONE_SEC}s"; return; }
     echo CONTINUE
 }
 
@@ -558,18 +561,16 @@ CAP="$MAX_REC_SEC"
 sleep 5
 [[ "$(cdp_eval "$JS_TOASTS")" =~ ^[0-9]+$ ]] || dismiss_nag
 START=$(date +%s)
-MISS=0; QUIET=0; GONE=0; ALONE=0; SEEN=0; CDPFAIL=0; TICK=0; ABNORMAL=""; LASTN=""
+MISS=0; GONE=0; ALONE=0; CDPFAIL=0; TICK=0; ABNORMAL=""; LASTN=""
 while true; do
     sleep 5
     ELAPSED=$(( $(date +%s) - START )); TICK=$((TICK + 5))
     FF=1; kill -0 "$FFPID" 2>/dev/null || FF=0
     if [[ -n "$(wintitle)" ]]; then MISS=0; else MISS=$((MISS + 1)); log "chrome window lost ($MISS/3)"; fi
-    if [[ "$(streams)" -ge 1 ]]; then QUIET=0; else QUIET=$((QUIET + 1)); fi
     if P="$(meeting_probe)"; then
         CDPFAIL=0; read -r PIN PN <<<"$P"
         if [[ "$PIN" -eq 1 ]]; then
             GONE=0
-            [[ "$PN" -ge 2 ]] && SEEN=1
             if [[ "$PN" -eq 1 ]]; then ALONE=$((ALONE + 5)); else ALONE=0; fi
         else
             GONE=$((GONE + 1)); log "meeting UI absent ($GONE/$GONE_HITS)"
@@ -579,7 +580,7 @@ while true; do
         CDPFAIL=$((CDPFAIL + 1)); ALONE=0
         [[ "$CDPFAIL" -eq 3 ]] && log "CDP unavailable — falling back to OCR checks"
     fi
-    R="$(decide_stop "$ELAPSED" "$CAP" "$FF" "$MISS" "$QUIET" "$GONE" "$ALONE" "$SEEN")"
+    R="$(decide_stop "$ELAPSED" "$CAP" "$FF" "$MISS" "$GONE" "$ALONE")"
     case "$R" in
         CONTINUE) ;;
         ENDED:*) log "stop: ${R#ENDED:}"; break ;;
