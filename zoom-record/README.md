@@ -20,7 +20,7 @@ SSH_OPTS="-i ~/.ssh/key" do_record.sh ubuntu@1.2.3.4 ...               # 任意�
 - bot 以匿名顯示名稱入會（預設 `rec-<host>`，`REC_NAME` 可改），
   不開相機（黑畫面）不開麥，低調旁錄。等候室需主持人放行。
   「Please enable access…」提示條會自動關掉（入會後＋每分鐘巡檢）。
-- 錄影只含會議頁面（裁掉瀏覽器框），1920x940 H264 + AAC。
+- 預設錄下螢幕中央 1336x688 區域，H264 + AAC。無人分享時仍裁同一區域，中央的大頭貼、姓名或對話框可能入鏡；分享內容本身的個資與伸入裁切區域的提示也可能入鏡，固定裁切不保證隱私。
 
 ## 環境變數
 
@@ -32,7 +32,8 @@ SSH_OPTS="-i ~/.ssh/key" do_record.sh ubuntu@1.2.3.4 ...               # 任意�
 | `GONE_HITS` | `3` | 連續幾次（每 5 秒一次）讀不到會議畫面就停 |
 | `ADMIT_TIMEOUT_SEC` | `1200` | 等候室等待上限 |
 | `MAX_REC_SEC` | `21600` | 錄影安全上限（6h） |
-| `RES_W` / `RES_H` | `1920` / `1080` | 虛擬螢幕解析度（錄影裁掉上方 140px 瀏覽器框） |
+| `RES_W` / `RES_H` | `1920` / `1080` | 虛擬螢幕解析度；更改時應確認裁切範圍與畫面配置 |
+| `CROP_RECT` | `1336:688:292:338` | 螢幕座標 `寬:高:x:y`，寬高須為正偶數且範圍須在螢幕內；`off` 恢復原行為，只去掉螢幕頂端 140px |
 | `SSH_OPTS` | 空 | 透傳給 ssh/scp 的參數，如 `"-F cfg -i key -J jump"`（值內勿含空白；需 key 登入） |
 | `SSH_CFG` | `~/.mylinuxpool/ssh_config` | ssh 設定檔 |
 
@@ -68,6 +69,14 @@ SSH_OPTS="-i ~/.ssh/key" do_record.sh ubuntu@1.2.3.4 ...               # 任意�
 - 會議中的提示 toast（權限要求、AI 介紹、硬加速）每分鐘經 CDP 按文字內容隱藏、
   按掉「Got it」；離開會議也是經 DOM 按 Leave。CDP 不通時才退回座標點擊。
   （原本的 `--load-extension` 擴充功能在 Chrome 137+ 已失效，已移除。）
+
+## 舊錄影重剪
+
+舊版 1920x940 影片的上緣對應螢幕 y=140，故預設矩形在影片上的 y 為 338−140＝198。保留音訊並以 H.264 重編：
+
+```bash
+ffmpeg -hide_banner -y -i '能量聚會_20261202.mp4' -vf 'crop=1336:688:292:198' -c:v libx264 -crf 20 -c:a copy -movflags +faststart '能量聚會_20261202_crop.mp4'
+```
 
 ## 同步規則
 
