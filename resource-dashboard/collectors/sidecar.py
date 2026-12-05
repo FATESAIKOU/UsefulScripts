@@ -14,8 +14,12 @@ def collect_sidecar(source_cfg, run_ssh=default_run_ssh, now=None):
     if not ssh_target or not isinstance(port, int) or port <= 0 or port > 65535:
         return {'source_id': source_cfg['source_id'], 'kind': 'sidecar', 'ok': False, 'error_code': 'invalid', 'data': None}
 
-    url = f'http://127.0.0.1:{port}/agents'
-    rc, stdout, stderr = run_ssh(ssh_target, ['curl', '-fsS', url], '', timeout=timeout)
+    mode = source_cfg.get('mode', 'entry')
+    if mode == 'entry':
+        rc, stdout, stderr = run_ssh(ssh_target, ['agents'], '', timeout=timeout)
+    else:
+        url = f'http://127.0.0.1:{port}/agents'
+        rc, stdout, stderr = run_ssh(ssh_target, ['curl', '-fsS', url], '', timeout=timeout)
     if rc != 0:
         return {'source_id': source_cfg['source_id'], 'kind': 'sidecar', 'ok': False, 'error_code': classify_rc_error(rc, stderr), 'data': None}
 

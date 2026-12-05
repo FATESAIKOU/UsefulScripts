@@ -1,0 +1,85 @@
+#!/bin/sh
+# Forced-command entry for host_sampler.sh.
+# Parses whitelist parameters only from SSH_ORIGINAL_COMMAND, never reads stdin.
+set -eu
+
+reject() {
+    printf '{"error":"invalid"}\n'
+    exit 2
+}
+
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+worker_containers=""
+interval_sec="1"
+seen_workers=0
+seen_interval=0
+
+if [ -n "$cmd" ]; then
+    case "$cmd" in
+        *[!A-Za-z0-9_.,=\ -]*) reject ;;
+        " "*|*" "|*"  "*) reject ;;
+    esac
+
+    set -f
+    old_ifs="$IFS"
+    IFS=' '
+    # shellcheck disable=SC2086
+    set -- $cmd
+    IFS="$old_ifs"
+    set +f
+
+    for tok in "$@"; do
+        case "$tok" in
+            WORKER_CONTAINERS=*)
+                [ "$seen_workers" -eq 0 ] || reject
+                seen_workers=1
+                val="${tok#WORKER_CONTAINERS=}"
+                [ -n "$val" ] || reject
+                case "$val" in
+                    ,*|*,|*,,*) reject ;;
+                esac
+
+                set -f
+                old_ifs="$IFS"
+                IFS=','
+                count=0
+                parsed=""
+                for w in $val; do
+                    count=$((count + 1))
+                    [ "$count" -le 64 ] || { IFS="$old_ifs"; set +f; reject; }
+                    case "$w" in
+                        ""|*[!A-Za-z0-9_.-]*) IFS="$old_ifs"; set +f; reject ;;
+                    esac
+                    [ "${#w}" -le 64 ] || { IFS="$old_ifs"; set +f; reject; }
+                    if [ -z "$parsed" ]; then
+                        parsed="$w"
+                    else
+                        parsed="$parsed $w"
+                    fi
+                done
+                IFS="$old_ifs"
+                set +f
+                worker_containers="$parsed"
+                ;;
+            INTERVAL_SEC=*)
+                [ "$seen_interval" -eq 0 ] || reject
+                seen_interval=1
+                val="${tok#INTERVAL_SEC=}"
+                case "$val" in
+                    1|2|3|4|5) interval_sec="$val" ;;
+                    *) reject ;;
+                esac
+                ;;
+            *)
+                reject
+                ;;
+        esac
+    done
+fi
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+WORKER_CONTAINERS="$worker_containers"
+INTERVAL_SEC="$interval_sec"
+export WORKER_CONTAINERS INTERVAL_SEC
+
+exec "$SCRIPT_DIR/host_sampler.sh" </dev/null

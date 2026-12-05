@@ -25,9 +25,16 @@ def collect_host(source_cfg, run_ssh=default_run_ssh, now=None):
     if any(not isinstance(w, str) or not _SAFE_NAME_RE.fullmatch(w) for w in workers):
         return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': 'invalid', 'data': None}
 
-    script = _SAMPLER_PATH.read_text(encoding='utf-8')
-    env_argv = ['env', f'INTERVAL_SEC={interval_sec}', f'WORKER_CONTAINERS={" ".join(workers)}', 'sh', '-s']
-    rc, stdout, stderr = run_ssh(ssh_target, env_argv, script, timeout=timeout)
+    mode = source_cfg.get('mode', 'entry')
+    if mode == 'stdin':
+        script = _SAMPLER_PATH.read_text(encoding='utf-8')
+        env_argv = ['env', f'INTERVAL_SEC={interval_sec}', f'WORKER_CONTAINERS={" ".join(workers)}', 'sh', '-s']
+        rc, stdout, stderr = run_ssh(ssh_target, env_argv, script, timeout=timeout)
+    else:
+        cmd_parts = [f'INTERVAL_SEC={interval_sec}']
+        if workers:
+            cmd_parts.append(f'WORKER_CONTAINERS={",".join(workers)}')
+        rc, stdout, stderr = run_ssh(ssh_target, [' '.join(cmd_parts)], '', timeout=timeout)
     if rc != 0:
         return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': classify_rc_error(rc, stderr), 'data': None}
 
