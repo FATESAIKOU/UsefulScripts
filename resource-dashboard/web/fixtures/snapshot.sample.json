@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-05T03:25:00Z",
+  "sources": [
+    {
+      "source_id": "ledger-main",
+      "kind": "ledger",
+      "status": "fresh",
+      "observed_at": "2026-12-05T03:24:50Z",
+      "last_success_at": "2026-12-05T03:24:50Z",
+      "error_code": null
+    },
+    {
+      "source_id": "sidecar-alpha",
+      "kind": "sidecar",
+      "status": "stale",
+      "observed_at": "2026-12-05T03:18:00Z",
+      "last_success_at": "2026-12-05T03:18:00Z",
+      "error_code": "unavailable"
+    },
+    {
+      "source_id": "host-node-a",
+      "kind": "host",
+      "status": "fresh",
+      "observed_at": "2026-12-05T03:24:55Z",
+      "last_success_at": "2026-12-05T03:24:55Z",
+      "error_code": null
+    },
+    {
+      "source_id": "host-node-b",
+      "kind": "host",
+      "status": "unknown",
+      "observed_at": null,
+      "last_success_at": null,
+      "error_code": "timeout"
+    },
+    {
+      "source_id": "github-main",
+      "kind": "github",
+      "status": "fresh",
+      "observed_at": "2026-12-05T03:24:40Z",
+      "last_success_at": "2026-12-05T03:24:40Z",
+      "error_code": null
+    }
+  ],
+  "workers": [
+    {
+      "worker_id": "worker-alpha",
+      "ledger_present": true,
+      "observed_present": true,
+      "host_id": "host-a",
+      "source_ids": ["ledger-main", "host-node-a"]
+    },
+    {
+      "worker_id": "worker-beta",
+      "ledger_present": true,
+      "observed_present": false,
+      "host_id": null,
+      "source_ids": ["ledger-main"]
+    }
+  ],
+  "agents": [
+    {
+      "sidecar_id": "sidecar-alpha",
+      "worker_id": "worker-alpha",
+      "id": "agent-01",
+      "agent": "impl",
+      "role": "implementer",
+      "state": "working",
+      "issue": "UsefulScripts#36",
+      "issue_status": "known",
+      "source_id": "sidecar-alpha"
+    },
+    {
+      "sidecar_id": "sidecar-alpha",
+      "worker_id": "worker-alpha",
+      "id": "agent-02",
+      "agent": "reviewer",
+      "role": "reviewer",
+      "state": "idle",
+      "issue": null,
+      "issue_status": "unassigned",
+      "source_id": "sidecar-alpha"
+    },
+    {
+      "sidecar_id": "sidecar-alpha",
+      "worker_id": null,
+      "id": "agent-03",
+      "agent": null,
+      "role": null,
+      "state": "unknown",
+      "issue": null,
+      "issue_status": "unknown",
+      "source_id": "sidecar-alpha"
+    }
+  ],
+  "hosts": [
+    {
+      "host_id": "host-a",
+      "logical_cpus": 8,
+      "cpu_percent": 34.5,
+      "mem_used_bytes": 8589934592,
+      "mem_total_bytes": 17179869184,
+      "mem_percent": 50.0,
+      "groups": [
+        {
+          "kind": "worker",
+          "id": "worker-alpha",
+          "cpu_percent": 22.0,
+          "mem_bytes": 4294967296,
+          "mem_percent": 25.0,
+          "coverage": {
+            "status": "complete",
+            "known_count": 1,
+            "expected_count": 1
+          },
+          "metrics_quality": {
+            "cpu_percent": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null},
+            "mem_bytes": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null},
+            "mem_percent": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null}
+          }
+        },
+        {
+          "kind": "ci",
+          "id": "ci-runner",
+          "cpu_percent": null,
+          "mem_bytes": 1073741824,
+          "mem_percent": 6.25,
+          "coverage": {
+            "status": "partial",
+            "known_count": 1,
+            "expected_count": 2
+          },
+          "metrics_quality": {
+            "cpu_percent": {"status": "unknown", "observed_at": null, "error_code": "unauthorized"},
+            "mem_bytes": {"status": "stale", "observed_at": "2026-12-05T03:18:00Z", "error_code": "unavailable"},
+            "mem_percent": {"status": "stale", "observed_at": "2026-12-05T03:18:00Z", "error_code": "unavailable"}
+          }
+        }
+      ],
+      "metrics_quality": {
+        "logical_cpus": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null},
+        "cpu_percent": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null},
+        "mem_used_bytes": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null},
+        "mem_total_bytes": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null},
+        "mem_percent": {"status": "fresh", "observed_at": "2026-12-05T03:24:55Z", "error_code": null}
+      },
+      "source_id": "host-node-a"
+    }
+  ],
+  "github": [
+    {
+      "quota_id": "gh-main",
+      "bucket": "core",
+      "limit": 5000,
+      "used": 120,
+      "remaining": 4880,
+      "reset_at": "2026-12-05T04:00:00Z",
+      "source_id": "github-main"
+    }
+  ],
+  "costs": []
+}
