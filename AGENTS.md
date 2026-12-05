@@ -19,3 +19,12 @@
 - 做完以 completed 關閉；不做以 not planned 關閉並加 `否決`（本人不同意）或 `作廢`（前提不存在）。
 - 回報對象是 MyPMO 的 PMO；本人的決定由 PMO 轉達，或經 MyPMO 的決定檔 PR 套用。
 - 隊員不讀憑證檔；工作 session 告一段落時匯入 Agora（title `UsefulScripts-<issue 號碼>-<角色>`），規則見工單規則第 9 節。
+
+## 這個 repo 的範圍與資料規矩
+
+- 範圍：本人日常用的小工具腳本；取代原本 Mac 上的單一 Claude session，改走 worker team 流程（單、branch、PR、非作者審查）。
+- 這個 repo 的 worker 是 `usefulscripts-pm-w1` 團隊，規矩照 worker-team-pm；本檔與工單規則優先於 harness。
+- 資料等級：真實資料只排除免費模型（Gateway 對 `data=real` 會跳過免費模型）。真實資料不進 PR、commit、訊息、log、公開位置；工單本文只放摘要與位置，不放內容。
+- 憑證與金鑰：只看檔案存不存在，不讀、不印、不寫入任何位置。
+- 不確定資料算不算真實：當作真實，停下問 PMO。
+- 腳本若會碰憑證、家目錄或其他專案，單上先寫明，不在腳本裡寫死路徑與機器位址。
