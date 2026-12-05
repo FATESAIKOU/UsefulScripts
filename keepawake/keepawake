@@ -1,0 +1,270 @@
+#!/bin/bash
+# keepawake - keep terminal programs (herdr / tmux / ...) running, lid closed too
+#   keepawake setup           (sudo, once) allow 'pmset -a disablesleep 0|1' and
+#                             'pmset -b lowpowermode 0|1' without password
+#   keepawake aiagent [N]     hold while any herdr agent is working; after N idle (default 300s,
+#                             accepts 300 / 300s / 5m / 1h) fall back to the normal sleep behavior
+#   keepawake always          hold until 'keepawake off'
+#   keepawake off             stop, back to the normal sleep behavior
+#   keepawake                 show current state
+#
+# "Hold" = no system sleep (idle or lid close, AC or battery) and no disk sleep, so CPU, disk
+#   and network stay fully available. Display sleep, screensaver and screen lock stay normal to
+#   save power. disablesleep also skips the display-off that normally comes with closing the lid,
+#   so the lid is checked every $LID_POLL s and the display is put to sleep when it closes
+#   (skipped when an external display is attached, i.e. clamshell mode).
+#   Network watchdog while holding: after $NET_FAIL_MAX failed pings in a row, cycle Wi-Fi.
+#   Battery saving while holding ($LOW_POWER=1): Low Power Mode is turned on for the battery
+#   profile only (pmset -b), which lowers CPU clocks / prefers efficiency cores; network is
+#   untouched and AC power stays at full speed. Restored on release, unless it was already on.
+# Releasing: the assertions are dropped; if the lid is closed the Mac sleeps right away,
+#   as it would have when the lid was shut.
+# WARNING: while holding, the Mac will NOT sleep in a closed bag - it can overheat.
+
+PIDFILE="/tmp/keepawake.pid"
+STATEFILE="/tmp/keepawake.state"
+LOG="/tmp/keepawake.log"
+SUDOERS_FILE="/etc/sudoers.d/keepawake"
+POLL=15
+LID_POLL=2
+DEFAULT_GRACE=300
+ACTIVE_STATES="working"   # regex over herdr agent_status: idle|working|blocked|done|unknown
+NET_FAIL_MAX=3
+PING_HOSTS=(1.1.1.1 8.8.8.8)
+LOW_POWER=1               # 1 = battery Low Power Mode while holding, 0 = leave it alone
+LPM_FLAG="/tmp/keepawake.lpm"   # exists while keepawake (not the user) turned Low Power Mode on
+
+log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
+
+running() { [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+sleep_disabled() { pmset -g | awk '$1 == "SleepDisabled" { exit !($2 == 1) }'; }
+lid_closed() { ioreg -r -k AppleClamshellState -d 1 | grep -q '"AppleClamshellState" = Yes'; }
+sudo_ok() { sudo -n -l /usr/bin/pmset -a disablesleep 1 >/dev/null 2>&1; }
+sudo_lpm_ok() { sudo -n -l /usr/bin/pmset -b lowpowermode 1 >/dev/null 2>&1; }
+battery_lpm() {  # lowpowermode of the battery profile (0|1)
+  pmset -g custom | awk '/^Battery Power:/ { b = 1; next } /Power:$/ { b = 0 } b && $1 == "lowpowermode" { print $2 }'
+}
+
+lpm_on() {
+  (( LOW_POWER )) || return 0
+  [[ -f "$LPM_FLAG" || "$(battery_lpm)" == 1 ]] && return 0   # ours already, or the user's own
+  if sudo -n /usr/bin/pmset -b lowpowermode 1 2>>"$LOG"; then
+    touch "$LPM_FLAG"
+    log "battery Low Power Mode on"
+  else
+    log "lowpowermode 1 failed (run 'keepawake setup'); CPU not throttled"
+  fi
+}
+lpm_off() {  # $1 = "interactive" to fall back to a password prompt
+  [[ -f "$LPM_FLAG" ]] || return 0
+  if sudo -n /usr/bin/pmset -b lowpowermode 0 2>>"$LOG" \
+     || { [[ "$1" == interactive ]] && sudo pmset -b lowpowermode 0; }; then
+    rm -f "$LPM_FLAG"
+    log "battery Low Power Mode restored to off"
+  fi
+}
+external_display() {  # any display that is not the built-in panel
+  system_profiler SPDisplaysDataType 2>/dev/null \
+    | awk '/Resolution:/ { n++ } /Connection Type: Internal/ { i++ } END { exit !(n > i) }'
+}
+
+# agent_status of every live agent in every running herdr session, one per line
+# (plain 'herdr agent list' only sees the default session)
+agent_states() {
+  local s
+  herdr session list --json 2>/dev/null \
+    | jq -r '.sessions[] | select(.running) | if .default then "" else .name end' 2>/dev/null \
+    | while IFS= read -r s; do
+        herdr ${s:+--session "$s"} agent list </dev/null 2>/dev/null
+      done \
+    | jq -r '.. | objects | select(has("pane_id") and has("agent_status")) | .agent_status' 2>/dev/null
+}
+
+agents_busy() { agent_states | grep -qE "^(${ACTIVE_STATES})$"; }
+
+net_ok() {
+  local h
+  for h in "${PING_HOSTS[@]}"; do
+    ping -c 1 -t 3 "$h" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
+cycle_wifi() {
+  local dev
+  dev=$(networksetup -listallhardwareports 2>/dev/null \
+    | awk '/Hardware Port: (Wi-Fi|AirPort)/ {getline; print $2; exit}')
+  [[ -n "$dev" ]] || { log "network down, no Wi-Fi device found"; return; }
+  log "network down ${NET_FAIL_MAX}x, cycling Wi-Fi ($dev)"
+  networksetup -setairportpower "$dev" off >>"$LOG" 2>&1
+  sleep 3
+  networksetup -setairportpower "$dev" on >>"$LOG" 2>&1
+}
+
+to_secs() {  # 300 | 300s | 5m | 1h -> seconds
+  local n=$1 mul=1
+  case "$n" in
+    *h) n=${n%h}; mul=3600 ;;
+    *m) n=${n%m}; mul=60 ;;
+    *s) n=${n%s} ;;
+  esac
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )) && echo $(( n * mul ))
+}
+
+# runs as its own process (keepawake __daemon MODE GRACE) so caffeinate -w can follow its pid
+daemon() {
+  local mode=$1 grace=$2 last_busy now held=0 caf_pid="" fails=0 lid_was_closed=0 t owner
+
+  hold() {
+    # -i idle sleep, -m disk sleep, -s system sleep on AC; no -d, so the display can still sleep
+    caffeinate -i -m -s -w $$ &
+    caf_pid=$!
+    sudo -n /usr/bin/pmset -a disablesleep 1 2>>"$LOG" \
+      || log "disablesleep 1 failed (run 'keepawake setup'); lid close will still sleep"
+    lpm_on
+    held=1
+    echo "$mode holding" > "$STATEFILE"
+    log "$mode: holding"
+  }
+  release() {
+    [[ -n "$caf_pid" ]] && kill "$caf_pid" 2>/dev/null
+    caf_pid=""
+    sleep_disabled && sudo -n /usr/bin/pmset -a disablesleep 0 2>>"$LOG"
+    lpm_off
+    held=0
+    echo "$mode released" > "$STATEFILE"
+  }
+  trap 'release; rm -f "$STATEFILE"; log "$mode: stopped"; exit 0' TERM INT
+
+  # single instance: PIDFILE names the owner; a daemon that finds another live pid there
+  # was superseded (e.g. two starts at once) and exits, leaving disablesleep / Low Power
+  # Mode to the owner. A missing PIDFILE (/tmp cleaned) is reclaimed instead.
+  echo $$ > "$PIDFILE"
+  last_busy=$(date +%s)   # start holding, with one grace period
+  while true; do
+    owner=$(cat "$PIDFILE" 2>/dev/null)
+    if [[ -z "$owner" ]]; then
+      echo $$ > "$PIDFILE"
+    elif [[ "$owner" != $$ ]] && kill -0 "$owner" 2>/dev/null; then
+      [[ -n "$caf_pid" ]] && kill "$caf_pid" 2>/dev/null
+      log "$mode: superseded by pid $owner, exiting"
+      exit 0
+    fi
+    now=$(date +%s)
+    [[ "$mode" == always ]] || agents_busy && last_busy=$now
+    if (( now - last_busy < grace )); then
+      (( held )) || hold
+      if net_ok; then
+        fails=0
+      elif (( ++fails >= NET_FAIL_MAX )); then
+        cycle_wifi
+        fails=0
+      fi
+    elif (( held )); then
+      release
+      log "$mode: no working agent for ${grace}s, released"
+      if lid_closed; then
+        log "$mode: lid closed, sleeping now"
+        pmset sleepnow >/dev/null
+      fi
+    fi
+    # wait POLL in LID_POLL steps; turn the display off right after the lid closes
+    for (( t = 0; t < POLL; t += LID_POLL )); do
+      if (( held )) && lid_closed; then
+        if (( ! lid_was_closed )) && ! external_display; then
+          pmset displaysleepnow >/dev/null
+          log "$mode: lid closed, display off"
+        fi
+        lid_was_closed=1
+      else
+        lid_was_closed=0
+      fi
+      sleep "$LID_POLL" & wait $!   # wait, so the TERM trap fires immediately
+    done
+  done
+}
+
+stop() {
+  # every daemon, not just the PIDFILE one, so no orphan survives; their TERM trap drops
+  # caffeinate + disablesleep + Low Power Mode
+  if pkill -f "keepawake __daemon"; then
+    sleep 1
+  fi
+  rm -f "$PIDFILE" "$STATEFILE"
+  if sleep_disabled; then
+    sudo -n /usr/bin/pmset -a disablesleep 0 2>/dev/null || sudo pmset -a disablesleep 0
+  fi
+  lpm_off interactive   # in case the daemon died without releasing
+}
+
+start() {  # $1 mode, $2 grace seconds (aiagent)
+  if [[ "$1" == aiagent ]]; then
+    command -v herdr >/dev/null || { echo "keepawake: herdr not found in PATH" >&2; return 1; }
+    command -v jq >/dev/null || { echo "keepawake: jq not found in PATH" >&2; return 1; }
+  fi
+  stop   # replace whatever mode was running
+  "$0" __daemon "$1" "$2" </dev/null >/dev/null 2>&1 &
+  echo $! > "$PIDFILE"
+  disown
+  log "$1: started${2:+ (grace ${2}s)}"
+
+  if [[ "$1" == aiagent ]]; then
+    echo "keepawake: aiagent - holding while a herdr agent is working, released after ${2}s idle"
+  else
+    echo "keepawake: always - holding until 'keepawake off'"
+  fi
+  sudo_ok || echo "           WARNING: lid close is NOT covered - run 'keepawake setup' once"
+  (( LOW_POWER )) && ! sudo_lpm_ok \
+    && echo "           WARNING: battery Low Power Mode NOT allowed - run 'keepawake setup' once"
+  return 0
+}
+
+setup() {
+  local tmp ok=1
+  tmp=$(mktemp)
+  printf '%s ALL=(root) NOPASSWD: %s\n' "$(id -un)" \
+    "/usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -b lowpowermode 1, /usr/bin/pmset -b lowpowermode 0" \
+    > "$tmp"
+  if visudo -cf "$tmp" >/dev/null && sudo install -m 0440 -o root -g wheel "$tmp" "$SUDOERS_FILE"; then
+    echo "keepawake: installed $SUDOERS_FILE ('pmset -a disablesleep 0|1', 'pmset -b lowpowermode 0|1' without password)"
+  else
+    echo "keepawake: sudoers install failed" >&2
+    ok=0
+  fi
+  rm -f "$tmp"
+  command -v herdr >/dev/null || echo "keepawake: note - herdr not in PATH ('aiagent' needs it)"
+  command -v jq >/dev/null || echo "keepawake: note - jq not in PATH ('aiagent' needs it)"
+  (( ok ))
+}
+
+show() {
+  if running; then
+    echo "keepawake: $(cat "$STATEFILE" 2>/dev/null || echo starting) (pid $(cat "$PIDFILE"))"
+  else
+    echo "keepawake: off"
+  fi
+  if command -v herdr >/dev/null && command -v jq >/dev/null; then
+    echo "herdr agents: $(agent_states | sort | uniq -c | awk '{printf "%s %s  ", $1, $2}')"
+  fi
+  echo "lid: $(lid_closed && echo closed || echo open)   SleepDisabled: $(sleep_disabled && echo 1 || echo 0)   setup: $(sudo_ok && sudo_lpm_ok && echo ok || echo "missing - run 'keepawake setup'")"
+  echo "battery Low Power Mode: $(battery_lpm)$([[ -f "$LPM_FLAG" ]] && echo ' (set by keepawake)')   in use now: $(pmset -g | awk '$1 == "lowpowermode" { print $2 }')"
+  echo "recent log:"
+  tail -3 "$LOG" 2>/dev/null | sed 's/^/  /'
+}
+
+usage() { echo "usage: keepawake {setup | aiagent [N[s|m|h]] | always | off}" >&2; }
+
+case "$1" in
+  setup) setup ;;
+  aiagent)
+    grace=$(to_secs "${2:-$DEFAULT_GRACE}") || { usage; exit 1; }
+    start aiagent "$grace" ;;
+  always) start always ;;
+  off)
+    stop
+    log "stopped"
+    echo "keepawake: off" ;;
+  __daemon) daemon "$2" "${3:-$DEFAULT_GRACE}" ;;
+  "") show; usage ;;
+  *) usage; exit 1 ;;
+esac
