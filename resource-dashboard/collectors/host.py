@@ -28,7 +28,7 @@ def collect_host(source_cfg, run_ssh=default_run_ssh, now=None):
         return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': 'invalid', 'data': None}
 
     script = _SAMPLER_PATH.read_text(encoding='utf-8')
-    env_argv = ['env', f'INTERVAL_SEC={interval_sec}', f'WORKER_CONTAINERS={" ".join(workers)}', 'sh', '-s']
+    env_argv = ['env', f'INTERVAL_SEC={interval_sec}', f"WORKER_CONTAINERS='{' '.join(workers)}'", 'sh', '-s']
     rc, stdout, stderr = run_ssh(ssh_target, env_argv, script, timeout=timeout)
     if rc != 0:
         return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': classify_rc_error(rc, stderr), 'data': None}

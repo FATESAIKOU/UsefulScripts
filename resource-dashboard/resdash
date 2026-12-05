@@ -18,7 +18,7 @@ from collectors.collect import collect_once
 from collectors.discover import build_auto_config
 from snapshot import write_snapshot
 
-DEFAULT_SNAPSHOT_PATH = Path(os.path.expanduser('~/.cache/resdash/snapshot.json'))
+DEFAULT_SNAPSHOT_PATH = '~/.cache/resdash/snapshot.json'
 WEB_DIR = BASE_DIR / 'web'
 
 
@@ -84,6 +84,7 @@ def run_collection(config_path=None, snapshot_path=DEFAULT_SNAPSHOT_PATH, state=
     cfg = build_auto_config(overrides=overrides)
     out_path = Path(os.path.expanduser(str(cfg.get('snapshot_path') or snapshot_path)))
     snap, new_state = collect_once(cfg, state=state)
+    out_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     write_snapshot(out_path, snap)
     return snap, new_state, out_path
 

@@ -28,11 +28,13 @@ Host fake-host-1 mlp-beta
 Host *
     ServerAliveInterval 30
 Host !bad mlp-wild*
+Host mlp-delta short
 """
 FAKE_WORKERS = [
     {'container': 'alpha', 'provider': 'fake-host-1'},
     {'container': 'beta', 'provider': 'fake-host-1'},
     {'container': 'gamma', 'provider': 'fake-host-2'},
+    {'container': 'mlp-delta', 'provider': 'fake-host-1'},
 ]
 
 
@@ -55,7 +57,7 @@ class DiscoverTest(unittest.TestCase):
 
     def test_only_host_lines_parsed(self):
         aliases = parse_ssh_host_aliases(self.cfg_path)
-        self.assertEqual(aliases, {'mlp-alpha', 'fake-host-1', 'mlp-beta'})
+        self.assertEqual(aliases, {'mlp-alpha', 'fake-host-1', 'mlp-beta', 'mlp-delta', 'short'})
         self.assertNotIn('/nonexistent/SECRET_KEY_PATH', aliases)
 
     def test_missing_ssh_config_is_empty(self):
@@ -71,7 +73,8 @@ class DiscoverTest(unittest.TestCase):
         self.assertEqual(by['sidecar:beta']['ssh_target'], 'mlp-beta')
         self.assertEqual(by['sidecar:gamma']['ssh_target'], '')
         self.assertEqual(by['host:fake-host-1']['ssh_target'], 'fake-host-1')
-        self.assertEqual(by['host:fake-host-1']['workers'], ['alpha', 'beta'])
+        self.assertEqual(by['host:fake-host-1']['workers'], ['alpha', 'beta', 'mlp-delta'])
+        self.assertEqual(by['sidecar:mlp-delta']['ssh_target'], 'mlp-delta')
         self.assertEqual(by['host:fake-host-2']['ssh_target'], '')
         self.assertEqual(by['github:default']['quota_id'], 'default')
         self.assertIn('ledger', by)
@@ -135,6 +138,44 @@ class CliTest(unittest.TestCase):
             self.assertIn(needle, out)
         self.assertTrue(str(resdash.DEFAULT_SNAPSHOT_PATH).endswith('.cache/resdash/snapshot.json'))
         self.assertTrue(resdash.WEB_DIR.is_dir())
+
+
+class HostQuotingTest(unittest.TestCase):
+    def test_multi_worker_env_value_is_quoted_for_remote_shell(self):
+        import shlex
+        from collectors.host import collect_host
+        seen = {}
+
+        def run_ssh(host, argv, stdin='', timeout=15, ssh_config=None):
+            seen['argv'] = argv
+            return 1, '', 'x'
+
+        collect_host({'source_id': 'host:h', 'host_id': 'h', 'ssh_target': 't', 'workers': ['a-1', 'b-2', 'c-3']}, run_ssh=run_ssh)
+        # ssh joins argv with spaces; the remote shell must see one env assignment.
+        remote = shlex.split(' '.join(seen['argv']))
+        self.assertIn('WORKER_CONTAINERS=a-1 b-2 c-3', remote)
+        self.assertEqual(remote[-2:], ['sh', '-s'])
+
+
+class FirstRunTest(unittest.TestCase):
+    def test_creates_missing_cache_dir_with_0700(self):
+        import os
+        import stat
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home:
+            gh = fake_gh([])
+            with mock.patch.dict(os.environ, {'HOME': home}), \
+                 mock.patch.object(resdash, 'collect_once', lambda cfg, state=None: collect_once(
+                     cfg, state=state, run_gh=lambda a, timeout=10: (1, '', 'unavailable'),
+                     run_ssh=lambda *a, **k: (1, '', 'unavailable'), sleep_fn=lambda s: None)), \
+                 mock.patch.object(resdash, 'build_auto_config', lambda overrides=None: build_auto_config(
+                     Path(home) / 'none', run_gh=gh, overrides=overrides)):
+                d = Path(home) / '.cache' / 'resdash'
+                self.assertFalse(d.exists())
+                snap, _, out = resdash.run_collection()
+                self.assertEqual(out, d / 'snapshot.json')
+                self.assertTrue(out.is_file())
+                self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700)
 
 
 if __name__ == '__main__':

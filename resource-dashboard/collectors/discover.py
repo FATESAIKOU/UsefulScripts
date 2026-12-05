@@ -73,7 +73,7 @@ def build_auto_config(
     for w in workers:
         container = w['container']
         provider = w.get('provider')
-        worker_alias = f'mlp-{container}'
+        worker_alias = container if container.startswith('mlp-') else f'mlp-{container}'
         sources.append({
             'source_id': f'sidecar:{container}',
             'kind': 'sidecar',
