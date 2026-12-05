@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ローカル文字起こし</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main>
+    <h1>ローカル文字起こし</h1>
+
+    <div class="row">
+      <label>音源
+        <select id="mode-select">
+          <option value="mic">マイク</option>
+          <option value="tab">タブの音声</option>
+          <option value="system" data-system>PC全体の音声</option>
+          <option value="mic+tab">マイク＋タブ</option>
+          <option value="mic+system" data-system>マイク＋PC全体の音声</option>
+        </select>
+      </label>
+      <label>言語
+        <select id="lang-select">
+          <option value="ja-JP" selected>日本語</option>
+          <option value="en-US">English</option>
+        </select>
+      </label>
+    </div>
+    <p id="target-text" class="hint" hidden></p>
+
+    <div class="row">
+      <button id="start-btn" type="button">開始</button>
+      <button id="pause-btn" type="button" disabled>一時停止</button>
+      <button id="stop-btn" type="button" disabled>停止</button>
+      <button id="download-btn" type="button" disabled>文字起こしをダウンロード</button>
+    </div>
+
+    <p class="status">状態：<span id="status-text">待機中</span></p>
+    <p id="lang-status-text" class="hint"></p>
+    <button id="install-btn" type="button" hidden>認識モデルをダウンロード</button>
+    <p id="notice-box" class="notice" hidden></p>
+    <p id="error-box" class="error" role="alert" hidden></p>
+
+    <textarea id="transcript" readonly placeholder="ここに文字起こしが表示されます。"></textarea>
+  </main>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

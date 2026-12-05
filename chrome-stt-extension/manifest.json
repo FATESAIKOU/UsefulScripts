@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "ローカル文字起こし",
+  "version": "0.1.0",
+  "description": "音声を外部に送信せず、Chrome のローカル音声認識で文字起こしします。",
+  "permissions": ["tabCapture", "desktopCapture", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "文字起こしを開く" }
+}
