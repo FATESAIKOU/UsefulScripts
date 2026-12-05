@@ -24,6 +24,8 @@ def number(v):
     if type(v) not in (int, float) or not math.isfinite(v) or v < 0: fail()
 def integer(v):
     if type(v) is not int or v < 0: fail()
+def positive_integer(v):
+    if type(v) is not int or v <= 0: fail()
 def boolean(v):
     if type(v) is not bool: fail()
 def timestamp(v):
@@ -51,7 +53,7 @@ def group(v):
     obj(v, {'kind': enum('worker','ci'), 'id': string, **{n: nullable(integer if n == 'mem_bytes' else number) for n in names}, 'coverage': coverage, 'metrics_quality': lambda q: metrics(q,names,v)})
 def host(v):
     names = ['logical_cpus','cpu_percent','mem_used_bytes','mem_total_bytes','mem_percent']
-    obj(v, {'host_id': string, 'logical_cpus': nullable(integer), **{n: nullable(integer if n in ('mem_used_bytes','mem_total_bytes') else number) for n in names[1:]}, 'groups': lambda x: array(x,group), 'metrics_quality': lambda q: metrics(q,names,v), 'source_id': string})
+    obj(v, {'host_id': string, 'logical_cpus': nullable(positive_integer), **{n: nullable(integer if n in ('mem_used_bytes','mem_total_bytes') else number) for n in names[1:]}, 'groups': lambda x: array(x,group), 'metrics_quality': lambda q: metrics(q,names,v), 'source_id': string})
     unique(v['groups'], lambda g: (g['kind'],g['id']))
 def source(v):
     obj(v, {'source_id': string, 'kind': enum('ledger','sidecar','host','github','cost'), 'status': status, 'observed_at': nullable(timestamp), 'last_success_at': nullable(timestamp), 'error_code': error})
