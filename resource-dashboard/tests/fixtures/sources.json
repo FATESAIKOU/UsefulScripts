@@ -1,0 +1,8 @@
+[
+  {"source_id":"ledger-a","kind":"ledger","last_success_at":"2026-01-01T00:00:00Z","error_code":null,"data":["worker-1"]},
+  {"source_id":"sidecar-a","kind":"sidecar","last_success_at":"2026-01-01T00:00:00Z","error_code":null,"data":{"sidecar_id":"sidecar-a","worker_id":"worker-1","agents":[{"id":"agent-1","state":"running"},{"id":"agent-2","state":"exited","issue":null}]}},
+  {"source_id":"sidecar-b","kind":"sidecar","last_success_at":"2026-01-01T00:00:00Z","error_code":null,"data":{"sidecar_id":"sidecar-b","agents":[{"id":"agent-1","state":"running","issue":"repo#1"}]}},
+  {"source_id":"github-a","kind":"github","last_success_at":"2026-01-01T00:00:00Z","error_code":null,"data":[{"quota_id":"quota-a","bucket":"core","limit":100,"used":20,"remaining":80,"reset_at":"2026-01-01T01:00:00Z"},{"quota_id":"quota-b","bucket":"core","limit":100,"used":50,"remaining":50,"reset_at":"2026-01-01T01:00:00Z"}]},
+  {"source_id":"host-a","kind":"host","last_success_at":null,"error_code":"unauthorized","data":null},
+  {"source_id":"cost-a","kind":"cost","last_success_at":null,"error_code":"unsupported","data":null}
+]
