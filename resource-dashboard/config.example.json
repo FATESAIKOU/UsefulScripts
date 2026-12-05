@@ -1,0 +1,38 @@
+{
+  "_comment": "Example config using fake aliases only. Copy outside the repo and fill real targets.",
+  "sources": [
+    {
+      "source_id": "ledger-main",
+      "kind": "ledger",
+      "repo": "example-org/example-pool",
+      "timeout_sec": 10
+    },
+    {
+      "source_id": "sidecar-worker-1",
+      "kind": "sidecar",
+      "sidecar_id": "sidecar-1",
+      "worker_id": "worker-1",
+      "ssh_target": "worker-1",
+      "port": 8471,
+      "timeout_sec": 10
+    },
+    {
+      "source_id": "host-a",
+      "kind": "host",
+      "host_id": "host-a",
+      "ssh_target": "host-a",
+      "interval_sec": 1,
+      "workers": ["worker-1"],
+      "timeout_sec": 15
+    },
+    {
+      "source_id": "quota-main",
+      "kind": "github",
+      "quota_id": "quota-main",
+      "timeout_sec": 10,
+      "retries": 2,
+      "backoff_base_sec": 1.0,
+      "backoff_max_sec": 60.0
+    }
+  ]
+}

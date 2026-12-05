@@ -41,28 +41,57 @@ def normalize(records, now):
                 w['ledger_present'] = True
                 w['source_ids'].append(sid)
         elif kind == 'sidecar':
-            if type(data) is not dict or type(data.get('agents')) is not list:
-                raise SchemaError('invalid sidecar')
-            worker_id = data.get('worker_id')
+            if type(data) is not dict or not isinstance(data.get('sidecar_id'), str) or type(data.get('agents')) is not list:
+                snapshot['sources'][-1].update(status='unknown', error_code='invalid')
+                continue
+            try:
+                worker_id = data.get('worker_id')
+                agents_to_add = []
+                for a in data['agents']:
+                    if type(a) is not dict:
+                        raise TypeError('agent not dict')
+                    issue = a.get('issue')
+                    agents_to_add.append({'sidecar_id': data['sidecar_id'], 'worker_id': worker_id, 'id': a['id'], 'agent': a.get('agent'), 'role': a.get('role'), 'state': a['state'], 'issue': issue, 'issue_status': 'unknown' if 'issue' not in a else 'unassigned' if issue is None else 'known', 'source_id': sid})
+            except (KeyError, TypeError, ValueError):
+                snapshot['sources'][-1].update(status='unknown', error_code='invalid')
+                continue
             if worker_id is not None:
                 w = workers.setdefault(worker_id, {'worker_id': worker_id, 'ledger_present': None, 'observed_present': None, 'host_id': None, 'source_ids': []})
                 w['observed_present'] = True
-                w['source_ids'].append(sid)
-            for a in data['agents']:
-                issue = a.get('issue')
-                snapshot['agents'].append({'sidecar_id': data['sidecar_id'], 'worker_id': worker_id, 'id': a['id'], 'agent': a.get('agent'), 'role': a.get('role'), 'state': a['state'], 'issue': issue, 'issue_status': 'unknown' if 'issue' not in a else 'unassigned' if issue is None else 'known', 'source_id': sid})
+                if sid not in w['source_ids']:
+                    w['source_ids'].append(sid)
+            snapshot['agents'].extend(agents_to_add)
         elif kind in ('host','github','cost'):
-            if type(data) is not list: raise SchemaError('invalid source data')
+            if type(data) is not list:
+                snapshot['sources'][-1].update(status='unknown', error_code='invalid')
+                continue
             fields = {'host': HOST_FIELDS, 'github': GITHUB_FIELDS, 'cost': COST_FIELDS}[kind]
-            for row in data:
-                clean = {key: deepcopy(row[key]) for key in fields}
-                clean['source_id'] = sid
-                if kind == 'host':
-                    # Never let upstream fresh quality survive stale source data.
-                    for item in [clean] + clean['groups']:
-                        for quality in item['metrics_quality'].values():
-                            if q['status'] == 'stale' and quality['status'] == 'fresh': quality['status'] = 'stale'
-                snapshot[{'host':'hosts', 'github':'github', 'cost':'costs'}[kind]].append(clean)
+            try:
+                rows_to_add = []
+                for row in data:
+                    if type(row) is not dict:
+                        raise TypeError('row not dict')
+                    clean = {key: deepcopy(row[key]) for key in fields}
+                    clean['source_id'] = sid
+                    if kind == 'host':
+                        # Never let upstream fresh quality survive stale source data.
+                        for item in [clean] + clean['groups']:
+                            for quality in item['metrics_quality'].values():
+                                if q['status'] == 'stale' and quality['status'] == 'fresh': quality['status'] = 'stale'
+                    rows_to_add.append(clean)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                snapshot['sources'][-1].update(status='unknown', error_code='invalid')
+                continue
+            if kind == 'host':
+                for clean in rows_to_add:
+                    for g in clean['groups']:
+                        if g.get('kind') == 'worker':
+                            w = workers.setdefault(g['id'], {'worker_id': g['id'], 'ledger_present': None, 'observed_present': None, 'host_id': None, 'source_ids': []})
+                            w['host_id'] = clean['host_id']
+                            w['observed_present'] = True
+                            if sid not in w['source_ids']:
+                                w['source_ids'].append(sid)
+            snapshot[{'host':'hosts', 'github':'github', 'cost':'costs'}[kind]].extend(rows_to_add)
     for alias, worker in workers.items():
         if ledgers and worker['ledger_present'] is None:
             worker['ledger_present'] = False
