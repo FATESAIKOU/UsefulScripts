@@ -12,11 +12,10 @@ import { createClock, startClock, pauseClock, resumeClock, activeMs } from './cl
 import { createCaptionState, applyRecognitionResults, finalizePending } from './captions.js';
 import { formatDownloadText, downloadFileName } from './transcript.js';
 import { formatClock, isNearBottom, rmsLevel, meterFill, smoothLevel, formatErrorDetail } from './ui.js';
-import { acquireCapture, modeUses } from './capture.js';
+import { acquireCapture } from './capture.js';
 import { checkLanguageAvailability, installLanguagePack, startRecognition } from './recognition.js';
 
 const SETTLE_TIMEOUT_MS = 3000;
-const SYSTEM_FAILURES_BEFORE_HIDE = 2;
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -33,7 +32,6 @@ const els = {
   meter: $('meter'),
   sourceNote: $('source-note'),
   langStatusText: $('lang-status-text'),
-  targetText: $('target-text'),
   noticeBox: $('notice-box'),
   noticeText: $('notice-text'),
   noticeClose: $('notice-close'),
@@ -56,9 +54,6 @@ let restartTimerId = null;
 let settleResolve = null; // set while waiting for the recognizer to end (pause/stop)
 let transitioning = false; // pause/resume in progress
 let langAvailability = 'unknown';
-let target = null;
-let systemFailures = 0;
-let systemHidden = false;
 let notice = '';
 let errorDismissed = false;
 let errorDetail = '';
@@ -73,17 +68,13 @@ const BADGE_STATES = {
   [STATES.ERROR]: 'error',
 };
 
-const TAB_NOTE =
-  '共有ダイアログで録音したいタブを選び、「タブの音声も共有する」をオンにしてください（画面全体の共有は不要）。';
+const SHARE_NOTE =
+  '共有ダイアログでタブ・ウィンドウ・画面のいずれかを選び、「音声を共有」をオンにしてください（映像は使いません）。タブを選ぶと、どの環境でも音声を共有できます。';
 
 const SOURCE_NOTES = {
   mic: 'マイクの音声を取り込みます。',
-  tab: TAB_NOTE,
-  system:
-    'Chrome の仕様上、共有ダイアログで画面を選び「音声を共有」をオンにしてください（映像は使いません）。',
-  'mic+tab': `マイクを取り込みます。${TAB_NOTE}`,
-  'mic+system':
-    'Chrome の仕様上、共有ダイアログで画面を選び「音声を共有」をオンにしてください（映像は使いません）。',
+  system: SHARE_NOTE,
+  'mic+system': `マイクも取り込みます。${SHARE_NOTE}`,
 };
 
 const STATUS_LABELS = {
@@ -112,17 +103,13 @@ const ERROR_MESSAGES = {
   'language-not-supported': 'この言語のローカル音声認識を利用できません。',
   'audio-capture': '音声を取得できませんでした。入力デバイスを確認してください。',
   'track-ended': '音声の取得が終了しました。共有の停止やデバイスの切断が原因の可能性があります。',
-  'no-target-tab':
-    '対象のタブがありません。',
-  'tab-capture-failed': 'タブの音声を取得できませんでした。',
-  'no-audio-track': '音声を取得できませんでした。',
   NotFoundError: '音声の入力デバイスが見つかりませんでした。',
   'not-supported': 'このブラウザーでは音声認識を利用できません。',
   'max-failures-exceeded': '音声認識が繰り返し停止したため、中断しました。',
 };
 
-const NO_TAB_AUDIO_NOTICE =
-  '共有するタブを選び、「タブの音声も共有する」をオンにしてください。';
+const NO_SHARED_AUDIO_NOTICE =
+  '共有ダイアログで「音声を共有」をオンにしてください。タブを選ぶとどの環境でも音声を共有できます。';
 
 const describeError = (code) => ERROR_MESSAGES[code] ?? `エラーが発生しました（${code}）。`;
 
@@ -158,11 +145,6 @@ function render() {
   els.installBtn.hidden = langAvailability !== 'downloadable';
   els.installBtn.disabled = !isIdle;
 
-  for (const opt of els.mode.querySelectorAll('option[data-system]')) {
-    opt.hidden = systemHidden;
-    opt.disabled = systemHidden;
-  }
-
   els.noticeBox.hidden = !notice;
   els.noticeText.textContent = notice;
   const showError = status === STATES.ERROR && !errorDismissed;
@@ -172,7 +154,6 @@ function render() {
   els.sourceNote.textContent = SOURCE_NOTES[els.mode.value] ?? '';
   updateTimer();
 
-  els.targetText.hidden = true; // legacy element; the tab picker needs no target tab
 }
 
 function isRecordingState(status) {
@@ -412,41 +393,6 @@ function handleRecognitionEnd(gen) {
 
 // ---- audio sources ---------------------------------------------------------
 
-async function getTabStreamId() {
-  const res = await chrome.runtime.sendMessage({ type: 'get-tab-stream-id' });
-  if (!res || res.error) {
-    throw Object.assign(new Error(res?.error ?? 'no response'), {
-      code: res?.error === 'no-target-tab' ? 'no-target-tab' : 'tab-capture-failed',
-    });
-  }
-  return res.streamId;
-}
-
-function getDesktopStreamId() {
-  return new Promise((resolve, reject) => {
-    chrome.desktopCapture.chooseDesktopMedia(['screen', 'window', 'audio'], (streamId, options) => {
-      if (!streamId) return resolve(null);
-      if (options && options.canRequestAudioTrack === false) {
-        return reject(Object.assign(new Error('audio not shared'), { code: 'no-audio-track' }));
-      }
-      resolve(streamId);
-    });
-  });
-}
-
-function handleSystemAudioFailure() {
-  systemFailures += 1;
-  if (systemFailures >= SYSTEM_FAILURES_BEFORE_HIDE) {
-    systemHidden = true;
-    if (modeUses(els.mode.value).system) els.mode.value = 'mic';
-    notice =
-      'この環境では「PC全体の音声」を取得できないため、選択肢を非表示にしました。マイクまたはタブの音声をお使いください。';
-  } else {
-    notice =
-      'PC全体の音声を取得できませんでした。共有ダイアログで「音声を共有」にチェックを入れて、もう一度お試しください。';
-  }
-}
-
 // ---- user actions ----------------------------------------------------------
 
 async function handleStart() {
@@ -476,8 +422,6 @@ async function handleStart() {
     const capture = await acquireCapture({
       mode: els.mode.value,
       isCancelled: () => shouldDisposeLateStream(appState),
-      getTabStreamId,
-      getDesktopStreamId,
       onTrackEnded: () => {
         if (settleResolve) return settle();
         if (appState.status === STATES.IDLE || appState.status === STATES.STOPPING) return;
@@ -506,17 +450,14 @@ async function handleStart() {
       render();
       return;
     }
-    if (err.code === 'user-cancelled' || err.code === 'no-tab-audio') {
-      // The user closed the picker, or shared a tab without its audio: not an
+    if (err.code === 'user-cancelled' || err.code === 'no-shared-audio') {
+      // The user closed the picker, or shared without audio: not an
       // error, just tell them and go back to idle.
       releaseResources();
       appState = createInitialState();
-      notice = err.code === 'no-tab-audio' ? NO_TAB_AUDIO_NOTICE : 'キャンセルしました。';
+      notice = err.code === 'no-shared-audio' ? NO_SHARED_AUDIO_NOTICE : 'キャンセルしました。';
       render();
       return;
-    }
-    if (err.code === 'no-audio-track' && modeUses(els.mode.value).system) {
-      handleSystemAudioFailure();
     }
     fail(err.code || err.name || 'audio-capture', formatErrorDetail(err));
   }
@@ -612,16 +553,6 @@ function handleDownload() {
 
 // ---- init ------------------------------------------------------------------
 
-async function refreshTarget() {
-  try {
-    const res = await chrome.runtime.sendMessage({ type: 'get-target' });
-    target = res?.target ?? null;
-  } catch {
-    target = null;
-  }
-  render();
-}
-
 async function loadPrefs() {
   try {
     const prefs = await chrome.storage.local.get(['lang', 'mode']);
@@ -662,13 +593,8 @@ els.mode.addEventListener('change', () => {
   savePrefs();
   render();
 });
-chrome.storage.onChanged.addListener(refreshTarget);
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshTarget();
-});
 
 await loadPrefs();
-await refreshTarget();
 renderTranscript();
 drawMeter();
 refreshLanguageStatus();

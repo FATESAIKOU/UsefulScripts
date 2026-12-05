@@ -68,10 +68,9 @@ test('missing API reports unsupported', async () => {
 });
 
 test('modeUses maps modes to sources', () => {
-  assert.deepEqual(modeUses('mic'), { mic: true, tab: false, system: false });
-  assert.deepEqual(modeUses('mic+tab'), { mic: true, tab: true, system: false });
-  assert.deepEqual(modeUses('mic+system'), { mic: true, tab: false, system: true });
-  assert.deepEqual(modeUses('system'), { mic: false, tab: false, system: true });
+  assert.deepEqual(modeUses('mic'), { mic: true, system: false });
+  assert.deepEqual(modeUses('mic+system'), { mic: true, system: true });
+  assert.deepEqual(modeUses('system'), { mic: false, system: true });
 });
 
 function makeTrack(onStop = () => {}) {
@@ -104,31 +103,20 @@ function makeAudioContext(log) {
   };
 }
 
-test('mic+tab mixes at 0.5; only the tab source reaches the speakers; constraints use stream id', async () => {
+test('mic+system mixes at 0.5 and nothing reaches the speakers', async () => {
   const log = { connections: [], gains: [], output: makeTrack() };
-  const calls = [];
-  const micStream = makeStream([makeTrack()]);
-  const tabStream = makeStream([makeTrack()]);
   const capture = await acquireCapture({
-    mode: 'mic+tab',
-    tabMethod: 'tabCapture',
+    mode: 'mic+system',
     isCancelled: () => false,
     onTrackEnded() {},
-    getTabStreamId: async () => 'TAB-ID',
     mediaDevices: {
-      async getUserMedia(c) {
-        calls.push(c);
-        return c.audio === true ? micStream : tabStream;
-      },
+      getUserMedia: async () => makeStream([makeTrack()]),
+      getDisplayMedia: async () => makeStream([makeTrack()], [makeTrack()]),
     },
     AudioContextCtor: makeAudioContext(log),
   });
-  assert.ok(capture);
-  assert.deepEqual(calls[0].audio, { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: 'TAB-ID' } });
   assert.deepEqual(log.gains.map((g) => g.gain.value), [0.5, 0.5]);
-  const toSpeaker = log.connections.filter((c) => c.to === log.speaker);
-  assert.equal(toSpeaker.length, 1);
-  assert.equal(toSpeaker[0].stream, tabStream, 'mic must never reach the speakers');
+  assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 0);
   capture.setEnabled(false);
   assert.equal(log.output.enabled, false);
   capture.cleanup();
@@ -145,38 +133,6 @@ test('mic only: gain 1.0 and nothing reaches the speakers', async () => {
   });
   assert.equal(log.gains[0].gain.value, 1);
   assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 0);
-});
-
-test('system capture without an audio track throws no-audio-track and stops the tracks', async () => {
-  let stopped = 0;
-  const video = makeTrack(() => { stopped += 1; });
-  await assert.rejects(
-    acquireCapture({
-      mode: 'system',
-      isCancelled: () => false,
-      onTrackEnded() {},
-      getDesktopStreamId: async () => 'DESK-ID',
-      mediaDevices: { getUserMedia: async () => makeStream([], [video]) },
-      AudioContextCtor: class {},
-    }),
-    { code: 'no-audio-track' }
-  );
-  assert.ok(stopped >= 1);
-  assert.equal(video.readyState, 'ended');
-});
-
-test('cancelled desktop picker throws user-cancelled', async () => {
-  await assert.rejects(
-    acquireCapture({
-      mode: 'system',
-      isCancelled: () => false,
-      onTrackEnded() {},
-      getDesktopStreamId: async () => null,
-      mediaDevices: { getUserMedia: async () => { throw new Error('not called'); } },
-      AudioContextCtor: class {},
-    }),
-    { code: 'user-cancelled' }
-  );
 });
 
 test('a stream that arrives after the user stopped is disposed immediately', async () => {
@@ -198,39 +154,6 @@ test('a stream that arrives after the user stopped is disposed immediately', asy
   assert.equal(stopped, 1);
 });
 
-test('system capture stops the video track at once and keeps only the audio', async () => {
-  const log = { connections: [], gains: [], output: makeTrack() };
-  const audio = makeTrack();
-  const video = makeTrack();
-  const capture = await acquireCapture({
-    mode: 'system',
-    isCancelled: () => false,
-    onTrackEnded() {},
-    getDesktopStreamId: async () => 'DESK-ID',
-    mediaDevices: { getUserMedia: async () => makeStream([audio], [video]) },
-    AudioContextCtor: makeAudioContext(log),
-  });
-  assert.equal(video.readyState, 'ended');
-  assert.equal(audio.readyState, 'live');
-  assert.equal(capture.isTrackLive(), true);
-});
-
-test('system capture whose audio dies with the video is reported as no-audio-track', async () => {
-  const audio = makeTrack();
-  const video = makeTrack(() => { audio.readyState = 'ended'; });
-  await assert.rejects(
-    acquireCapture({
-      mode: 'system',
-      isCancelled: () => false,
-      onTrackEnded() {},
-      getDesktopStreamId: async () => 'DESK-ID',
-      mediaDevices: { getUserMedia: async () => makeStream([audio], [video]) },
-      AudioContextCtor: class {},
-    }),
-    { code: 'no-audio-track' }
-  );
-});
-
 test('level analyser is fed by the mix and never reaches the speakers', async () => {
   const log = { connections: [], gains: [], output: makeTrack() };
   const Base = makeAudioContext(log);
@@ -249,49 +172,57 @@ test('level analyser is fed by the mix and never reaches the speakers', async ()
 
 const domErr = (name, msg = '') => Object.assign(new Error(msg), { name });
 
-test('tab mode asks getDisplayMedia for the tab picker, stops video, keeps audio, no speaker echo', async () => {
+test('system mode asks getDisplayMedia with the documented options and no tab restriction', async () => {
   const log = { connections: [], gains: [], output: makeTrack() };
   const calls = [];
   const audio = makeTrack();
   const video = makeTrack();
   const capture = await acquireCapture({
-    mode: 'tab',
+    mode: 'system',
     isCancelled: () => false,
     onTrackEnded() {},
     mediaDevices: { getDisplayMedia: async (c) => { calls.push(c); return makeStream([audio], [video]); } },
     AudioContextCtor: makeAudioContext(log),
   });
-  assert.deepEqual(calls, [{
-    video: { displaySurface: 'browser' },
-    audio: true,
-    preferCurrentTab: false,
-    selfBrowserSurface: 'exclude',
-    surfaceSwitching: 'exclude',
-  }]);
+  assert.deepEqual(calls, [{ video: true, audio: true, systemAudio: 'include', selfBrowserSurface: 'exclude' }]);
   assert.equal(video.readyState, 'ended');
   assert.equal(audio.readyState, 'live');
-  assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 0);
   assert.equal(capture.isTrackLive(), true);
 });
 
-test('tab picker without an audio track throws no-tab-audio and stops the video', async () => {
+test('shared stream without audio throws no-shared-audio and stops the video', async () => {
   const video = makeTrack();
   await assert.rejects(
     acquireCapture({
-      mode: 'tab',
+      mode: 'system',
       isCancelled: () => false,
       onTrackEnded() {},
       mediaDevices: { getDisplayMedia: async () => makeStream([], [video]) },
       AudioContextCtor: class {},
     }),
-    { code: 'no-tab-audio' }
+    { code: 'no-shared-audio' }
   );
   assert.equal(video.readyState, 'ended');
 });
 
-test('closing the tab picker (NotAllowedError) is user-cancelled; other errors pass through', async () => {
+test('shared audio that dies with the video is reported as no-shared-audio', async () => {
+  const audio = makeTrack();
+  const video = makeTrack(() => { audio.readyState = 'ended'; });
+  await assert.rejects(
+    acquireCapture({
+      mode: 'system',
+      isCancelled: () => false,
+      onTrackEnded() {},
+      mediaDevices: { getDisplayMedia: async () => makeStream([audio], [video]) },
+      AudioContextCtor: class {},
+    }),
+    { code: 'no-shared-audio' }
+  );
+});
+
+test('closing the share dialog (NotAllowedError) is user-cancelled; other errors pass through', async () => {
   const run = (err) => acquireCapture({
-    mode: 'mic+tab',
+    mode: 'mic+system',
     isCancelled: () => false,
     onTrackEnded() {},
     mediaDevices: { getDisplayMedia: async () => { throw err; } },
@@ -301,17 +232,21 @@ test('closing the tab picker (NotAllowedError) is user-cancelled; other errors p
   await assert.rejects(run(domErr('NotFoundError', 'x')), (e) => e.name === 'NotFoundError' && e.code === undefined);
 });
 
-test('legacy tabCapture method still works and routes tab audio back to the speakers', async () => {
-  const log = { connections: [], gains: [], output: makeTrack() };
-  const tabStream = makeStream([makeTrack()]);
-  await acquireCapture({
-    mode: 'tab',
-    tabMethod: 'tabCapture',
-    isCancelled: () => false,
+test('a share that arrives after the user stopped is disposed immediately', async () => {
+  let stopped = 0;
+  const audio = makeTrack(() => { stopped += 1; });
+  let release;
+  const pending = new Promise((res) => { release = res; });
+  let cancelled = false;
+  const p = acquireCapture({
+    mode: 'system',
+    isCancelled: () => cancelled,
     onTrackEnded() {},
-    getTabStreamId: async () => 'TAB-ID',
-    mediaDevices: { getUserMedia: async () => tabStream },
-    AudioContextCtor: makeAudioContext(log),
+    mediaDevices: { getDisplayMedia: () => pending },
+    AudioContextCtor: class {},
   });
-  assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 1);
+  cancelled = true;
+  release(makeStream([audio]));
+  assert.equal(await p, null);
+  assert.equal(stopped, 1);
 });

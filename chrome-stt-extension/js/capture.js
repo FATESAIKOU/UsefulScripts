@@ -1,30 +1,23 @@
 /**
  * Audio capture & Web Audio mixing for the extension.
  *
- * Modes: 'mic' | 'tab' | 'system' | 'mic+tab' | 'mic+system'
+ * Modes: 'mic' | 'system' | 'mic+system'
  *
- * - tab (default, tabMethod 'display'): Chrome's tab picker via getDisplayMedia.
- *   Video is required by Chrome, so it is requested and stopped at once; only
- *   the audio is kept. The shared tab keeps playing on its own, so the audio
- *   is NOT routed back to the speakers (that would echo).
- * - tab (tabMethod 'tabCapture', kept but not used by the UI): stream id comes
- *   from the service worker (getTabStreamId), consumed with
- *   getUserMedia({ chromeMediaSource: 'tab' }). Capturing mutes the tab, so the
- *   tab audio is also routed back to the speakers.
- * - system: stream id from chrome.desktopCapture (getDesktopStreamId), consumed
- *   with getUserMedia({ chromeMediaSource: 'desktop' }). Needs "share audio".
- *   Chrome insists on a video track for desktop capture, so it is requested
- *   but stopped immediately; only the audio track is kept and used.
+ * - system ("PC audio"): Chrome's share dialog via getDisplayMedia. The user may
+ *   pick a tab, a window or the whole screen. Chrome insists on a video track,
+ *   so it is requested but stopped immediately; only the audio track is kept.
+ *   Sharing a tab gives audio on every OS; window sharing has none, and
+ *   whole-screen audio depends on the OS. Shared audio is NOT routed back to
+ *   the speakers (the source keeps playing by itself; routing would echo).
  * - Microphone and mixed output are NEVER connected to audioCtx.destination
  *   (prevents speaker feedback).
  */
 
-export const MODES = Object.freeze(['mic', 'tab', 'system', 'mic+tab', 'mic+system']);
+export const MODES = Object.freeze(['mic', 'system', 'mic+system']);
 
 export function modeUses(mode) {
   return {
     mic: mode === 'mic' || mode.startsWith('mic+'),
-    tab: mode === 'tab' || mode === 'mic+tab',
     system: mode === 'system' || mode === 'mic+system',
   };
 }
@@ -51,19 +44,14 @@ export function dropVideoTracks(stream) {
   }
 }
 
-export const TAB_PICKER_OPTIONS = Object.freeze({
-  video: true,
-  audio: true,
-  preferCurrentTab: false,
-  selfBrowserSurface: 'exclude',
-  surfaceSwitching: 'exclude',
-  video_displaySurface: 'browser',
-});
-
-/** getDisplayMedia constraints for the tab picker (opens on the Chrome tab list). */
-export function tabPickerConstraints() {
-  const { video_displaySurface, ...rest } = TAB_PICKER_OPTIONS;
-  return { ...rest, video: { displaySurface: video_displaySurface } };
+/** getDisplayMedia constraints for the share dialog (tab, window or screen). */
+export function displayConstraints() {
+  return {
+    video: true,
+    audio: true,
+    systemAudio: 'include',
+    selfBrowserSurface: 'exclude',
+  };
 }
 
 const fail = (message, code) => Object.assign(new Error(message), { code });
@@ -73,9 +61,6 @@ const fail = (message, code) => Object.assign(new Error(message), { code });
  *   mode: string,
  *   isCancelled: () => boolean,
  *   onTrackEnded: (reason: string) => void,
- *   tabMethod?: 'display' | 'tabCapture',
- *   getTabStreamId?: () => Promise<string>,
- *   getDesktopStreamId?: () => Promise<string | null>,
  *   mediaDevices?: MediaDevices,
  *   AudioContextCtor?: typeof AudioContext,
  * }} options
@@ -85,25 +70,20 @@ export async function acquireCapture({
   mode,
   isCancelled,
   onTrackEnded,
-  tabMethod = 'display',
-  getTabStreamId,
-  getDesktopStreamId,
   mediaDevices = globalThis.navigator?.mediaDevices,
   AudioContextCtor = globalThis.AudioContext || globalThis.webkitAudioContext,
 }) {
   if (!MODES.includes(mode)) throw fail(`unknown mode: ${mode}`, 'bad-mode');
   if (!mediaDevices) throw fail('mediaDevices is not available', 'not-supported');
   const uses = modeUses(mode);
-  const mixed = [uses.mic, uses.tab, uses.system].filter(Boolean).length > 1;
+  const mixed = [uses.mic, uses.system].filter(Boolean).length > 1;
 
   let micStream = null;
-  let tabStream = null;
   let systemStream = null;
   let audioCtx = null;
 
   const cleanupAll = () => {
     stopStreamTracks(micStream);
-    stopStreamTracks(tabStream);
     stopStreamTracks(systemStream);
     if (audioCtx && audioCtx.state !== 'closed') {
       audioCtx.close().catch(() => {});
@@ -111,11 +91,11 @@ export async function acquireCapture({
   };
 
   try {
-    if (uses.tab && tabMethod === 'display') {
+    if (uses.system) {
       try {
-        tabStream = await mediaDevices.getDisplayMedia(tabPickerConstraints());
+        systemStream = await mediaDevices.getDisplayMedia(displayConstraints());
       } catch (err) {
-        // Closing the picker rejects with NotAllowedError: a cancel, not a failure.
+        // Closing the dialog rejects with NotAllowedError: a cancel, not a failure.
         if (err?.name === 'NotAllowedError') throw Object.assign(err, { code: 'user-cancelled' });
         throw err;
       }
@@ -123,42 +103,10 @@ export async function acquireCapture({
         cleanupAll();
         return null;
       }
-      dropVideoTracks(tabStream);
-      const audioTracks = tabStream.getAudioTracks();
-      if (audioTracks.length === 0 || audioTracks.some((t) => t.readyState !== 'live')) {
-        throw fail('no tab audio track', 'no-tab-audio');
-      }
-    } else if (uses.tab) {
-      const streamId = await getTabStreamId();
-      if (isCancelled()) return null;
-      tabStream = await mediaDevices.getUserMedia({
-        audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
-        video: false,
-      });
-      if (isCancelled()) {
-        cleanupAll();
-        return null;
-      }
-      if (tabStream.getAudioTracks().length === 0) {
-        throw fail('no tab audio track', 'no-audio-track');
-      }
-    }
-
-    if (uses.system) {
-      const streamId = await getDesktopStreamId();
-      if (isCancelled()) return null;
-      if (!streamId) throw fail('desktop picker cancelled', 'user-cancelled');
-      // Use the id immediately: it is single-use and expires after a few seconds.
-      const desktop = { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: streamId } };
-      systemStream = await mediaDevices.getUserMedia({ audio: desktop, video: desktop });
-      if (isCancelled()) {
-        cleanupAll();
-        return null;
-      }
       dropVideoTracks(systemStream);
       const audioTracks = systemStream.getAudioTracks();
       if (audioTracks.length === 0 || audioTracks.some((t) => t.readyState !== 'live')) {
-        throw fail('no system audio track', 'no-audio-track');
+        throw fail('no shared audio track', 'no-shared-audio');
       }
     }
 
@@ -191,17 +139,11 @@ export async function acquireCapture({
 
     if (micStream) route(micStream);
     if (systemStream) route(systemStream);
-    if (tabStream) {
-      const tabSource = route(tabStream);
-      // Only tabCapture silences the tab; play it back (tab audio only).
-      // getDisplayMedia leaves the tab audible, so routing it back would echo.
-      if (tabMethod === 'tabCapture') tabSource.connect(audioCtx.destination);
-    }
 
     const outputTrack = destination.stream.getAudioTracks()[0];
     if (!outputTrack) throw fail('no mixed output track', 'audio-capture');
 
-    const requiredTracks = [micStream, tabStream, systemStream]
+    const requiredTracks = [micStream, systemStream]
       .filter(Boolean)
       .flatMap((s) => s.getAudioTracks());
 
