@@ -11,7 +11,7 @@ import {
 import { createClock, startClock, pauseClock, resumeClock, activeMs } from './clock.js';
 import { createCaptionState, applyRecognitionResults, finalizePending } from './captions.js';
 import { formatDownloadText, downloadFileName } from './transcript.js';
-import { formatClock, isNearBottom, rmsLevel, meterFill, smoothLevel } from './ui.js';
+import { formatClock, isNearBottom, rmsLevel, meterFill, smoothLevel, formatErrorDetail } from './ui.js';
 import { acquireCapture, modeUses } from './capture.js';
 import { checkLanguageAvailability, installLanguagePack, startRecognition } from './recognition.js';
 
@@ -39,6 +39,7 @@ const els = {
   noticeClose: $('notice-close'),
   errorBox: $('error-box'),
   errorText: $('error-text'),
+  errorDetail: $('error-detail'),
   errorClose: $('error-close'),
   transcript: $('transcript'),
   transcriptEmpty: $('transcript-empty'),
@@ -60,6 +61,7 @@ let systemFailures = 0;
 let systemHidden = false;
 let notice = '';
 let errorDismissed = false;
+let errorDetail = '';
 
 const BADGE_STATES = {
   [STATES.IDLE]: 'idle',
@@ -71,12 +73,15 @@ const BADGE_STATES = {
   [STATES.ERROR]: 'error',
 };
 
+const TAB_NOTE =
+  '共有ダイアログで録音したいタブを選び、「タブの音声も共有する」をオンにしてください（画面全体の共有は不要）。';
+
 const SOURCE_NOTES = {
   mic: 'マイクの音声を取り込みます。',
-  tab: 'このタブの音声だけを取り込みます（画面共有は不要）。',
+  tab: TAB_NOTE,
   system:
     'Chrome の仕様上、共有ダイアログで画面を選び「音声を共有」をオンにしてください（映像は使いません）。',
-  'mic+tab': 'マイクと、このタブの音声を取り込みます（画面共有は不要）。',
+  'mic+tab': `マイクを取り込みます。${TAB_NOTE}`,
   'mic+system':
     'Chrome の仕様上、共有ダイアログで画面を選び「音声を共有」をオンにしてください（映像は使いません）。',
 };
@@ -108,12 +113,16 @@ const ERROR_MESSAGES = {
   'audio-capture': '音声を取得できませんでした。入力デバイスを確認してください。',
   'track-ended': '音声の取得が終了しました。共有の停止やデバイスの切断が原因の可能性があります。',
   'no-target-tab':
-    '対象のタブがありません。文字起こししたいタブを開いて、拡張機能のアイコンをクリックしてください。',
-  'tab-capture-failed': 'タブの音声を取得できませんでした。もう一度アイコンをクリックしてからお試しください。',
+    '対象のタブがありません。',
+  'tab-capture-failed': 'タブの音声を取得できませんでした。',
   'no-audio-track': '音声を取得できませんでした。',
+  NotFoundError: '音声の入力デバイスが見つかりませんでした。',
   'not-supported': 'このブラウザーでは音声認識を利用できません。',
   'max-failures-exceeded': '音声認識が繰り返し停止したため、中断しました。',
 };
+
+const NO_TAB_AUDIO_NOTICE =
+  '共有するタブを選び、「タブの音声も共有する」をオンにしてください。';
 
 const describeError = (code) => ERROR_MESSAGES[code] ?? `エラーが発生しました（${code}）。`;
 
@@ -159,14 +168,11 @@ function render() {
   const showError = status === STATES.ERROR && !errorDismissed;
   els.errorBox.hidden = !showError;
   els.errorText.textContent = showError ? describeError(errorCode) : '';
+  els.errorDetail.textContent = showError ? errorDetail : '';
   els.sourceNote.textContent = SOURCE_NOTES[els.mode.value] ?? '';
   updateTimer();
 
-  const needsTab = modeUses(els.mode.value).tab;
-  els.targetText.hidden = !needsTab;
-  els.targetText.textContent = target
-    ? `対象のタブ：${target.title || '（直前に開いていたタブ）'}`
-    : '文字起こししたいタブを開いて、拡張機能のアイコンをクリックしてください。';
+  els.targetText.hidden = true; // legacy element; the tab picker needs no target tab
 }
 
 function isRecordingState(status) {
@@ -320,7 +326,8 @@ function stopRecognitionAndWait() {
   });
 }
 
-function fail(code) {
+function fail(code, detail = '') {
+  errorDetail = detail;
   appState = transition(appState, { type: 'FAIL', errorCode: code });
   clock = pauseClock(clock, Date.now());
   captionState = finalizePending(captionState);
@@ -346,7 +353,7 @@ function launchRecognition() {
       onEnd: handleRecognitionEnd,
     });
   } catch (err) {
-    fail(err.code || 'start-failed');
+    fail(err.code || 'start-failed', formatErrorDetail(err));
   }
 }
 
@@ -365,7 +372,7 @@ function handleRecognitionError(gen, errorCode) {
     settle();
     return;
   }
-  fail(errorCode);
+  fail(errorCode, errorCode);
 }
 
 function handleRecognitionEnd(gen) {
@@ -499,17 +506,19 @@ async function handleStart() {
       render();
       return;
     }
-    if (err.code === 'user-cancelled') {
-      // The user closed the picker: not an error, just go back to idle.
+    if (err.code === 'user-cancelled' || err.code === 'no-tab-audio') {
+      // The user closed the picker, or shared a tab without its audio: not an
+      // error, just tell them and go back to idle.
       releaseResources();
       appState = createInitialState();
+      notice = err.code === 'no-tab-audio' ? NO_TAB_AUDIO_NOTICE : 'キャンセルしました。';
       render();
       return;
     }
     if (err.code === 'no-audio-track' && modeUses(els.mode.value).system) {
       handleSystemAudioFailure();
     }
-    fail(err.code || err.name || 'audio-capture');
+    fail(err.code || err.name || 'audio-capture', formatErrorDetail(err));
   }
 }
 

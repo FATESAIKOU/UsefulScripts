@@ -111,6 +111,7 @@ test('mic+tab mixes at 0.5; only the tab source reaches the speakers; constraint
   const tabStream = makeStream([makeTrack()]);
   const capture = await acquireCapture({
     mode: 'mic+tab',
+    tabMethod: 'tabCapture',
     isCancelled: () => false,
     onTrackEnded() {},
     getTabStreamId: async () => 'TAB-ID',
@@ -244,4 +245,73 @@ test('level analyser is fed by the mix and never reaches the speakers', async ()
   });
   assert.equal(capture.analyser, analyser);
   assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 0);
+});
+
+const domErr = (name, msg = '') => Object.assign(new Error(msg), { name });
+
+test('tab mode asks getDisplayMedia for the tab picker, stops video, keeps audio, no speaker echo', async () => {
+  const log = { connections: [], gains: [], output: makeTrack() };
+  const calls = [];
+  const audio = makeTrack();
+  const video = makeTrack();
+  const capture = await acquireCapture({
+    mode: 'tab',
+    isCancelled: () => false,
+    onTrackEnded() {},
+    mediaDevices: { getDisplayMedia: async (c) => { calls.push(c); return makeStream([audio], [video]); } },
+    AudioContextCtor: makeAudioContext(log),
+  });
+  assert.deepEqual(calls, [{
+    video: { displaySurface: 'browser' },
+    audio: true,
+    preferCurrentTab: false,
+    selfBrowserSurface: 'exclude',
+    surfaceSwitching: 'exclude',
+  }]);
+  assert.equal(video.readyState, 'ended');
+  assert.equal(audio.readyState, 'live');
+  assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 0);
+  assert.equal(capture.isTrackLive(), true);
+});
+
+test('tab picker without an audio track throws no-tab-audio and stops the video', async () => {
+  const video = makeTrack();
+  await assert.rejects(
+    acquireCapture({
+      mode: 'tab',
+      isCancelled: () => false,
+      onTrackEnded() {},
+      mediaDevices: { getDisplayMedia: async () => makeStream([], [video]) },
+      AudioContextCtor: class {},
+    }),
+    { code: 'no-tab-audio' }
+  );
+  assert.equal(video.readyState, 'ended');
+});
+
+test('closing the tab picker (NotAllowedError) is user-cancelled; other errors pass through', async () => {
+  const run = (err) => acquireCapture({
+    mode: 'mic+tab',
+    isCancelled: () => false,
+    onTrackEnded() {},
+    mediaDevices: { getDisplayMedia: async () => { throw err; } },
+    AudioContextCtor: class {},
+  });
+  await assert.rejects(run(domErr('NotAllowedError', 'Permission denied')), { code: 'user-cancelled' });
+  await assert.rejects(run(domErr('NotFoundError', 'x')), (e) => e.name === 'NotFoundError' && e.code === undefined);
+});
+
+test('legacy tabCapture method still works and routes tab audio back to the speakers', async () => {
+  const log = { connections: [], gains: [], output: makeTrack() };
+  const tabStream = makeStream([makeTrack()]);
+  await acquireCapture({
+    mode: 'tab',
+    tabMethod: 'tabCapture',
+    isCancelled: () => false,
+    onTrackEnded() {},
+    getTabStreamId: async () => 'TAB-ID',
+    mediaDevices: { getUserMedia: async () => tabStream },
+    AudioContextCtor: makeAudioContext(log),
+  });
+  assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 1);
 });

@@ -3,9 +3,14 @@
  *
  * Modes: 'mic' | 'tab' | 'system' | 'mic+tab' | 'mic+system'
  *
- * - tab: stream id comes from the service worker (getTabStreamId), consumed
- *   with getUserMedia({ chromeMediaSource: 'tab' }). Capturing mutes the tab,
- *   so the tab audio is also routed back to the speakers.
+ * - tab (default, tabMethod 'display'): Chrome's tab picker via getDisplayMedia.
+ *   Video is required by Chrome, so it is requested and stopped at once; only
+ *   the audio is kept. The shared tab keeps playing on its own, so the audio
+ *   is NOT routed back to the speakers (that would echo).
+ * - tab (tabMethod 'tabCapture', kept but not used by the UI): stream id comes
+ *   from the service worker (getTabStreamId), consumed with
+ *   getUserMedia({ chromeMediaSource: 'tab' }). Capturing mutes the tab, so the
+ *   tab audio is also routed back to the speakers.
  * - system: stream id from chrome.desktopCapture (getDesktopStreamId), consumed
  *   with getUserMedia({ chromeMediaSource: 'desktop' }). Needs "share audio".
  *   Chrome insists on a video track for desktop capture, so it is requested
@@ -46,6 +51,21 @@ export function dropVideoTracks(stream) {
   }
 }
 
+export const TAB_PICKER_OPTIONS = Object.freeze({
+  video: true,
+  audio: true,
+  preferCurrentTab: false,
+  selfBrowserSurface: 'exclude',
+  surfaceSwitching: 'exclude',
+  video_displaySurface: 'browser',
+});
+
+/** getDisplayMedia constraints for the tab picker (opens on the Chrome tab list). */
+export function tabPickerConstraints() {
+  const { video_displaySurface, ...rest } = TAB_PICKER_OPTIONS;
+  return { ...rest, video: { displaySurface: video_displaySurface } };
+}
+
 const fail = (message, code) => Object.assign(new Error(message), { code });
 
 /**
@@ -53,6 +73,7 @@ const fail = (message, code) => Object.assign(new Error(message), { code });
  *   mode: string,
  *   isCancelled: () => boolean,
  *   onTrackEnded: (reason: string) => void,
+ *   tabMethod?: 'display' | 'tabCapture',
  *   getTabStreamId?: () => Promise<string>,
  *   getDesktopStreamId?: () => Promise<string | null>,
  *   mediaDevices?: MediaDevices,
@@ -64,6 +85,7 @@ export async function acquireCapture({
   mode,
   isCancelled,
   onTrackEnded,
+  tabMethod = 'display',
   getTabStreamId,
   getDesktopStreamId,
   mediaDevices = globalThis.navigator?.mediaDevices,
@@ -89,7 +111,24 @@ export async function acquireCapture({
   };
 
   try {
-    if (uses.tab) {
+    if (uses.tab && tabMethod === 'display') {
+      try {
+        tabStream = await mediaDevices.getDisplayMedia(tabPickerConstraints());
+      } catch (err) {
+        // Closing the picker rejects with NotAllowedError: a cancel, not a failure.
+        if (err?.name === 'NotAllowedError') throw Object.assign(err, { code: 'user-cancelled' });
+        throw err;
+      }
+      if (isCancelled()) {
+        cleanupAll();
+        return null;
+      }
+      dropVideoTracks(tabStream);
+      const audioTracks = tabStream.getAudioTracks();
+      if (audioTracks.length === 0 || audioTracks.some((t) => t.readyState !== 'live')) {
+        throw fail('no tab audio track', 'no-tab-audio');
+      }
+    } else if (uses.tab) {
       const streamId = await getTabStreamId();
       if (isCancelled()) return null;
       tabStream = await mediaDevices.getUserMedia({
@@ -154,8 +193,9 @@ export async function acquireCapture({
     if (systemStream) route(systemStream);
     if (tabStream) {
       const tabSource = route(tabStream);
-      // Tab capture silences the tab; play it back (tab audio only).
-      tabSource.connect(audioCtx.destination);
+      // Only tabCapture silences the tab; play it back (tab audio only).
+      // getDisplayMedia leaves the tab audible, so routing it back would echo.
+      if (tabMethod === 'tabCapture') tabSource.connect(audioCtx.destination);
     }
 
     const outputTrack = destination.stream.getAudioTracks()[0];

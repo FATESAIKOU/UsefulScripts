@@ -35,3 +35,12 @@ export function meterFill(level) {
 export function smoothLevel(prev, next, fall = 0.85) {
   return next >= prev ? next : prev * fall + next * (1 - fall);
 }
+
+/** Raw error as `name: message` for the small detail line; '' when there is nothing to show. */
+export function formatErrorDetail(err) {
+  if (!err) return '';
+  if (typeof err === 'string') return err;
+  const name = err.name || 'Error';
+  const message = err.message ? String(err.message) : '';
+  return message ? `${name}: ${message}` : name;
+}
