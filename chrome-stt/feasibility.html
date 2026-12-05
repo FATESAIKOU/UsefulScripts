@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chrome 本機 STT 可行性驗證（#38）</title>
+  <style>
+    :root {
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #656d76;
+      --accent: #0969da;
+      --accent-hover: #0550ae;
+      --danger: #cf222e;
+      --ok: #1a7f37;
+      --warn: #9a6700;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 1.4rem;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 1.1rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 8px 16px;
+      font-size: 0.92rem;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 0;
+      border-bottom: 1px dashed #eaeef2;
+    }
+    .kv span:first-child { color: var(--muted); }
+    .ok { color: var(--ok); font-weight: 600; }
+    .no { color: var(--danger); font-weight: 600; }
+    .warn { color: var(--warn); font-weight: 600; }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    select, button {
+      font: inherit;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.danger {
+      background: var(--danger);
+      color: #fff;
+      border-color: var(--danger);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .status-box {
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: #f0f3f6;
+      font-size: 0.9rem;
+      margin-bottom: 10px;
+      word-break: break-word;
+    }
+    .transcript-box {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      min-height: 90px;
+      background: #fafbfc;
+      font-size: 0.95rem;
+      white-space: pre-wrap;
+    }
+    .interim { color: var(--muted); font-style: italic; }
+    textarea {
+      width: 100%;
+      min-height: 170px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fafbfc;
+      resize: vertical;
+    }
+    .ua {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      color: var(--muted);
+      word-break: break-all;
+      margin-bottom: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Chrome 本機語音辨識可行性驗證（#38）</h1>
+      <p class="subtitle">單一離線檔案｜絕不回退雲端｜不傳送任何資料</p>
+    </header>
+
+    <section>
+      <h2>1. 環境與 API 偵測</h2>
+      <div class="ua" id="uaText"></div>
+      <div class="grid" id="envGrid"></div>
+    </section>
+
+    <section>
+      <h2>2. 語言包查詢與安裝</h2>
+      <div class="row">
+        <label for="langSelect">語言：</label>
+        <select id="langSelect">
+          <option value="ja-JP" selected>ja-JP（日文）</option>
+          <option value="zh-TW">zh-TW（繁體中文）</option>
+          <option value="zh-CN">zh-CN（簡體中文）</option>
+          <option value="en-US">en-US（英文）</option>
+        </select>
+        <button id="btnCheckLang" class="primary">查詢 available</button>
+        <button id="btnInstallLang">安裝語言包（install）</button>
+      </div>
+      <div class="status-box" id="langStatus">尚未查詢</div>
+    </section>
+
+    <section>
+      <h2>3. 本機音軌辨識測試（processLocally = true）</h2>
+      <div class="row">
+        <button id="btnT1" class="primary">T1 麥克風</button>
+        <button id="btnT2" class="primary">T2 分享畫面（系統音訊）</button>
+        <button id="btnT3" class="primary">T3 混音（麥克風＋分享）</button>
+        <button id="btnStop" class="danger" disabled>停止</button>
+      </div>
+      <div class="status-box" id="testStatus">待命中</div>
+      <div class="transcript-box">
+        <div id="finalText"></div>
+        <div id="interimText" class="interim"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>4. 結果摘要（不含辨識文字內容）</h2>
+      <div class="row">
+        <button id="btnCopy" class="primary">複製結果</button>
+        <span id="copyMsg" class="subtitle"></span>
+      </div>
+      <textarea id="summaryOutput" readonly></textarea>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+      const srName = window.SpeechRecognition
+        ? 'SpeechRecognition'
+        : (window.webkitSpeechRecognition ? 'webkitSpeechRecognition' : '無');
+
+      const ua = navigator.userAgent;
+      const chromeMatch = ua.match(/Chrome\/(\d+)/);
+      const chromeMajor = chromeMatch ? Number(chromeMatch[1]) : null;
+
+      let hasProcessLocally = false;
+      let startArgLength = null;
+      if (SR) {
+        hasProcessLocally = 'processLocally' in SR.prototype;
+        if (!hasProcessLocally) {
+          try {
+            const probe = new SR();
+            hasProcessLocally = 'processLocally' in probe;
+          } catch (_) {}
+        }
+        try {
+          startArgLength = SR.prototype.start.length;
+        } catch (_) {}
+      }
+
+      const envInfo = {
+        chromeMajor: chromeMajor ?? '非 Chrome／未知',
+        isSecureContext: window.isSecureContext,
+        srName,
+        hasProcessLocally,
+        hasAvailable: Boolean(SR && typeof SR.available === 'function'),
+        hasInstall: Boolean(SR && typeof SR.install === 'function'),
+        startArgLength,
+        hasGetDisplayMedia: Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia),
+        hasShowSaveFilePicker: typeof window.showSaveFilePicker === 'function'
+      };
+
+      const state = {
+        langStatus: '尚未查詢',
+        installResult: '未執行',
+        activeTest: null,
+        recognition: null,
+        streams: [],
+        audioCtx: null,
+        tests: {
+          T1: { ran: false, received: false, chars: 0, error: '', time: '' },
+          T2: { ran: false, received: false, chars: 0, error: '', time: '' },
+          T3: { ran: false, received: false, chars: 0, error: '', time: '' }
+        }
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function renderEnv() {
+        $('uaText').textContent = `User-Agent: ${ua}`;
+        const items = [
+          ['Chrome 主版本', String(envInfo.chromeMajor), chromeMajor && chromeMajor >= 142 ? 'ok' : 'warn'],
+          ['isSecureContext', String(envInfo.isSecureContext), envInfo.isSecureContext ? 'ok' : 'no'],
+          ['SpeechRecognition', envInfo.srName, SR ? 'ok' : 'no'],
+          ['processLocally 屬性', envInfo.hasProcessLocally ? '有' : '無', envInfo.hasProcessLocally ? 'ok' : 'no'],
+          ['SpeechRecognition.available', envInfo.hasAvailable ? '有' : '無', envInfo.hasAvailable ? 'ok' : 'no'],
+          ['SpeechRecognition.install', envInfo.hasInstall ? '有' : '無', envInfo.hasInstall ? 'ok' : 'no'],
+          ['start.length（不保證可用）', startArgLength === null ? '未知' : String(startArgLength), 'warn'],
+          ['getDisplayMedia', envInfo.hasGetDisplayMedia ? '有' : '無', envInfo.hasGetDisplayMedia ? 'ok' : 'no'],
+          ['showSaveFilePicker', envInfo.hasShowSaveFilePicker ? '有' : '無', envInfo.hasShowSaveFilePicker ? 'ok' : 'warn']
+        ];
+        $('envGrid').innerHTML = items.map(([k, v, cls]) =>
+          `<div class="kv"><span>${k}</span><span class="${cls}">${v}</span></div>`
+        ).join('');
+      }
+
+      function updateSummary() {
+        const lines = [
+          `時間: ${new Date().toISOString()}`,
+          `Chrome 主版本: ${envInfo.chromeMajor} | isSecureContext: ${envInfo.isSecureContext}`,
+          `API: SR=${envInfo.srName}, processLocally=${envInfo.hasProcessLocally}, available=${envInfo.hasAvailable}, install=${envInfo.hasInstall}, start.length=${envInfo.startArgLength}, getDisplayMedia=${envInfo.hasGetDisplayMedia}, showSaveFilePicker=${envInfo.hasShowSaveFilePicker}`,
+          `語言包 (${$('langSelect').value}): available=${state.langStatus} | install=${state.installResult}`
+        ];
+        for (const key of ['T1', 'T2', 'T3']) {
+          const t = state.tests[key];
+          lines.push(`${key}: ran=${t.ran}, received=${t.received}, chars=${t.chars}, error=${t.error || 'none'}, time=${t.time || '-'}`);
+        }
+        $('summaryOutput').value = lines.join('\n');
+      }
+
+      function setButtonsRunning(running) {
+        $('btnT1').disabled = running;
+        $('btnT2').disabled = running;
+        $('btnT3').disabled = running;
+        $('btnStop').disabled = !running;
+      }
+
+      function cleanupMedia() {
+        for (const s of state.streams) {
+          for (const track of s.getTracks()) {
+            try { track.stop(); } catch (_) {}
+          }
+        }
+        state.streams = [];
+        if (state.audioCtx) {
+          try { state.audioCtx.close(); } catch (_) {}
+          state.audioCtx = null;
+        }
+      }
+
+      function stopAll(reason) {
+        if (state.recognition) {
+          try { state.recognition.stop(); } catch (_) {}
+          state.recognition = null;
+        }
+        cleanupMedia();
+        state.activeTest = null;
+        setButtonsRunning(false);
+        if (reason) $('testStatus').textContent = reason;
+        updateSummary();
+      }
+
+      $('btnCheckLang').addEventListener('click', async () => {
+        const lang = $('langSelect').value;
+        if (!envInfo.hasAvailable) {
+          state.langStatus = '不支援 SpeechRecognition.available';
+          $('langStatus').textContent = state.langStatus;
+          updateSummary();
+          return;
+        }
+        try {
+          const res = await SR.available({ langs: [lang], processLocally: true });
+          state.langStatus = String(res);
+          $('langStatus').textContent = `available(${lang}) => ${res}`;
+        } catch (err) {
+          state.langStatus = `錯誤: ${err.name || ''} ${err.message || err}`;
+          $('langStatus').textContent = state.langStatus;
+        }
+        updateSummary();
+      });
+
+      $('btnInstallLang').addEventListener('click', async () => {
+        const lang = $('langSelect').value;
+        if (!envInfo.hasInstall) {
+          state.installResult = '不支援 SpeechRecognition.install';
+          $('langStatus').textContent = state.installResult;
+          updateSummary();
+          return;
+        }
+        $('langStatus').textContent = `正在安裝 ${lang} 語言包...`;
+        try {
+          const ok = await SR.install({ langs: [lang], processLocally: true });
+          state.installResult = String(ok);
+          $('langStatus').textContent = `install(${lang}) => ${ok}`;
+        } catch (err) {
+          state.installResult = `錯誤: ${err.name || ''} ${err.message || err}`;
+          $('langStatus').textContent = state.installResult;
+        }
+        updateSummary();
+      });
+
+      function startRecognitionWithTrack(testKey, track) {
+        if (!SR || !envInfo.hasProcessLocally) {
+          state.tests[testKey].error = '不支援 processLocally';
+          stopAll(`${testKey}：不支援 processLocally（絕不改用雲端），已停止。`);
+          return;
+        }
+
+        const rec = new SR();
+        rec.lang = $('langSelect').value;
+        rec.processLocally = true;
+        rec.continuous = true;
+        rec.interimResults = true;
+
+        $('finalText').textContent = '';
+        $('interimText').textContent = '';
+        let finalBuf = '';
+
+        rec.onresult = (event) => {
+          let interimBuf = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const r = event.results[i];
+            const txt = r[0] ? r[0].transcript : '';
+            if (r.isFinal) {
+              finalBuf += txt;
+            } else {
+              interimBuf += txt;
+            }
+          }
+          $('finalText').textContent = finalBuf;
+          $('interimText').textContent = interimBuf;
+          const totalLen = finalBuf.length + interimBuf.length;
+          if (totalLen > 0) {
+            state.tests[testKey].received = true;
+            state.tests[testKey].chars = Math.max(state.tests[testKey].chars, totalLen);
+            updateSummary();
+          }
+        };
+
+        rec.onerror = (event) => {
+          const msg = `${event.error || 'unknown'}${event.message ? ` (${event.message})` : ''}`;
+          state.tests[testKey].error = msg;
+          $('testStatus').textContent = `${testKey} onerror: ${msg}`;
+          updateSummary();
+        };
+
+        rec.onend = () => {
+          if (state.activeTest === testKey) {
+            stopAll(`${testKey} 已結束 (onend)`);
+          }
+        };
+
+        state.recognition = rec;
+        try {
+          rec.start(track);
+          $('testStatus').textContent = `${testKey} 辨識中（${rec.lang}，processLocally=true）...`;
+        } catch (err) {
+          state.tests[testKey].error = `start(track) 失敗: ${err.name || ''} ${err.message || err}`;
+          stopAll(`${testKey} ${state.tests[testKey].error}`);
+        }
+      }
+
+      async function runTest(testKey) {
+        stopAll();
+        const t = state.tests[testKey];
+        t.ran = true;
+        t.received = false;
+        t.chars = 0;
+        t.error = '';
+        t.time = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+
+        if (!SR || !envInfo.hasProcessLocally) {
+          t.error = '不支援 processLocally';
+          $('testStatus').textContent = `${testKey}：不支援 processLocally（絕不改用雲端）`;
+          updateSummary();
+          return;
+        }
+
+        state.activeTest = testKey;
+        setButtonsRunning(true);
+        $('testStatus').textContent = `${testKey} 準備音軌中...`;
+        updateSummary();
+
+        try {
+          if (testKey === 'T1') {
+            const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            state.streams.push(micStream);
+            const track = micStream.getAudioTracks()[0];
+            if (!track) throw new Error('未取得麥克風音軌');
+            startRecognitionWithTrack(testKey, track);
+          } else if (testKey === 'T2') {
+            const dispStream = await navigator.mediaDevices.getDisplayMedia({
+              video: true,
+              audio: true,
+              systemAudio: 'include'
+            });
+            state.streams.push(dispStream);
+            const audioTrack = dispStream.getAudioTracks()[0];
+            if (!audioTrack) {
+              t.error = '未取得系統音訊軌道';
+              stopAll('請選整個螢幕並勾選分享系統音訊');
+              return;
+            }
+            audioTrack.addEventListener('ended', () => {
+              if (state.activeTest === 'T2') stopAll('T2 分享音訊已停止');
+            });
+            startRecognitionWithTrack(testKey, audioTrack);
+          } else if (testKey === 'T3') {
+            const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            state.streams.push(micStream);
+            const dispStream = await navigator.mediaDevices.getDisplayMedia({
+              video: true,
+              audio: true,
+              systemAudio: 'include'
+            });
+            state.streams.push(dispStream);
+            if (!dispStream.getAudioTracks()[0]) {
+              t.error = '未取得系統音訊軌道';
+              stopAll('請選整個螢幕並勾選分享系統音訊');
+              return;
+            }
+            const ctx = new AudioContext();
+            state.audioCtx = ctx;
+            const dest = ctx.createMediaStreamDestination();
+            const micGain = ctx.createGain();
+            micGain.gain.value = 0.5;
+            const dispGain = ctx.createGain();
+            dispGain.gain.value = 0.5;
+            ctx.createMediaStreamSource(micStream).connect(micGain).connect(dest);
+            ctx.createMediaStreamSource(dispStream).connect(dispGain).connect(dest);
+            const mixedTrack = dest.stream.getAudioTracks()[0];
+            if (!mixedTrack) throw new Error('混音音軌建立失敗');
+            startRecognitionWithTrack(testKey, mixedTrack);
+          }
+        } catch (err) {
+          t.error = `${err.name || 'Error'}: ${err.message || err}`;
+          stopAll(`${testKey} 失敗：${t.error}`);
+        }
+      }
+
+      $('btnT1').addEventListener('click', () => runTest('T1'));
+      $('btnT2').addEventListener('click', () => runTest('T2'));
+      $('btnT3').addEventListener('click', () => runTest('T3'));
+      $('btnStop').addEventListener('click', () => stopAll('已手動停止'));
+
+      $('btnCopy').addEventListener('click', async () => {
+        updateSummary();
+        try {
+          await navigator.clipboard.writeText($('summaryOutput').value);
+          $('copyMsg').textContent = '已複製到剪貼簿';
+        } catch (_) {
+          $('summaryOutput').select();
+          document.execCommand('copy');
+          $('copyMsg').textContent = '已嘗試複製';
+        }
+        setTimeout(() => { $('copyMsg').textContent = ''; }, 2500);
+      });
+
+      renderEnv();
+      updateSummary();
+    })();
+  </script>
+</body>
+</html>
