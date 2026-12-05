@@ -231,8 +231,7 @@
       };
 
       const state = {
-        langStatus: '尚未查詢',
-        installResult: '未執行',
+        lang: { lang: 'ja-JP', available: '尚未查詢', install: '未執行' },
         activeTest: null,
         recognition: null,
         streams: [],
@@ -240,7 +239,7 @@
         tests: {
           T1: { ran: false, received: false, chars: 0, error: '', time: '' },
           T2: { ran: false, received: false, chars: 0, error: '', time: '' },
-          T3: { ran: false, received: false, chars: 0, error: '', time: '' }
+          T3: { ran: false, received: false, chars: 0, error: '', time: '', audioCtxState: '' }
         }
       };
 
@@ -255,7 +254,7 @@
           ['processLocally 屬性', envInfo.hasProcessLocally ? '有' : '無', envInfo.hasProcessLocally ? 'ok' : 'no'],
           ['SpeechRecognition.available', envInfo.hasAvailable ? '有' : '無', envInfo.hasAvailable ? 'ok' : 'no'],
           ['SpeechRecognition.install', envInfo.hasInstall ? '有' : '無', envInfo.hasInstall ? 'ok' : 'no'],
-          ['start.length（不保證可用）', startArgLength === null ? '未知' : String(startArgLength), 'warn'],
+          ['start.length（可選參數恆為 0，僅供參考）', startArgLength === null ? '未知' : String(startArgLength), 'warn'],
           ['getDisplayMedia', envInfo.hasGetDisplayMedia ? '有' : '無', envInfo.hasGetDisplayMedia ? 'ok' : 'no'],
           ['showSaveFilePicker', envInfo.hasShowSaveFilePicker ? '有' : '無', envInfo.hasShowSaveFilePicker ? 'ok' : 'warn']
         ];
@@ -269,11 +268,12 @@
           `時間: ${new Date().toISOString()}`,
           `Chrome 主版本: ${envInfo.chromeMajor} | isSecureContext: ${envInfo.isSecureContext}`,
           `API: SR=${envInfo.srName}, processLocally=${envInfo.hasProcessLocally}, available=${envInfo.hasAvailable}, install=${envInfo.hasInstall}, start.length=${envInfo.startArgLength}, getDisplayMedia=${envInfo.hasGetDisplayMedia}, showSaveFilePicker=${envInfo.hasShowSaveFilePicker}`,
-          `語言包 (${$('langSelect').value}): available=${state.langStatus} | install=${state.installResult}`
+          `語言包 (${state.lang.lang}): available=${state.lang.available} | install=${state.lang.install}`
         ];
         for (const key of ['T1', 'T2', 'T3']) {
           const t = state.tests[key];
-          lines.push(`${key}: ran=${t.ran}, received=${t.received}, chars=${t.chars}, error=${t.error || 'none'}, time=${t.time || '-'}`);
+          const extra = key === 'T3' && t.audioCtxState ? `, audioCtx=${t.audioCtxState}` : '';
+          lines.push(`${key}: ran=${t.ran}, received=${t.received}, chars=${t.chars}, error=${t.error || 'none'}, time=${t.time || '-'}${extra}`);
         }
         $('summaryOutput').value = lines.join('\n');
       }
@@ -285,11 +285,16 @@
         $('btnStop').disabled = !running;
       }
 
+      function stopStream(stream) {
+        if (!stream) return;
+        for (const track of stream.getTracks()) {
+          try { track.stop(); } catch (_) {}
+        }
+      }
+
       function cleanupMedia() {
         for (const s of state.streams) {
-          for (const track of s.getTracks()) {
-            try { track.stop(); } catch (_) {}
-          }
+          stopStream(s);
         }
         state.streams = [];
         if (state.audioCtx) {
@@ -310,46 +315,55 @@
         updateSummary();
       }
 
+      $('langSelect').addEventListener('change', () => {
+        state.lang = { lang: $('langSelect').value, available: '尚未查詢', install: '未執行' };
+        $('langStatus').textContent = '尚未查詢';
+        updateSummary();
+      });
+
       $('btnCheckLang').addEventListener('click', async () => {
         const lang = $('langSelect').value;
+        state.lang.lang = lang;
         if (!envInfo.hasAvailable) {
-          state.langStatus = '不支援 SpeechRecognition.available';
-          $('langStatus').textContent = state.langStatus;
+          state.lang.available = '不支援 SpeechRecognition.available';
+          $('langStatus').textContent = state.lang.available;
           updateSummary();
           return;
         }
         try {
           const res = await SR.available({ langs: [lang], processLocally: true });
-          state.langStatus = String(res);
+          state.lang.available = String(res);
           $('langStatus').textContent = `available(${lang}) => ${res}`;
         } catch (err) {
-          state.langStatus = `錯誤: ${err.name || ''} ${err.message || err}`;
-          $('langStatus').textContent = state.langStatus;
+          state.lang.available = `錯誤: ${err.name || ''} ${err.message || err}`;
+          $('langStatus').textContent = state.lang.available;
         }
         updateSummary();
       });
 
       $('btnInstallLang').addEventListener('click', async () => {
         const lang = $('langSelect').value;
+        state.lang.lang = lang;
         if (!envInfo.hasInstall) {
-          state.installResult = '不支援 SpeechRecognition.install';
-          $('langStatus').textContent = state.installResult;
+          state.lang.install = '不支援 SpeechRecognition.install';
+          $('langStatus').textContent = state.lang.install;
           updateSummary();
           return;
         }
         $('langStatus').textContent = `正在安裝 ${lang} 語言包...`;
         try {
           const ok = await SR.install({ langs: [lang], processLocally: true });
-          state.installResult = String(ok);
+          state.lang.install = String(ok);
           $('langStatus').textContent = `install(${lang}) => ${ok}`;
         } catch (err) {
-          state.installResult = `錯誤: ${err.name || ''} ${err.message || err}`;
-          $('langStatus').textContent = state.installResult;
+          state.lang.install = `錯誤: ${err.name || ''} ${err.message || err}`;
+          $('langStatus').textContent = state.lang.install;
         }
         updateSummary();
       });
 
       function startRecognitionWithTrack(testKey, track) {
+        if (state.activeTest !== testKey) return;
         if (!SR || !envInfo.hasProcessLocally) {
           state.tests[testKey].error = '不支援 processLocally';
           stopAll(`${testKey}：不支援 processLocally（絕不改用雲端），已停止。`);
@@ -367,6 +381,7 @@
         let finalBuf = '';
 
         rec.onresult = (event) => {
+          if (state.recognition !== rec) return;
           let interimBuf = '';
           for (let i = event.resultIndex; i < event.results.length; i++) {
             const r = event.results[i];
@@ -388,6 +403,7 @@
         };
 
         rec.onerror = (event) => {
+          if (state.recognition !== rec) return;
           const msg = `${event.error || 'unknown'}${event.message ? ` (${event.message})` : ''}`;
           state.tests[testKey].error = msg;
           $('testStatus').textContent = `${testKey} onerror: ${msg}`;
@@ -395,7 +411,7 @@
         };
 
         rec.onend = () => {
-          if (state.activeTest === testKey) {
+          if (state.activeTest === testKey && state.recognition === rec) {
             stopAll(`${testKey} 已結束 (onend)`);
           }
         };
@@ -434,6 +450,10 @@
         try {
           if (testKey === 'T1') {
             const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (state.activeTest !== testKey) {
+              stopStream(micStream);
+              return;
+            }
             state.streams.push(micStream);
             const track = micStream.getAudioTracks()[0];
             if (!track) throw new Error('未取得麥克風音軌');
@@ -444,6 +464,10 @@
               audio: true,
               systemAudio: 'include'
             });
+            if (state.activeTest !== testKey) {
+              stopStream(dispStream);
+              return;
+            }
             state.streams.push(dispStream);
             const audioTrack = dispStream.getAudioTracks()[0];
             if (!audioTrack) {
@@ -452,17 +476,25 @@
               return;
             }
             audioTrack.addEventListener('ended', () => {
-              if (state.activeTest === 'T2') stopAll('T2 分享音訊已停止');
+              if (state.activeTest === testKey) stopAll('T2 分享音訊已停止');
             });
             startRecognitionWithTrack(testKey, audioTrack);
           } else if (testKey === 'T3') {
             const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (state.activeTest !== testKey) {
+              stopStream(micStream);
+              return;
+            }
             state.streams.push(micStream);
             const dispStream = await navigator.mediaDevices.getDisplayMedia({
               video: true,
               audio: true,
               systemAudio: 'include'
             });
+            if (state.activeTest !== testKey) {
+              stopStream(dispStream);
+              return;
+            }
             state.streams.push(dispStream);
             if (!dispStream.getAudioTracks()[0]) {
               t.error = '未取得系統音訊軌道';
@@ -471,6 +503,12 @@
             }
             const ctx = new AudioContext();
             state.audioCtx = ctx;
+            if (ctx.state !== 'running') {
+              await ctx.resume();
+              if (state.activeTest !== testKey) return;
+            }
+            t.audioCtxState = ctx.state;
+            updateSummary();
             const dest = ctx.createMediaStreamDestination();
             const micGain = ctx.createGain();
             micGain.gain.value = 0.5;
