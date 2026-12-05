@@ -173,7 +173,7 @@ function launchRecognition() {
 function handleRecognitionResult(gen, results, resultIndex) {
   if (!isCurrentGeneration(restartTracker, gen)) return;
   restartTracker = recordRecognitionSuccess(restartTracker);
-  captionState = applyRecognitionResults(captionState, results, resultIndex);
+  captionState = applyRecognitionResults(captionState, results, resultIndex, gen);
   renderCaptions();
 }
 
@@ -256,7 +256,10 @@ async function handleStart() {
     return;
   }
   appState = nextState;
-  restartTracker = createRestartTracker();
+  restartTracker = {
+    ...createRestartTracker(),
+    generation: restartTracker.generation,
+  };
   els.startBtn.disabled = true;
   render();
 

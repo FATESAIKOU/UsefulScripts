@@ -167,7 +167,7 @@ test('mix mode routes both sources at 0.5 gain to MediaStreamDestination, never 
   });
 
   assert.ok(capture);
-  assert.equal(videoStopped, true, 'video track should be stopped immediately');
+  assert.equal(videoStopped, false, 'video track should remain live until cleanup');
   assert.equal(gains.length, 2);
   assert.equal(gains[0].gain.value, 0.5);
   assert.equal(gains[1].gain.value, 0.5);
@@ -177,4 +177,5 @@ test('mix mode routes both sources at 0.5 gain to MediaStreamDestination, never 
   );
 
   capture.cleanup();
+  assert.equal(videoStopped, true, 'video track should be stopped on cleanup');
 });

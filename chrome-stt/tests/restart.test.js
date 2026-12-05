@@ -98,3 +98,36 @@ test('stale generation onend is ignored', () => {
   assert.equal(res.shouldRestart, false);
   assert.equal(res.reason, 'stale-generation');
 });
+
+test('monotonic generation across Start/Stop ignores stale onend from previous Start', () => {
+  let tracker = createRestartTracker();
+  tracker = nextGeneration(tracker);
+  const firstStartGen = tracker.generation;
+  assert.equal(firstStartGen, 1);
+
+  // Simulate Stop -> Start preserving generation
+  tracker = {
+    ...createRestartTracker(),
+    generation: tracker.generation,
+  };
+  tracker = nextGeneration(tracker);
+  const secondStartGen = tracker.generation;
+  assert.equal(secondStartGen, 2);
+
+  const oldOnEnd = evaluateRestart(tracker, {
+    generation: firstStartGen,
+    userWantsRecording: true,
+    trackLive: true,
+    now: 1000,
+  });
+  assert.equal(oldOnEnd.shouldRestart, false);
+  assert.equal(oldOnEnd.reason, 'stale-generation');
+
+  const currentOnEnd = evaluateRestart(tracker, {
+    generation: secondStartGen,
+    userWantsRecording: true,
+    trackLive: true,
+    now: 1000,
+  });
+  assert.equal(currentOnEnd.shouldRestart, true);
+});

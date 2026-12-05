@@ -41,3 +41,37 @@ test('interim text overwrites without accumulating and finals deduplicate by res
   assert.deepEqual(state.finals, ['こんにちは', '世界']);
   assert.equal(state.interim, '');
 });
+
+test('cross-session finals at same resultIndex are not dropped when sessionKey differs', () => {
+  let state = createCaptionState();
+
+  // Session 1: two finals at indices 0 and 1
+  state = applyRecognitionResults(
+    state,
+    [
+      { isFinal: true, 0: { transcript: '第一句' } },
+      { isFinal: true, 0: { transcript: '第二句' } },
+    ],
+    0,
+    1
+  );
+  assert.deepEqual(state.finals, ['第一句', '第二句']);
+
+  // Session 2 (e.g. after restart or Stop/Start): resultIndex starts at 0 again
+  state = applyRecognitionResults(
+    state,
+    [{ isFinal: true, 0: { transcript: '第三句' } }],
+    0,
+    2
+  );
+  assert.deepEqual(state.finals, ['第一句', '第二句', '第三句']);
+
+  // Duplicate delivery within session 2 at index 0 must still be deduplicated
+  state = applyRecognitionResults(
+    state,
+    [{ isFinal: true, 0: { transcript: '第三句' } }],
+    0,
+    2
+  );
+  assert.deepEqual(state.finals, ['第一句', '第二句', '第三句']);
+});
