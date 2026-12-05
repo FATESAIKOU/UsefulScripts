@@ -10,7 +10,8 @@ import {
 } from './restart.js';
 import { createClock, startClock, pauseClock, resumeClock, activeMs } from './clock.js';
 import { createCaptionState, applyRecognitionResults, finalizePending } from './captions.js';
-import { formatTranscript, formatDownloadText, downloadFileName } from './transcript.js';
+import { formatDownloadText, downloadFileName } from './transcript.js';
+import { formatClock, isNearBottom, rmsLevel, meterFill, smoothLevel } from './ui.js';
 import { acquireCapture, modeUses } from './capture.js';
 import { checkLanguageAvailability, installLanguagePack, startRecognition } from './recognition.js';
 
@@ -27,11 +28,21 @@ const els = {
   downloadBtn: $('download-btn'),
   installBtn: $('install-btn'),
   statusText: $('status-text'),
+  statusBadge: $('status-badge'),
+  timer: $('timer'),
+  meter: $('meter'),
+  sourceNote: $('source-note'),
   langStatusText: $('lang-status-text'),
   targetText: $('target-text'),
   noticeBox: $('notice-box'),
+  noticeText: $('notice-text'),
+  noticeClose: $('notice-close'),
   errorBox: $('error-box'),
+  errorText: $('error-text'),
+  errorClose: $('error-close'),
   transcript: $('transcript'),
+  transcriptEmpty: $('transcript-empty'),
+  jumpBtn: $('jump-btn'),
 };
 
 let appState = createInitialState();
@@ -48,6 +59,27 @@ let target = null;
 let systemFailures = 0;
 let systemHidden = false;
 let notice = '';
+let errorDismissed = false;
+
+const BADGE_STATES = {
+  [STATES.IDLE]: 'idle',
+  [STATES.REQUESTING]: 'preparing',
+  [STATES.RUNNING]: 'recording',
+  [STATES.PAUSED]: 'paused',
+  [STATES.RESTARTING]: 'recording',
+  [STATES.STOPPING]: 'preparing',
+  [STATES.ERROR]: 'error',
+};
+
+const SOURCE_NOTES = {
+  mic: 'マイクの音声を取り込みます。',
+  tab: 'このタブの音声だけを取り込みます（画面共有は不要）。',
+  system:
+    'Chrome の仕様上、共有ダイアログで画面を選び「音声を共有」をオンにしてください（映像は使いません）。',
+  'mic+tab': 'マイクと、このタブの音声を取り込みます（画面共有は不要）。',
+  'mic+system':
+    'Chrome の仕様上、共有ダイアログで画面を選び「音声を共有」をオンにしてください（映像は使いません）。',
+};
 
 const STATUS_LABELS = {
   [STATES.IDLE]: '待機中',
@@ -87,7 +119,16 @@ const describeError = (code) => ERROR_MESSAGES[code] ?? `エラーが発生し�
 
 function render() {
   const { status, errorCode } = appState;
-  els.statusText.textContent = STATUS_LABELS[status] ?? status;
+  const downloadingModel = langAvailability === 'downloading' && !isRecordingState(status);
+  els.statusText.textContent = downloadingModel
+    ? '準備中（モデルをダウンロード中）'
+    : (STATUS_LABELS[status] ?? status);
+  els.statusBadge.dataset.state = downloadingModel ? 'preparing' : (BADGE_STATES[status] ?? 'idle');
+  els.startBtn.classList.toggle(
+    'is-active',
+    status === STATES.RUNNING || status === STATES.RESTARTING || status === STATES.STOPPING
+  );
+  els.startBtn.classList.toggle('is-paused', status === STATES.PAUSED);
   els.langStatusText.textContent = LANG_STATUS_LABELS[langAvailability] ?? '';
 
   const isIdle = status === STATES.IDLE || status === STATES.ERROR;
@@ -114,9 +155,12 @@ function render() {
   }
 
   els.noticeBox.hidden = !notice;
-  els.noticeBox.textContent = notice;
-  els.errorBox.hidden = status !== STATES.ERROR;
-  els.errorBox.textContent = status === STATES.ERROR ? describeError(errorCode) : '';
+  els.noticeText.textContent = notice;
+  const showError = status === STATES.ERROR && !errorDismissed;
+  els.errorBox.hidden = !showError;
+  els.errorText.textContent = showError ? describeError(errorCode) : '';
+  els.sourceNote.textContent = SOURCE_NOTES[els.mode.value] ?? '';
+  updateTimer();
 
   const needsTab = modeUses(els.mode.value).tab;
   els.targetText.hidden = !needsTab;
@@ -125,12 +169,98 @@ function render() {
     : '文字起こししたいタブを開いて、拡張機能のアイコンをクリックしてください。';
 }
 
+function isRecordingState(status) {
+  return status !== STATES.IDLE && status !== STATES.ERROR;
+}
+
 function renderTranscript() {
-  const nearBottom =
-    els.transcript.scrollHeight - els.transcript.scrollTop - els.transcript.clientHeight < 40;
-  els.transcript.value = formatTranscript(captionState.entries);
-  if (nearBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
-  els.downloadBtn.disabled = captionState.entries.length === 0;
+  const list = els.transcript;
+  const follow = isNearBottom(list);
+  const { entries } = captionState;
+  while (list.children.length > entries.length) list.lastElementChild.remove();
+  entries.forEach((entry, i) => {
+    let row = list.children[i];
+    if (!row) {
+      row = document.createElement('li');
+      const time = document.createElement('span');
+      time.className = 'time';
+      time.textContent = formatClock(entry.startMs);
+      const text = document.createElement('span');
+      text.className = 'text';
+      row.append(time, text);
+      list.append(row);
+    }
+    row.classList.toggle('pending', !entry.isFinal);
+    const textEl = row.lastElementChild;
+    if (textEl.textContent !== entry.text) textEl.textContent = entry.text;
+  });
+  els.transcriptEmpty.hidden = entries.length > 0;
+  els.downloadBtn.disabled = entries.length === 0;
+  if (follow) list.scrollTop = list.scrollHeight;
+  updateJumpButton();
+}
+
+function updateJumpButton() {
+  els.jumpBtn.hidden = isNearBottom(els.transcript);
+}
+
+function updateTimer() {
+  const text = formatClock(nowActive());
+  if (els.timer.textContent !== text) els.timer.textContent = text;
+}
+
+// ---- level meter (local canvas only) ----------------------------------------
+
+const METER_BARS = 48;
+const meterHistory = new Array(METER_BARS).fill(0);
+let meterLevel = 0;
+let meterFrame = null;
+let meterLastPush = 0;
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function drawMeter() {
+  const canvas = els.meter;
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  ctx.clearRect(0, 0, width, height);
+  const gap = 3;
+  const barW = (width - gap * (METER_BARS - 1)) / METER_BARS;
+  const live = appState.status === STATES.RUNNING || appState.status === STATES.RESTARTING;
+  ctx.fillStyle = live ? cssVar('--meter') : cssVar('--meter-idle');
+  meterHistory.forEach((v, i) => {
+    const h = Math.max(3, v * height);
+    ctx.beginPath();
+    ctx.roundRect(i * (barW + gap), (height - h) / 2, barW, h, barW / 2);
+    ctx.fill();
+  });
+}
+
+function meterTick(now) {
+  meterFrame = null;
+  const analyser = activeCapture?.analyser;
+  const live = appState.status === STATES.RUNNING || appState.status === STATES.RESTARTING;
+  if (analyser && live) {
+    const bytes = new Uint8Array(analyser.fftSize);
+    analyser.getByteTimeDomainData(bytes);
+    meterLevel = smoothLevel(meterLevel, meterFill(rmsLevel(bytes)));
+  } else {
+    meterLevel = 0;
+  }
+  if (now - meterLastPush >= 50) {
+    meterLastPush = now;
+    meterHistory.push(meterLevel);
+    meterHistory.shift();
+  }
+  drawMeter();
+  const moving = meterHistory.some((v) => v > 0);
+  if (live || moving) meterFrame = requestAnimationFrame(meterTick);
+}
+
+function ensureMeterRunning() {
+  if (meterFrame === null) meterFrame = requestAnimationFrame(meterTick);
 }
 
 const nowActive = () => activeMs(clock, Date.now());
@@ -194,6 +324,7 @@ function fail(code) {
   appState = transition(appState, { type: 'FAIL', errorCode: code });
   clock = pauseClock(clock, Date.now());
   captionState = finalizePending(captionState);
+  errorDismissed = false;
   releaseResources();
   renderTranscript();
   render();
@@ -318,8 +449,10 @@ async function handleStart() {
   captionState = createCaptionState();
   clock = createClock();
   notice = '';
+  errorDismissed = false;
   renderTranscript();
   render();
+  ensureMeterRunning();
 
   await refreshLanguageStatus();
   if (appState.status === STATES.STOPPING) {
@@ -357,6 +490,7 @@ async function handleStart() {
     appState = transition(appState, { type: 'STREAM_READY' });
     clock = startClock(clock, Date.now());
     render();
+    ensureMeterRunning();
     launchRecognition();
   } catch (err) {
     if (appState.status === STATES.STOPPING) {
@@ -387,6 +521,7 @@ async function handlePauseResume() {
     activeCapture?.setEnabled(true);
     appState = transition(appState, { type: 'RESUME' });
     render();
+    ensureMeterRunning();
     launchRecognition();
     return;
   }
@@ -497,6 +632,19 @@ els.pauseBtn.addEventListener('click', handlePauseResume);
 els.stopBtn.addEventListener('click', handleStop);
 els.downloadBtn.addEventListener('click', handleDownload);
 els.installBtn.addEventListener('click', handleInstall);
+els.noticeClose.addEventListener('click', () => {
+  notice = '';
+  render();
+});
+els.errorClose.addEventListener('click', () => {
+  errorDismissed = true;
+  render();
+});
+els.transcript.addEventListener('scroll', updateJumpButton);
+els.jumpBtn.addEventListener('click', () => {
+  els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'smooth' });
+});
+setInterval(updateTimer, 250);
 els.lang.addEventListener('change', () => {
   savePrefs();
   refreshLanguageStatus();
@@ -513,4 +661,5 @@ document.addEventListener('visibilitychange', () => {
 await loadPrefs();
 await refreshTarget();
 renderTranscript();
+drawMeter();
 refreshLanguageStatus();

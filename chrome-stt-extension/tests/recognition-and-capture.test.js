@@ -160,7 +160,8 @@ test('system capture without an audio track throws no-audio-track and stops the 
     }),
     { code: 'no-audio-track' }
   );
-  assert.equal(stopped, 1);
+  assert.ok(stopped >= 1);
+  assert.equal(video.readyState, 'ended');
 });
 
 test('cancelled desktop picker throws user-cancelled', async () => {
@@ -194,4 +195,53 @@ test('a stream that arrives after the user stopped is disposed immediately', asy
   release(makeStream([track]));
   assert.equal(await p, null);
   assert.equal(stopped, 1);
+});
+
+test('system capture stops the video track at once and keeps only the audio', async () => {
+  const log = { connections: [], gains: [], output: makeTrack() };
+  const audio = makeTrack();
+  const video = makeTrack();
+  const capture = await acquireCapture({
+    mode: 'system',
+    isCancelled: () => false,
+    onTrackEnded() {},
+    getDesktopStreamId: async () => 'DESK-ID',
+    mediaDevices: { getUserMedia: async () => makeStream([audio], [video]) },
+    AudioContextCtor: makeAudioContext(log),
+  });
+  assert.equal(video.readyState, 'ended');
+  assert.equal(audio.readyState, 'live');
+  assert.equal(capture.isTrackLive(), true);
+});
+
+test('system capture whose audio dies with the video is reported as no-audio-track', async () => {
+  const audio = makeTrack();
+  const video = makeTrack(() => { audio.readyState = 'ended'; });
+  await assert.rejects(
+    acquireCapture({
+      mode: 'system',
+      isCancelled: () => false,
+      onTrackEnded() {},
+      getDesktopStreamId: async () => 'DESK-ID',
+      mediaDevices: { getUserMedia: async () => makeStream([audio], [video]) },
+      AudioContextCtor: class {},
+    }),
+    { code: 'no-audio-track' }
+  );
+});
+
+test('level analyser is fed by the mix and never reaches the speakers', async () => {
+  const log = { connections: [], gains: [], output: makeTrack() };
+  const Base = makeAudioContext(log);
+  const analyser = { fftSize: 0 };
+  class Ctx extends Base { createAnalyser() { return analyser; } }
+  const capture = await acquireCapture({
+    mode: 'mic',
+    isCancelled: () => false,
+    onTrackEnded() {},
+    mediaDevices: { getUserMedia: async () => makeStream([makeTrack()]) },
+    AudioContextCtor: Ctx,
+  });
+  assert.equal(capture.analyser, analyser);
+  assert.equal(log.connections.filter((c) => c.to === log.speaker).length, 0);
 });

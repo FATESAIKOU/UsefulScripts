@@ -6,6 +6,7 @@
 |---|---|
 | `zoom-record/` | headless Zoom 錄影：Mac 下一條指令，在遠端 Linux worker 上自動入會＋錄影＋散會自動停，mp4 取回本機 |
 | `yt-transcript/` | YouTube 轉逐字稿：一條指令，有人工字幕直接用，沒有就下載音訊跑 Whisper（Mac 用 Apple GPU、Linux 用 NVIDIA GPU，可 `--remote` 丟到別台），中文自動轉繁體 |
+| `chrome-stt-extension/` | Chrome 擴充功能「ローカル文字起こし」：用 Chrome 的本機語音辨識把麥克風／分頁／整機音訊轉成逐字稿（不外傳），可存成帶時間戳的 `.txt` |
 
 ## 慣例
 

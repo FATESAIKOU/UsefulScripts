@@ -8,6 +8,8 @@
  *   so the tab audio is also routed back to the speakers.
  * - system: stream id from chrome.desktopCapture (getDesktopStreamId), consumed
  *   with getUserMedia({ chromeMediaSource: 'desktop' }). Needs "share audio".
+ *   Chrome insists on a video track for desktop capture, so it is requested
+ *   but stopped immediately; only the audio track is kept and used.
  * - Microphone and mixed output are NEVER connected to audioCtx.destination
  *   (prevents speaker feedback).
  */
@@ -33,6 +35,17 @@ export function stopStreamTracks(stream) {
   }
 }
 
+/** Stop the (unwanted) video tracks of a stream, keeping its audio. */
+export function dropVideoTracks(stream) {
+  for (const track of stream.getVideoTracks()) {
+    try {
+      track.stop();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
 const fail = (message, code) => Object.assign(new Error(message), { code });
 
 /**
@@ -45,7 +58,7 @@ const fail = (message, code) => Object.assign(new Error(message), { code });
  *   mediaDevices?: MediaDevices,
  *   AudioContextCtor?: typeof AudioContext,
  * }} options
- * @returns {Promise<null | { track, isTrackLive, setEnabled, cleanup }>}
+ * @returns {Promise<null | { track, analyser, isTrackLive, setEnabled, cleanup }>}
  */
 export async function acquireCapture({
   mode,
@@ -103,7 +116,9 @@ export async function acquireCapture({
         cleanupAll();
         return null;
       }
-      if (systemStream.getAudioTracks().length === 0) {
+      dropVideoTracks(systemStream);
+      const audioTracks = systemStream.getAudioTracks();
+      if (audioTracks.length === 0 || audioTracks.some((t) => t.readyState !== 'live')) {
         throw fail('no system audio track', 'no-audio-track');
       }
     }
@@ -122,12 +137,16 @@ export async function acquireCapture({
     audioCtx = new AudioContextCtor();
     const destination = audioCtx.createMediaStreamDestination();
     const level = mixed ? 0.5 : 1.0;
+    // Local level meter only: the analyser is never connected to any output.
+    const analyser = audioCtx.createAnalyser ? audioCtx.createAnalyser() : null;
+    if (analyser) analyser.fftSize = 1024;
 
     const route = (stream) => {
       const source = audioCtx.createMediaStreamSource(stream);
       const gain = audioCtx.createGain();
       gain.gain.value = level;
       source.connect(gain).connect(destination);
+      if (analyser) gain.connect(analyser);
       return source;
     };
 
@@ -158,6 +177,7 @@ export async function acquireCapture({
 
     return {
       track: outputTrack,
+      analyser,
       isTrackLive: () =>
         outputTrack.readyState === 'live' && requiredTracks.every((t) => t.readyState === 'live'),
       setEnabled: (enabled) => {

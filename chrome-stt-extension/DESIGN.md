@@ -27,7 +27,7 @@
 - 每次建立實例皆設定 `processLocally = true`、`continuous = true`、`interimResults = true`。
 - **要在 Windows VM 實測**：`processLocally`、`available`／`install`、`start(track)` 在 `chrome-extension://` 擴充頁面中是否可用、能否辨識混音軌。這些 API 未能對到 Chrome 官方文件，本設計不附出處、不宣稱可用。
 
-## 4. 沿用 #39 既有模組（現位於 `chrome-stt/js/`）
+## 4. 沿用 #39 既有模組（原位於舊 `chrome-stt/js/`，現已併入 `chrome-stt-extension/js/`，舊目錄已刪除）
 
 | 模組 | 沿用與調整 |
 |---|---|
@@ -51,7 +51,7 @@
 - **CI（`node --test`）**：純函式——狀態機（含暫停／恢復）、重啟退避、字幕去重、`activeMs` 與發言開始時間（含「錄 10 秒、暫停 60 秒、恢復後第一句應約 10 秒」案例）、`.txt` 格式化。
 - **真機**：在既有的 Windows VM 載入未封裝 `chrome-stt-extension/`，實測 §1–§3 標「要實測」的各項、三音源與混音、暫停／恢復時間軸、日文 UI；Mac 由本人自己測。
 - **拆單**：`#40` 改寫為「MV3 擴充骨架、極簡日文 UI、發言開始時間戳與 `.txt` 匯出」（含 `manifest.json`、`app.html`、`paused` 狀態）；`#41` 改寫為「多音源整合（tabCapture／desktopCapture／混音）、Mac 功能偵測降級、VM 實測，並刪除 `chrome-stt/`、完稿 `README.md`」。
-- **`chrome-stt/`**：共用純函式搬移後**刪除**，避免並存兩套重疊程式（歷史已保留 #38／#39）。
+- **舊 `chrome-stt/`**：共用純函式搬移後**已刪除**，避免並存兩套重疊程式（歷史已保留 #38／#39）。
 
 ## 7. 已定案
 
