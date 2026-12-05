@@ -48,7 +48,7 @@ if [ -n "$cmd" ]; then
                     count=$((count + 1))
                     [ "$count" -le 64 ] || { IFS="$old_ifs"; set +f; reject; }
                     case "$w" in
-                        ""|*[!A-Za-z0-9_.-]*) IFS="$old_ifs"; set +f; reject ;;
+                        ""|*[!A-Za-z0-9_.-]*|[!A-Za-z0-9]*) IFS="$old_ifs"; set +f; reject ;;
                     esac
                     [ "${#w}" -le 64 ] || { IFS="$old_ifs"; set +f; reject; }
                     if [ -z "$parsed" ]; then
