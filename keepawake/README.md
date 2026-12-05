@@ -25,7 +25,7 @@ keepawake                 # 顯示目前狀態
 - 闔蓋時（沒接外接螢幕）會立刻讓螢幕關閉。
 - 電池供電時預設開低耗電模式（只動電池 profile，AC 不受影響），釋放時還原；使用者原本就開著的不會被關掉。
 - 網路 watchdog：連 ping 1.1.1.1／8.8.8.8 都失敗連續 3 次就把 Wi-Fi 關再開。
-- 檔案：`/tmp/keepawake.pid`、`/tmp/keepawake.state`、`/tmp/keepawake.log`。
+- 檔案：`/tmp/keepawake.pid`、`/tmp/keepawake.state`、`/tmp/keepawake.log`；`/tmp/keepawake.lpm`（低耗電模式是 keepawake 開的才存在）。
 
 ## 注意
 
