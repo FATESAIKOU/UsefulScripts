@@ -32,3 +32,13 @@ test('meterFill clamps and smoothLevel falls slowly', () => {
   assert.equal(smoothLevel(0.2, 0.6), 0.6);
   assert.equal(smoothLevel(1, 0) > 0.8, true);
 });
+
+import { formatErrorDetail } from '../js/ui.js';
+
+test('formatErrorDetail renders name: message', () => {
+  assert.equal(formatErrorDetail(new DOMException('Permission denied', 'NotAllowedError')), 'NotAllowedError: Permission denied');
+  assert.equal(formatErrorDetail({ name: 'AbortError' }), 'AbortError');
+  assert.equal(formatErrorDetail({ message: 'boom' }), 'Error: boom');
+  assert.equal(formatErrorDetail('plain'), 'plain');
+  assert.equal(formatErrorDetail(null), '');
+});

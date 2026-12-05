@@ -13,7 +13,7 @@
       <button id="notice-close" type="button" class="icon-btn" aria-label="閉じる">×</button>
     </div>
     <div id="error-box" class="toast toast-error" role="alert" hidden>
-      <span id="error-text"></span>
+      <span><span id="error-text"></span><small id="error-detail" class="toast-detail"></small></span>
       <button id="error-close" type="button" class="icon-btn" aria-label="閉じる">×</button>
     </div>
   </div>
@@ -26,10 +26,8 @@
           <span>音源</span>
           <select id="mode-select">
             <option value="mic">マイク</option>
-            <option value="tab">タブの音声</option>
-            <option value="system" data-system>PC全体の音声</option>
-            <option value="mic+tab">マイク＋タブ</option>
-            <option value="mic+system" data-system>マイク＋PC全体の音声</option>
+            <option value="system">PCの音声</option>
+            <option value="mic+system">マイク＋PCの音声</option>
           </select>
         </label>
         <label class="field">
@@ -59,7 +57,6 @@
       <p class="rec-label">録音開始</p>
 
       <p id="source-note" class="hint"></p>
-      <p id="target-text" class="hint" hidden></p>
       <p id="lang-status-text" class="hint"></p>
       <button id="install-btn" type="button" class="link-btn" hidden>認識モデルをダウンロード</button>
     </section>

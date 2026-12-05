@@ -152,3 +152,5 @@ select:disabled { opacity: .55; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 var(--accent-soft); } 100% { box-shadow: 0 0 0 20px rgba(0, 0, 0, 0); } }
 @keyframes blink { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .rec-btn.is-active, .badge i { animation: none !important; } }
+
+.toast-detail { display: block; margin-top: 4px; font-size: .72rem; opacity: .8; word-break: break-word; }
