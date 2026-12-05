@@ -5,7 +5,7 @@ from .transport import classify_rc_error, default_run_ssh
 
 def collect_sidecar(source_cfg, run_ssh=default_run_ssh, now=None):
     """Collect agent states from a worker's local sidecar listener via SSH."""
-    ssh_target = source_cfg.get('ssh_target') or source_cfg.get('worker_id')
+    ssh_target = source_cfg['ssh_target'] if 'ssh_target' in source_cfg else source_cfg.get('worker_id')
     sidecar_id = source_cfg.get('sidecar_id') or source_cfg['source_id']
     worker_id = source_cfg.get('worker_id')
     port = source_cfg.get('port', 8471)
@@ -14,12 +14,8 @@ def collect_sidecar(source_cfg, run_ssh=default_run_ssh, now=None):
     if not ssh_target or not isinstance(port, int) or port <= 0 or port > 65535:
         return {'source_id': source_cfg['source_id'], 'kind': 'sidecar', 'ok': False, 'error_code': 'invalid', 'data': None}
 
-    mode = source_cfg.get('mode', 'entry')
-    if mode == 'entry':
-        rc, stdout, stderr = run_ssh(ssh_target, ['agents'], '', timeout=timeout)
-    else:
-        url = f'http://127.0.0.1:{port}/agents'
-        rc, stdout, stderr = run_ssh(ssh_target, ['curl', '-fsS', url], '', timeout=timeout)
+    url = f'http://127.0.0.1:{port}/agents'
+    rc, stdout, stderr = run_ssh(ssh_target, ['curl', '-fsS', '--max-time', '5', url], '', timeout=timeout)
     if rc != 0:
         return {'source_id': source_cfg['source_id'], 'kind': 'sidecar', 'ok': False, 'error_code': classify_rc_error(rc, stderr), 'data': None}
 
