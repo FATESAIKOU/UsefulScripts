@@ -1,5 +1,8 @@
 {
   "_comment": "Example config using fake aliases only. Copy outside the repo and fill real targets.",
+  "worker_aliases": {
+    "container-name-in-ledger": "worker-1"
+  },
   "sources": [
     {
       "source_id": "ledger-main",

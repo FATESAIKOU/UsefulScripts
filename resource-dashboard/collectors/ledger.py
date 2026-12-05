@@ -54,7 +54,6 @@ def collect_ledger(source_cfg, run_gh=default_run_gh, now=None):
         if container in seen:
             return {'source_id': source_cfg['source_id'], 'kind': 'ledger', 'ok': False, 'error_code': 'conflict', 'data': None}
         seen.add(container)
-        _provider = item.get('provider')
         aliases.append(container)
 
     return {'source_id': source_cfg['source_id'], 'kind': 'ledger', 'ok': True, 'error_code': None, 'data': aliases, 'observed_at': now}

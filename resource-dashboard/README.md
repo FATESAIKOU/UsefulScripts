@@ -29,6 +29,8 @@ Copy `config.example.json` to a path **outside** the repository, then run:
 python3 -m collectors.collect --config /path/to/config.json --output /path/to/snapshot.json
 ```
 
+Use `worker_aliases` in the config to map ledger/host container names to `worker_id` aliases when they differ.
+
 All external calls (`gh`, `ssh`) are isolated behind injectable transports in `collectors/transport.py` so tests run 100% offline.
 
 ## Deployment

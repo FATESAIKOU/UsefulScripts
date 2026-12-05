@@ -107,7 +107,8 @@ for name in $WORKER_CONTAINERS; do
             info_after=$(inspect_container "$name" || true)
             cid_after=$(echo "$info_after" | awk '{print $1}')
             if [ -n "$m" ] && [ "$cid" = "$cid_after" ]; then
-                s1_lines="${s1_lines}worker|${name}|${cid}|${pid}|${m}\n"
+                ct1=$(read_monotonic_usec || echo "0")
+                s1_lines="${s1_lines}worker|${name}|${cid}|${pid}|${ct1:-0}|${m}\n"
                 recorded=1
             fi
         fi
@@ -128,7 +129,8 @@ for name in $ci_names; do
             info_after=$(inspect_container "$name" || true)
             cid_after=$(echo "$info_after" | awk '{print $1}')
             if [ -n "$m" ] && [ "$cid" = "$cid_after" ]; then
-                s1_lines="${s1_lines}ci|${name}|${cid}|${pid}|${m}\n"
+                ct1=$(read_monotonic_usec || echo "0")
+                s1_lines="${s1_lines}ci|${name}|${cid}|${pid}|${ct1:-0}|${m}\n"
             fi
         fi
     fi
@@ -153,12 +155,13 @@ idle2=$(echo "$stat2" | awk '{print $2}')
 mem_total=$(echo "$mem2" | awk '{print $1}')
 mem_avail=$(echo "$mem2" | awk '{print $2}')
 
-groups_json=$(printf "%b" "$s1_lines" | while IFS='|' read -r kind name cid1 pid1 m1; do
+groups_json=$(printf "%b" "$s1_lines" | while IFS='|' read -r kind name cid1 pid1 ct1 m1; do
     [ -n "$name" ] || continue
     u1=$(echo "$m1" | awk '{print $1}')
     disappeared="false"
     u2="null"
     mem_cur="null"
+    g_interval_usec="null"
     if [ "$cid1" = "MISSING" ]; then
         disappeared="true"
         u1="null"
@@ -175,11 +178,15 @@ groups_json=$(printf "%b" "$s1_lines" | while IFS='|' read -r kind name cid1 pid
                 cg_dir2=$(resolve_cgroup_dir "$pid2" || true)
                 if [ -n "$cg_dir2" ]; then
                     m2=$(read_cgroup_metrics "$cg_dir2" || true)
+                    ct2=$(read_monotonic_usec || echo "0")
                     info2_after=$(inspect_container "$name" || true)
                     cid2_after=$(echo "$info2_after" | awk '{print $1}')
                     if [ -n "$m2" ] && [ "$cid2" = "$cid2_after" ]; then
                         u2=$(echo "$m2" | awk '{print $1}')
                         mem_cur=$(echo "$m2" | awk '{print $2}')
+                        if [ "${ct1:-0}" -gt 0 ] && [ "${ct2:-0}" -gt "${ct1:-0}" ]; then
+                            g_interval_usec=$((ct2 - ct1))
+                        fi
                     else
                         disappeared="true"
                     fi
@@ -189,8 +196,8 @@ groups_json=$(printf "%b" "$s1_lines" | while IFS='|' read -r kind name cid1 pid
             fi
         fi
     fi
-    printf '{"kind":"%s","id":"%s","usage_usec_1":%s,"usage_usec_2":%s,"mem_current_bytes":%s,"disappeared":%s}\n' \
-        "$kind" "$name" "$u1" "$u2" "$mem_cur" "$disappeared"
+    printf '{"kind":"%s","id":"%s","usage_usec_1":%s,"usage_usec_2":%s,"mem_current_bytes":%s,"interval_usec":%s,"disappeared":%s}\n' \
+        "$kind" "$name" "$u1" "$u2" "$mem_cur" "$g_interval_usec" "$disappeared"
 done | paste -sd, -)
 
 printf '{"logical_cpus_1":%s,"logical_cpus_2":%s,"cpu_total_1":%s,"cpu_idle_1":%s,"cpu_total_2":%s,"cpu_idle_2":%s,"mem_total_bytes":%s,"mem_avail_bytes":%s,"interval_usec":%s,"groups":[%s]}\n' \

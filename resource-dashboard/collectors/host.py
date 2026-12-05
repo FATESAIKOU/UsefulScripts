@@ -83,8 +83,9 @@ def collect_host(source_cfg, run_ssh=default_run_ssh, now=None):
             continue
 
         u1, u2 = g.get('usage_usec_1'), g.get('usage_usec_2')
-        if logical_cpus and isinstance(u1, int) and isinstance(u2, int) and u2 >= u1 and isinstance(interval_usec, int) and interval_usec > 0:
-            g_cpu, g_cpu_err = 100.0 * (u2 - u1) / (interval_usec * logical_cpus), None
+        g_interval = g.get('interval_usec') or interval_usec
+        if logical_cpus and isinstance(u1, int) and isinstance(u2, int) and u2 >= u1 and isinstance(g_interval, int) and g_interval > 0:
+            g_cpu, g_cpu_err = 100.0 * (u2 - u1) / (g_interval * logical_cpus), None
         else:
             g_cpu, g_cpu_err = None, 'invalid'
         m_cur = g.get('mem_current_bytes')

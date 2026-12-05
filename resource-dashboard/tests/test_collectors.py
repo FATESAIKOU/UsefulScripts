@@ -176,6 +176,19 @@ class TestIsolationAndRecoveryC3(unittest.TestCase):
         self.assertTrue(snap['workers'][0]['ledger_present'])
         self.assertTrue(snap['workers'][0]['observed_present'])
 
+    def test_unmatched_observed_worker_has_unknown_ledger_present(self):
+        cfg = {'sources': [
+            {'source_id': 'ledger-main', 'kind': 'ledger', 'repo': 'org/pool'},
+            {'source_id': 'sc-1', 'kind': 'sidecar', 'sidecar_id': 'sc-1', 'worker_id': 'worker-unmatched'},
+        ]}
+        snap, _ = collect_once(
+            cfg, now=NOW,
+            run_gh=lambda a, timeout=10: (0, json.dumps({'value': json.dumps([{'container': 'mlp-w1'}])}), ''),
+            run_ssh=lambda h, argv, stdin, timeout=10: (0, '{"agents":[]}', ''),
+        )
+        workers = {w['worker_id']: w for w in snap['workers']}
+        self.assertIsNone(workers['worker-unmatched']['ledger_present'])
+
 
 class TestHostC5AndSampler(unittest.TestCase):
     def test_runner_disappeared_marked_partial(self):
@@ -370,6 +383,43 @@ class TestHostC5AndSampler(unittest.TestCase):
             out = subprocess.check_output(['sh', str(ROOT / 'collectors' / 'host_sampler.sh')], env=env, text=True)
             data = json.loads(out)
             self.assertEqual(data['interval_usec'], 2500000)
+
+    def test_per_container_cgroup_window_when_docker_inspect_slow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc, cg, bin_dir = root / 'proc', root / 'cgroup', root / 'bin'
+            (proc / '101').mkdir(parents=True)
+            (cg / 'w1').mkdir(parents=True)
+            bin_dir.mkdir()
+            (proc / 'stat').write_text('cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0 0 0\n')
+            (proc / 'meminfo').write_text('MemTotal:       1000 kB\nMemAvailable:    400 kB\n')
+            (proc / '101' / 'cgroup').write_text('0::/w1\n')
+            (cg / 'w1' / 'cpu.stat').write_text('usage_usec 250000\n')
+            (cg / 'w1' / 'memory.current').write_text('1048576\n')
+            uptime_file = proc / 'uptime'
+            uptime_file.write_text('100.00 0.00\n')
+
+            count_file = root / 'n'
+            count_file.write_text('0')
+            fake_docker = bin_dir / 'docker'
+            fake_docker.write_text(
+                f'#!/bin/sh\n'
+                f'if [ "$1" = "inspect" ]; then\n'
+                f'  n=$(cat "{count_file}")\n'
+                f'  echo $((n + 1)) > "{count_file}"\n'
+                f'  if [ "$n" -eq 2 ]; then echo "103.00 0.00" > "{uptime_file}"; fi\n'
+                f'  echo "cid-1 101"\n'
+                f'fi\n'
+            )
+            fake_docker.chmod(fake_docker.stat().st_mode | stat.S_IEXEC)
+            fake_sleep = bin_dir / 'sleep'
+            fake_sleep.write_text('#!/bin/sh\nexit 0\n')
+            fake_sleep.chmod(fake_sleep.stat().st_mode | stat.S_IEXEC)
+
+            env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'PROC_ROOT': str(proc), 'SYS_CGROUP_ROOT': str(cg), 'INTERVAL_SEC': '1', 'WORKER_CONTAINERS': 'worker-1'}
+            out = subprocess.check_output(['sh', str(ROOT / 'collectors' / 'host_sampler.sh')], env=env, text=True)
+            data = json.loads(out)
+            self.assertEqual(data['groups'][0]['interval_usec'], 3000000)
 
 
 class TestGitHubC6AndSecretsC7(unittest.TestCase):

@@ -94,7 +94,6 @@ def normalize(records, now):
             snapshot[{'host':'hosts', 'github':'github', 'cost':'costs'}[kind]].extend(rows_to_add)
     for alias, worker in workers.items():
         if ledgers and worker['ledger_present'] is None:
-            worker['ledger_present'] = False
             worker['source_ids'].extend(sid for sid, _ in ledgers if sid not in worker['source_ids'])
     snapshot['workers'] = list(workers.values())
     return validate(snapshot)
