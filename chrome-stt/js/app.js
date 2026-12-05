@@ -125,7 +125,14 @@ function releaseResources() {
     activeCapture.cleanup();
     activeCapture = null;
   }
-  activeRecognition = null;
+  if (activeRecognition) {
+    try {
+      activeRecognition.abort?.();
+    } catch {
+      // Ignore
+    }
+    activeRecognition = null;
+  }
 }
 
 function launchRecognition() {
@@ -175,6 +182,13 @@ function handleRecognitionError(gen, errorCode, errorMessage) {
   restartTracker = recordError(restartTracker, errorCode);
 
   if (isFatalError(errorCode)) {
+    if (appState.status === STATES.STOPPING) {
+      if (stopResolve) {
+        stopResolve();
+        stopResolve = null;
+      }
+      return;
+    }
     appState = transition(appState, {
       type: 'FAIL',
       errorCode,
@@ -233,7 +247,25 @@ function handleRecognitionEnd(gen) {
 }
 
 async function handleStart() {
+  if (appState.status !== STATES.IDLE && appState.status !== STATES.ERROR) {
+    return;
+  }
+
+  const nextState = transition(appState, { type: 'REQUEST_START' });
+  if (nextState === appState) {
+    return;
+  }
+  appState = nextState;
+  restartTracker = createRestartTracker();
+  els.startBtn.disabled = true;
+  render();
+
   await refreshLanguageStatus();
+  if (appState.status === STATES.STOPPING) {
+    appState = transition(appState, { type: 'STOPPED' });
+    render();
+    return;
+  }
   if (langAvailability !== 'available') {
     appState = transition(appState, {
       type: 'FAIL',
@@ -244,16 +276,19 @@ async function handleStart() {
     return;
   }
 
-  appState = transition(appState, { type: 'REQUEST_START' });
-  restartTracker = createRestartTracker();
-  render();
-
   try {
     const capture = await acquireCapture({
       mode: els.mode.value,
       isCancelled: () => shouldDisposeLateStream(appState),
       onTrackEnded: (reason) => {
-        if (appState.status === STATES.STOPPING || appState.status === STATES.IDLE) {
+        if (appState.status === STATES.STOPPING) {
+          if (stopResolve) {
+            stopResolve();
+            stopResolve = null;
+          }
+          return;
+        }
+        if (appState.status === STATES.IDLE) {
           return;
         }
         appState = transition(appState, {
@@ -311,6 +346,7 @@ async function handleStop() {
   }
 
   const wasRequesting = appState.status === STATES.REQUESTING;
+  const wasRestarting = appState.status === STATES.RESTARTING;
   appState = transition(appState, { type: 'REQUEST_STOP' });
   clearRestartTimer();
   render();
@@ -320,7 +356,7 @@ async function handleStop() {
     return;
   }
 
-  if (activeRecognition) {
+  if (!wasRestarting && activeRecognition) {
     await new Promise((resolve) => {
       stopResolve = resolve;
       const timer = setTimeout(() => {

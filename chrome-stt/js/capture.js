@@ -87,6 +87,14 @@ export async function acquireCapture({
           { code: 'audio-capture' }
         );
       }
+      // Stop video track immediately so screen-sharing video indicator turns off
+      for (const videoTrack of displayStream.getVideoTracks?.() ?? []) {
+        try {
+          videoTrack.stop();
+        } catch {
+          // Ignore already-stopped tracks
+        }
+      }
     }
 
     // Route through Web Audio MediaStreamAudioDestinationNode (never to audioCtx.destination)
