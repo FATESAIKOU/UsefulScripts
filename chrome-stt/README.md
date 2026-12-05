@@ -1,6 +1,34 @@
-# Chrome 本機語音轉文字（可行性驗證頁）
+# Chrome 本機語音轉文字
 
-## 這是什麼
+## 主頁（`index.html`）用法
+
+1. 在 `chrome-stt/` 目錄下啟動本機靜態伺服器：
+
+```bash
+python -m http.server 8000
+```
+
+2. 用 Chrome（142 以上）開啟 `http://localhost:8000/index.html`。
+3. 選擇**音源模式**：
+   - **麥克風**：`getUserMedia({ audio: true })`
+   - **系統／分頁**：`getDisplayMedia`（含 `systemAudio: 'include'`），請選「整個螢幕」並勾選「分享系統音訊」，或選包含音訊的分頁。
+   - **混音**：麥克風＋系統／分頁，各以 0.5 增益混合至 `MediaStreamAudioDestinationNode`（請戴耳機避免回授）。
+4. 選擇**語言**（預設 `ja-JP`，支援 `zh-TW`、`zh-CN`、`en-US`）：
+   - 若語言包狀態為 `downloadable`，請先點「安裝語言包」由使用者手勢觸發下載，待顯示「已就緒」後再按「開始」。
+   - 全程強制 `processLocally = true`，不回退雲端。
+5. 點「開始」進行即時字幕辨識；點「停止」會先請求辨識結束並等待最後定稿（最多 3 秒），再釋放音訊與 `AudioContext`。
+
+### 執行測試
+
+```bash
+node --test chrome-stt/tests/*.test.js
+```
+
+---
+
+## 可行性驗證頁（`feasibility.html`，#38）
+
+### 這是什麼
 
 這是 UsefulScripts #38（Chrome STT 1／4）的可行性驗證頁 `feasibility.html`。在進入完整實作前，先在目標真機上確認兩件事：
 
