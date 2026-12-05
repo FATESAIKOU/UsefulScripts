@@ -134,6 +134,27 @@ class TestSidecarEntry(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         self.assertEqual(res.stdout.strip(), '{"error":"invalid"}')
 
+    def test_rejects_invalid_port_formats(self):
+        for bad_file in ['84 71\n', '8471\n9999\n', '0\n', '65536\n', 'abc\n', '000001\n']:
+            (self.tmp / 'sidecar-port').write_text(bad_file, encoding='utf-8')
+            env = {'PATH': f'{self.bin_dir}:{os.environ.get("PATH", "/usr/bin:/bin")}'}
+            res = subprocess.run([str(self.entry)], capture_output=True, text=True, env=env, check=False)
+            self.assertEqual(res.returncode, 2, f'failed for file {bad_file!r}')
+            self.assertEqual(res.stdout.strip(), '{"error":"invalid"}')
+
+        (self.tmp / 'sidecar-port').unlink(missing_ok=True)
+        for bad_env in ['1234@remote.example', '84 71', '0', '65536', 'abc', '']:
+            env = {
+                'PATH': f'{self.bin_dir}:{os.environ.get("PATH", "/usr/bin:/bin")}',
+                'RESDASH_SIDECAR_PORT': bad_env,
+            }
+            if bad_env == '':
+                # Empty env falls back to default 8471
+                continue
+            res = subprocess.run([str(self.entry)], capture_output=True, text=True, env=env, check=False)
+            self.assertEqual(res.returncode, 2, f'failed for env {bad_env!r}')
+            self.assertEqual(res.stdout.strip(), '{"error":"invalid"}')
+
 
 class TestCollectorModes(unittest.TestCase):
     def test_host_entry_and_stdin_modes(self):
@@ -277,17 +298,15 @@ class TestDeployScripts(unittest.TestCase):
         auth_keys = ssh_dir / 'authorized_keys'
         pubkey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB resdash-test\n'
 
-        # 1. No trailing newline
-        auth_keys.write_bytes(b'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB user@host')
+        # 1. No trailing newline is rejected
+        no_nl = b'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB user@host'
+        auth_keys.write_bytes(no_nl)
         res = subprocess.run(
             [str(DEPLOY_DIR / 'install-entry.sh'), 'host'],
             input=pubkey, capture_output=True, text=True, env=self._env(), check=False,
         )
-        self.assertEqual(res.returncode, 0, res.stderr)
-        lines = auth_keys.read_text(encoding='utf-8').splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertEqual(lines[0], 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB user@host')
-        self.assertTrue(lines[1].endswith(' resdash-collector'))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(auth_keys.read_bytes(), no_nl)
 
         # 2. Empty file
         auth_keys.write_bytes(b'')
@@ -302,7 +321,7 @@ class TestDeployScripts(unittest.TestCase):
         self.assertEqual(auth_keys.read_bytes(), b'')
 
         # 3. CRLF file
-        crlf_orig = b'# comment\r\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB user@host\r\n'
+        crlf_orig = b'# comment\r\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJC user@host\r\n'
         auth_keys.write_bytes(crlf_orig)
         res = subprocess.run(
             [str(DEPLOY_DIR / 'install-entry.sh'), 'sidecar'],
@@ -364,3 +383,50 @@ class TestDeployScripts(unittest.TestCase):
         )
         self.assertNotEqual(res.returncode, 0)
         self.assertFalse((self.home / '.local/lib/resdash').exists())
+
+    def test_install_rejects_existing_unrestricted_key(self):
+        ssh_dir = self.home / '.ssh'
+        ssh_dir.mkdir(mode=0o700)
+        auth_keys = ssh_dir / 'authorized_keys'
+        blob = 'AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB'
+        orig = f'ssh-ed25519 {blob} test resdash-collector\n'
+        auth_keys.write_text(orig, encoding='utf-8')
+        res = subprocess.run(
+            [str(DEPLOY_DIR / 'install-entry.sh'), 'host'],
+            input=f'ssh-ed25519 {blob} resdash-test\n',
+            capture_output=True, text=True, env=self._env(), check=False,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(auth_keys.read_text(encoding='utf-8'), orig)
+
+    def test_install_rejects_unsafe_home_and_fake_blob(self):
+        pubkey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB resdash-test\n'
+        for bad_home in ['/tmp/$(touch)', '/tmp/`id`', '/tmp/a b', '/tmp/a\\b']:
+            env = {'HOME': bad_home, 'PATH': os.environ.get('PATH', '/usr/bin:/bin')}
+            res = subprocess.run(
+                [str(DEPLOY_DIR / 'install-entry.sh'), 'host'],
+                input=pubkey, capture_output=True, text=True, env=env, check=False,
+            )
+            self.assertNotEqual(res.returncode, 0, f'should reject HOME={bad_home!r}')
+
+        import base64
+        fake_blob = base64.b64encode(b'X' * 51).decode('ascii')
+        res = subprocess.run(
+            [str(DEPLOY_DIR / 'install-entry.sh'), 'host'],
+            input=f'ssh-ed25519 {fake_blob} fake\n',
+            capture_output=True, text=True, env=self._env(), check=False,
+        )
+        self.assertNotEqual(res.returncode, 0)
+
+    def test_install_and_uninstall_interleaved(self):
+        pubkey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB resdash-test\n'
+        p1 = subprocess.Popen([str(DEPLOY_DIR / 'install-entry.sh'), 'host'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self._env())
+        p2 = subprocess.Popen([str(DEPLOY_DIR / 'uninstall-entry.sh')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self._env())
+        _, err1 = p1.communicate(pubkey)
+        _, err2 = p2.communicate()
+        self.assertEqual(p1.returncode, 0, err1)
+        self.assertEqual(p2.returncode, 0, err2)
+        auth_keys = self.home / '.ssh/authorized_keys'
+        has_entry = auth_keys.exists() and 'resdash-collector' in auth_keys.read_text(encoding='utf-8')
+        has_lib = (self.home / '.local/lib/resdash/resdash-host-entry').exists()
+        self.assertEqual(has_entry, has_lib)

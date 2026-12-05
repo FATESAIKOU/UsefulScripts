@@ -46,7 +46,7 @@ All external calls (`gh`, `ssh`) are isolated behind injectable transports in `c
   ```
 - **安裝與金鑰腳本**（`deploy/`）：
   - Gateway 端：`gen-key.sh` 產生 `~/.config/resdash/id_resdash`（權限 600）並只輸出公鑰；`set-gh-token.sh` 以不回顯方式寫入 `~/.config/resdash/gh_token`（權限 600）。
-  - 目標機端：`install-entry.sh <host|sidecar>` 安裝入口至 `~/.local/lib/resdash/`（含 sha256 驗證）並於 `~/.ssh/authorized_keys` 末尾附加標記行（冪等、不更動既有行）。
+  - 目標機端：`install-entry.sh <host|sidecar>` 安裝入口至 `~/.local/lib/resdash/`（含 sha256 驗證）並於 `~/.ssh/authorized_keys` 末尾附加標記行（冪等、不更動既有行；不支援外部同時修改 `authorized_keys`）。
 - **回退方法**：
   - 在目標機執行 `deploy/uninstall-entry.sh`，只會移除結尾為 `resdash-collector` 的行並刪除 `~/.local/lib/resdash/`，既有 `authorized_keys` 內容保持原樣。
   - 若需在無限制鑰環境測試，可在 collector 設定中指定 `"mode": "stdin"`（host）或 `"mode": "curl"`（sidecar）。
