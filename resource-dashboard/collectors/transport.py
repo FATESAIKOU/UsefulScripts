@@ -1,8 +1,12 @@
 """Injectable transport interfaces and bounded retry helpers."""
+import os
 import subprocess
 import time
 import urllib.request
 import urllib.error
+
+
+DEFAULT_SSH_CONFIG = os.path.expanduser('~/.mylinuxpool/ssh_config')
 
 
 def default_run_gh(args, timeout=10):
@@ -21,10 +25,15 @@ def default_run_gh(args, timeout=10):
         return 127, '', 'unavailable'
 
 
-def default_run_ssh(host, argv, stdin='', timeout=15):
+def default_run_ssh(host, argv, stdin='', timeout=15, ssh_config=None):
+    cfg = ssh_config if ssh_config is not None else DEFAULT_SSH_CONFIG
+    cmd = ['ssh', '-o', 'BatchMode=yes']
+    if cfg and os.path.exists(cfg):
+        cmd.extend(['-F', cfg])
+    cmd.extend([host, *argv])
     try:
         proc = subprocess.run(
-            ['ssh', '-o', 'BatchMode=yes', host, *argv],
+            cmd,
             input=stdin,
             capture_output=True,
             text=True,

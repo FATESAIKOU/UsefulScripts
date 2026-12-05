@@ -15,7 +15,9 @@ def _q(status, observed_at, error_code=None):
 def collect_host(source_cfg, run_ssh=default_run_ssh, now=None):
     """Collect host CPU, memory, and worker/CI cgroup v2 metrics via SSH stdin."""
     host_id = source_cfg.get('host_id') or source_cfg['source_id']
-    ssh_target = source_cfg.get('ssh_target') or host_id
+    ssh_target = source_cfg['ssh_target'] if 'ssh_target' in source_cfg else host_id
+    if not ssh_target:
+        return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': 'invalid', 'data': None}
     interval_sec = source_cfg.get('interval_sec', 1)
     timeout = source_cfg.get('timeout_sec', 15)
     workers = source_cfg.get('workers', [])
@@ -25,16 +27,9 @@ def collect_host(source_cfg, run_ssh=default_run_ssh, now=None):
     if any(not isinstance(w, str) or not _SAFE_NAME_RE.fullmatch(w) for w in workers):
         return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': 'invalid', 'data': None}
 
-    mode = source_cfg.get('mode', 'entry')
-    if mode == 'stdin':
-        script = _SAMPLER_PATH.read_text(encoding='utf-8')
-        env_argv = ['env', f'INTERVAL_SEC={interval_sec}', f'WORKER_CONTAINERS={" ".join(workers)}', 'sh', '-s']
-        rc, stdout, stderr = run_ssh(ssh_target, env_argv, script, timeout=timeout)
-    else:
-        cmd_parts = [f'INTERVAL_SEC={interval_sec}']
-        if workers:
-            cmd_parts.append(f'WORKER_CONTAINERS={",".join(workers)}')
-        rc, stdout, stderr = run_ssh(ssh_target, [' '.join(cmd_parts)], '', timeout=timeout)
+    script = _SAMPLER_PATH.read_text(encoding='utf-8')
+    env_argv = ['env', f'INTERVAL_SEC={interval_sec}', f'WORKER_CONTAINERS={" ".join(workers)}', 'sh', '-s']
+    rc, stdout, stderr = run_ssh(ssh_target, env_argv, script, timeout=timeout)
     if rc != 0:
         return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': classify_rc_error(rc, stderr), 'data': None}
 
