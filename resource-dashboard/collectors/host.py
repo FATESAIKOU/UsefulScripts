@@ -1,9 +1,11 @@
 """Host collector: sends read-only sampler script over SSH stdin and computes metrics."""
 import json
+import re
 from pathlib import Path
 from .transport import classify_rc_error, default_run_ssh
 
 _SAMPLER_PATH = Path(__file__).with_name('host_sampler.sh')
+_SAFE_NAME_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
 
 
 def _q(status, observed_at, error_code=None):
@@ -19,6 +21,8 @@ def collect_host(source_cfg, run_ssh=default_run_ssh, now=None):
     workers = source_cfg.get('workers', [])
 
     if not isinstance(interval_sec, int) or interval_sec <= 0:
+        return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': 'invalid', 'data': None}
+    if any(not isinstance(w, str) or not _SAFE_NAME_RE.fullmatch(w) for w in workers):
         return {'source_id': source_cfg['source_id'], 'kind': 'host', 'ok': False, 'error_code': 'invalid', 'data': None}
 
     script = _SAMPLER_PATH.read_text(encoding='utf-8')

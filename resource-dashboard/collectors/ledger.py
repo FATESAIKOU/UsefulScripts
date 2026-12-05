@@ -1,11 +1,14 @@
 """Ledger collector: reads POOL_WORKERS GitHub Actions variable via gh."""
 import json
+import re
 from .transport import classify_rc_error, default_run_gh
 
 
 def _is_404(stderr, stdout):
     low = f'{stderr or ""}\n{stdout or ""}'.lower()
-    return '404' in low or 'not found' in low
+    if '403' in low or '401' in low or 'forbidden' in low or 'unauthorized' in low:
+        return False
+    return bool(re.search(r'(?:\bhttp\s*404\b|\(http\s*404\))', low))
 
 
 def collect_ledger(source_cfg, run_gh=default_run_gh, now=None):
@@ -51,6 +54,7 @@ def collect_ledger(source_cfg, run_gh=default_run_gh, now=None):
         if container in seen:
             return {'source_id': source_cfg['source_id'], 'kind': 'ledger', 'ok': False, 'error_code': 'conflict', 'data': None}
         seen.add(container)
+        _provider = item.get('provider')
         aliases.append(container)
 
     return {'source_id': source_cfg['source_id'], 'kind': 'ledger', 'ok': True, 'error_code': None, 'data': aliases, 'observed_at': now}

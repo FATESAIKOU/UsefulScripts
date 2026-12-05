@@ -41,6 +41,14 @@ class TestLedgerC1(unittest.TestCase):
         self.assertEqual(res['error_code'], 'unauthorized')
         self.assertIsNone(res['data'])
 
+    def test_403_with_404_substring_is_unauthorized_not_empty(self):
+        def fake_gh(args, timeout=10):
+            return 1, '', 'HTTP 403: Forbidden (request 9A404BC1)'
+        res = collect_ledger({'source_id': 'ledger-main', 'kind': 'ledger', 'repo': 'org/pool'}, run_gh=fake_gh, now=NOW)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error_code'], 'unauthorized')
+        self.assertIsNone(res['data'])
+
     def test_bad_json_is_invalid(self):
         def fake_gh(args, timeout=10):
             return 0, '{not-json', ''
@@ -117,6 +125,56 @@ class TestIsolationAndRecoveryC3(unittest.TestCase):
         src_map2 = {s['source_id']: s for s in snap2['sources']}
         self.assertEqual(src_map2['sc-1']['status'], 'fresh')
         self.assertEqual(len(snap2['agents']), 1)
+
+    def test_collect_once_retries_transient_failure_for_ledger_sidecar_host(self):
+        gh_calls = {'n': 0}
+        ssh_calls = {'n': 0}
+        slept = []
+
+        def fake_gh(args, timeout=10):
+            gh_calls['n'] += 1
+            if gh_calls['n'] == 1:
+                return 124, '', 'timeout'
+            return 0, json.dumps({'value': json.dumps([{'container': 'worker-1'}])}), ''
+
+        def fake_ssh(host, argv, stdin, timeout=10):
+            ssh_calls['n'] += 1
+            if ssh_calls['n'] in (1, 3):
+                return 124, '', 'timeout'
+            if 'curl' in argv:
+                return 0, '{"agents":[]}', ''
+            return 0, json.dumps({
+                'logical_cpus_1': 2, 'logical_cpus_2': 2,
+                'cpu_total_1': 100, 'cpu_idle_1': 50, 'cpu_total_2': 200, 'cpu_idle_2': 100,
+                'mem_total_bytes': 1000, 'mem_avail_bytes': 500, 'interval_usec': 1000000, 'groups': [],
+            }), ''
+
+        cfg = {'sources': [
+            {'source_id': 'ledger-main', 'kind': 'ledger', 'repo': 'org/pool', 'retries': 1},
+            {'source_id': 'sc-1', 'kind': 'sidecar', 'sidecar_id': 'sc-1', 'worker_id': 'worker-1', 'retries': 1},
+            {'source_id': 'host-a', 'kind': 'host', 'host_id': 'host-a', 'retries': 1},
+        ]}
+        snap, _ = collect_once(cfg, now=NOW, run_gh=fake_gh, run_ssh=fake_ssh, sleep_fn=slept.append)
+        self.assertTrue(all(s['status'] == 'fresh' for s in snap['sources']))
+        self.assertEqual(len(slept), 3)
+
+    def test_worker_aliases_unify_ledger_host_sidecar_identity(self):
+        cfg = {
+            'worker_aliases': {'mlp-w1': 'worker-1'},
+            'sources': [
+                {'source_id': 'ledger-main', 'kind': 'ledger', 'repo': 'org/pool'},
+                {'source_id': 'sc-1', 'kind': 'sidecar', 'sidecar_id': 'sc-1', 'worker_id': 'worker-1'},
+            ],
+        }
+        snap, _ = collect_once(
+            cfg, now=NOW,
+            run_gh=lambda a, timeout=10: (0, json.dumps({'value': json.dumps([{'container': 'mlp-w1'}])}), ''),
+            run_ssh=lambda h, argv, stdin, timeout=10: (0, '{"agents":[]}', ''),
+        )
+        self.assertEqual(len(snap['workers']), 1)
+        self.assertEqual(snap['workers'][0]['worker_id'], 'worker-1')
+        self.assertTrue(snap['workers'][0]['ledger_present'])
+        self.assertTrue(snap['workers'][0]['observed_present'])
 
 
 class TestHostC5AndSampler(unittest.TestCase):
@@ -267,6 +325,52 @@ class TestHostC5AndSampler(unittest.TestCase):
             self.assertFalse(res['ok'])
             self.assertEqual(res['error_code'], 'unauthorized')
 
+    def test_missing_worker_in_sample_1_marked_partial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc, cg, bin_dir = root / 'proc', root / 'cgroup', root / 'bin'
+            proc.mkdir()
+            cg.mkdir()
+            bin_dir.mkdir()
+            (proc / 'stat').write_text('cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0 0 0\n')
+            (proc / 'meminfo').write_text('MemTotal:       1000 kB\nMemAvailable:    400 kB\n')
+            fake_docker = bin_dir / 'docker'
+            fake_docker.write_text('#!/bin/sh\nexit 1\n')
+            fake_docker.chmod(fake_docker.stat().st_mode | stat.S_IEXEC)
+            env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'PROC_ROOT': str(proc), 'SYS_CGROUP_ROOT': str(cg), 'INTERVAL_SEC': '0', 'WORKER_CONTAINERS': 'worker-missing'}
+            out = subprocess.check_output(['sh', str(ROOT / 'collectors' / 'host_sampler.sh')], env=env, text=True)
+            data = json.loads(out)
+            self.assertEqual(len(data['groups']), 1)
+            self.assertEqual(data['groups'][0]['id'], 'worker-missing')
+            self.assertTrue(data['groups'][0]['disappeared'])
+
+    def test_actual_elapsed_time_used_for_group_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc, cg, bin_dir = root / 'proc', root / 'cgroup', root / 'bin'
+            (proc / '101').mkdir(parents=True)
+            (cg / 'w1').mkdir(parents=True)
+            bin_dir.mkdir()
+            (proc / 'stat').write_text('cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0 0 0\n')
+            (proc / 'meminfo').write_text('MemTotal:       1000 kB\nMemAvailable:    400 kB\n')
+            (proc / '101' / 'cgroup').write_text('0::/w1\n')
+            (cg / 'w1' / 'cpu.stat').write_text('usage_usec 250000\n')
+            (cg / 'w1' / 'memory.current').write_text('1048576\n')
+            uptime_file = proc / 'uptime'
+            uptime_file.write_text('100.00 0.00\n')
+
+            fake_docker = bin_dir / 'docker'
+            fake_docker.write_text('#!/bin/sh\nif [ "$1" = "inspect" ]; then echo "cid-1 101"; fi\n')
+            fake_docker.chmod(fake_docker.stat().st_mode | stat.S_IEXEC)
+            fake_sleep = bin_dir / 'sleep'
+            fake_sleep.write_text(f'#!/bin/sh\necho "102.50 0.00" > "{uptime_file}"\n')
+            fake_sleep.chmod(fake_sleep.stat().st_mode | stat.S_IEXEC)
+
+            env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'PROC_ROOT': str(proc), 'SYS_CGROUP_ROOT': str(cg), 'INTERVAL_SEC': '1', 'WORKER_CONTAINERS': 'worker-1'}
+            out = subprocess.check_output(['sh', str(ROOT / 'collectors' / 'host_sampler.sh')], env=env, text=True)
+            data = json.loads(out)
+            self.assertEqual(data['interval_usec'], 2500000)
+
 
 class TestGitHubC6AndSecretsC7(unittest.TestCase):
     def test_429_backoff_without_sleeping_and_buckets_separate(self):
@@ -325,6 +429,20 @@ class TestGitHubC6AndSecretsC7(unittest.TestCase):
         self.assertEqual(err, 'timeout')
         self.assertEqual(calls['n'], 3)
         self.assertEqual(slept, [0.5, 1.0])
+
+    def test_github_retries_capped_at_5(self):
+        calls = {'n': 0}
+
+        def fake_gh(args, timeout=10):
+            calls['n'] += 1
+            return 1, '', 'HTTP 429 Too Many Requests\nRetry-After: 1'
+
+        res = collect_github(
+            {'source_id': 'quota-main', 'kind': 'github', 'quota_id': 'quota-main', 'retries': 50},
+            run_gh=fake_gh, sleep_fn=lambda _: None, now_fn=lambda: 1796471000, now=NOW,
+        )
+        self.assertFalse(res['ok'])
+        self.assertEqual(calls['n'], 6)
 
 
 class TestReview33Fixes(unittest.TestCase):

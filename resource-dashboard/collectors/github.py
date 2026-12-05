@@ -30,7 +30,8 @@ def collect_github(source_cfg, run_gh=default_run_gh, sleep_fn=time.sleep, now_f
     """Collect GitHub /rate_limit for a configured quota alias."""
     quota_id = source_cfg.get('quota_id') or source_cfg['source_id']
     timeout = source_cfg.get('timeout_sec', 10)
-    retries = source_cfg.get('retries', 2)
+    raw_retries = source_cfg.get('retries', 2)
+    retries = min(5, max(0, raw_retries if isinstance(raw_retries, int) else 2))
     base_backoff = source_cfg.get('backoff_base_sec', 1.0)
     max_backoff = source_cfg.get('backoff_max_sec', 60.0)
 
