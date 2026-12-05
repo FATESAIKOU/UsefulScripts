@@ -1,0 +1,25 @@
+#!/bin/sh
+# Forced-command entry for sidecar /agents endpoint.
+# Ignores SSH_ORIGINAL_COMMAND and stdin.
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+port="${RESDASH_SIDECAR_PORT:-8471}"
+
+if [ -r "$SCRIPT_DIR/sidecar-port" ]; then
+    port=$(cat "$SCRIPT_DIR/sidecar-port")
+fi
+
+case "$port" in
+    ""|*[!0-9]*)
+        printf '{"error":"invalid"}\n'
+        exit 2
+        ;;
+esac
+
+if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+    printf '{"error":"invalid"}\n'
+    exit 2
+fi
+
+exec curl -fsS --max-time 5 "http://127.0.0.1:${port}/agents" </dev/null

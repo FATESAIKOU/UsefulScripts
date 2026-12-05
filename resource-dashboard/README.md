@@ -33,9 +33,23 @@ Use `worker_aliases` in the config to map ledger/host container names to `worker
 
 All external calls (`gh`, `ssh`) are isolated behind injectable transports in `collectors/transport.py` so tests run 100% offline.
 
-## Deployment
+## 部署（第 35 號單）
 
-待本人授權，見 #35。
+採集用 SSH 鑰透過 `authorized_keys` 的 forced-command 入口限制為唯讀操作：
+
+- **入口腳本**（`deploy/resdash-host-entry`、`deploy/resdash-sidecar-entry`）：
+  - `resdash-host-entry` 僅從 `SSH_ORIGINAL_COMMAND` 解析白名單參數（`WORKER_CONTAINERS=<逗號分隔名稱>`、`INTERVAL_SEC=<1-5>`），拒絕任何注入字元或多餘參數（印出 `{"error":"invalid"}` 並以 exit 2 結束），通過後 `exec` 同目錄的 `host_sampler.sh`。
+  - `resdash-sidecar-entry` 完全忽略 `SSH_ORIGINAL_COMMAND` 與 stdin，只執行 `curl -fsS --max-time 5 http://127.0.0.1:<port>/agents`（port 預設 `8471`，可由同目錄 `sidecar-port` 檔指定 1–65535）。
+- **`authorized_keys` 格式**：
+  ```
+  restrict,command="$HOME/.local/lib/resdash/resdash-host-entry" ssh-ed25519 <PUBKEY> resdash-collector
+  ```
+- **安裝與金鑰腳本**（`deploy/`）：
+  - Gateway 端：`gen-key.sh` 產生 `~/.config/resdash/id_resdash`（權限 600）並只輸出公鑰；`set-gh-token.sh` 以不回顯方式寫入 `~/.config/resdash/gh_token`（權限 600）。
+  - 目標機端：`install-entry.sh <host|sidecar>` 安裝入口至 `~/.local/lib/resdash/`（含 sha256 驗證）並於 `~/.ssh/authorized_keys` 末尾附加標記行（冪等、不更動既有行；不支援外部同時修改 `authorized_keys`）。
+- **回退方法**：
+  - 在目標機執行 `deploy/uninstall-entry.sh`，只會移除結尾為 `resdash-collector` 的行並刪除 `~/.local/lib/resdash/`，既有 `authorized_keys` 內容保持原樣。
+  - 若需在無限制鑰環境測試，可在 collector 設定中指定 `"mode": "stdin"`（host）或 `"mode": "curl"`（sidecar）。
 
 ## 怎麼看這個頁面（Static Dashboard）
 

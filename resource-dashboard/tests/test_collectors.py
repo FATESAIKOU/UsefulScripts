@@ -141,7 +141,7 @@ class TestIsolationAndRecoveryC3(unittest.TestCase):
             ssh_calls['n'] += 1
             if ssh_calls['n'] in (1, 3):
                 return 124, '', 'timeout'
-            if 'curl' in argv:
+            if 'curl' in argv or argv == ['agents']:
                 return 0, '{"agents":[]}', ''
             return 0, json.dumps({
                 'logical_cpus_1': 2, 'logical_cpus_2': 2,
