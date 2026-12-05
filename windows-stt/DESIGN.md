@@ -1,167 +1,128 @@
-# Windows STT 設計提案第二版（#30）
+# Windows STT 設計提案第三版（#30）
 
-目標是 Windows 桌面程式：選麥克風、選定的一個 app，或兩者混音；本機辨識中、日、英。
-**主案：Electron + TypeScript + WASAPI 原生 addon + whisper.cpp Node 原生 addon／多語模型。**
-以 Windows 11 x64 為首版驗收平台；API 最低 build 與產品實測支援範圍是兩回事。
-這是設計預設與待驗證方案，並非已完成實作或本人已核准的決定。
+目標：Windows 桌面程式，選麥克風、指定一個 app、或兩者混音；中／日／英本機辨識並可打包。
+只有四塊：音訊擷取、UI、辨識（含模型）、檔案存取；不啟動外部辨識程序。
+**建議 A：C#／WPF + NAudio + Whisper.net，同程序呼叫原生 DLL；先以日文精度實驗決定是否可交付。**
+應用程式碼使用 C#；若「不能跨語言」連第三方原生 DLL 都不允許，A 不符合，此時尚無已驗證的完整替代方案。
+首版目標 Windows 11 x64；最低 API 版本與實際支援平台分開看。以下為設計，不是實測結果。
 
-## Chrome 語音模型到底是什麼
+## Chrome 的 Google 模型與 Electron
 
-- Chrome 139 公布 Web Speech API 的 on-device speech recognition；它不是單一可直接呼叫的「Chrome STT 模型」名稱，也不能斷定既有擴充套件用的是這個功能。
-- `SpeechRecognition.processLocally = true` 要求本機處理；用 `available()` 查語言包、`install()` 下載。已安裝且實作支援時可離線辨識，音訊及轉錄文字不送第三方辨識；預設 `false` 可能使用遠端服務。
-- `available()` 與 `install()` 的結果依瀏覽器、平台、語言、品質及權限而異；下載語言包需要網路。中／日／英在指定 Chrome 版本與 Windows 的本機語言包可用性**未查證**，不可由 API 存在推定全部支援。
-- W3C Web Speech 規格是 API 草案，不規定每個瀏覽器提供相同辨識引擎或模型；Chrome 的語音包具體授權、可否獨立再分發與版本固定方式**未查證**。不將其複製或隨程式發佈。
-- Electron 雖使用 Chromium，並不等於 Google Chrome：Electron 官方原始碼將 on-device speech recognition 綁定為回報不支援的 stub；其 issue 亦記錄 Google 遠端語音在 Electron 出現 network error。**標準 Electron 不能把 Chrome 本機語音包或 Google 語音後端當作現成可用功能。**
-- issue 內對遠端服務的說明是個案討論；特定版本或自訂 Chromium 的可行性不等於官方提供穩定整合。Google 雲端服務需另行整合與計費，亦不符合本案離線預設。
-- Chrome 的其他內建 AI 功能與 Web Speech 是不同 API，不能據此推定提供可移植的 STT 模型。
+Chrome 的 SODA／語言包曾由 Chrome component updater 下載供 Live Caption 使用，但不能據此斷言 Web Speech 語言包必定是同一模型；其模型授權及 Electron 可否獨立取得／再發佈**未查證**，且標準 Electron 的本機辨識後端是不可用 stub，故不能直接當現成模型使用。［1–3］
 
-## 本機引擎與其他選項
+- Chrome Web Speech 的 `processLocally = true` 強制本機辨識，`available()`／`install()` 查詢與下載語言包；備妥後可離線，下載需網路，失敗時不得默默改雲端。［4］
+- Chrome 139 公布功能，但 MDN 相容資料將桌面 on-device API 列為 Chrome 142；以實際版本及功能檢測為準。中、日、英各 locale 的 Windows 語言包可用性**未查證**，逐一查 `available()` 並實測。［4、5］
+- 規格 `start(audioTrack)` 可接 live audio `MediaStreamTrack`，Chromium IDL 有對應實作；MDN 相容資料記 Chrome 135 起支援。指定音軌與 `processLocally` 同時使用、離線、日文及長時間穩定性仍須真機實驗。［5–7］
+- Electron 遠端 Google Web Speech 亦不能當成受支援的現成後端；實際錯誤有 Electron issue 記錄，並非授權結論。［8］
 
-| 引擎／整合 | 中／日／英 | 即時性與延遲 | 費用、GPU、離線 |
-|---|---|---|---|
-| **whisper.cpp Node 原生 addon（主案）** | 支援多語模型 | VAD／分段近即時；延遲與記憶體需實測 | 無 API 費；CPU 基準、GPU 可選；備妥模型後離線 |
-| Transformers.js + Whisper 多語 ONNX（備選） | 支援；品質需實測 | 分段近即時；延遲與記憶體需實測 | 無 API 費；WebGPU 可選、CPU WASM 可用；備妥模型後離線 |
-| whisper.cpp WASM | 支援多語模型 | 分段近即時；WASM 效能未實測 | 無 API 費；CPU，備妥模型後離線 |
-| faster-whisper | 支援多語模型 | 分段近即時；依設備，未實測 | 無 API 費；CPU 可用、GPU 可選；備妥模型後離線；需 Python 或額外程序 |
-| Azure Speech／OpenAI transcription | 支援中日英，依模型及 locale | 串流或分段；網路延遲未實測 | 依用量付費；不需本機 GPU；雲端模式不離線 |
+## 候選方案
 
-主案選 whisper.cpp Node 原生 addon，在 Electron utilityProcess 執行，CPU 為首版基準、GPU 可選。既然 WASAPI 已需要 C++ addon 與 Electron 相容建置，Transformers.js 免原生編譯的優勢不再決定選型；原生 CPU 推論預期有較佳速度及記憶體效率，兩者仍須在目標機實測。
-選多語 `base` 而非 `.en` 起步，固定模型版本、量化格式及雜湊；GPU 不作必要條件。
-如 CER 超標，實測多語 `small`；須同時符合品質、延遲、CPU 門檻才切換。模型轉換版本與精度可能影響結果。
-Transformers.js／WebGPU 保留為備選，實際 Electron 版本、驅動支援及 CPU fallback **未查證**。
-Windows 內建語音的自由聽寫依賴線上服務及系統語言設定；離線文法辨識不等同通用會議逐字稿，因此不作主案。
-Whisper 原始程式與權重為 MIT；實際選用的 whisper.cpp 模型檔、addon 與依賴須逐一核對版本及授權並附 license，不假定所有模型皆同授權。
+| 方案 | 單一技術棧／exec | 單一 app | 系統音訊 | 精度相對 Chrome 日文 | 開發量 | 打包 | CI |
+|---|---|---|---|---|---|---|---|
+| A C# WPF + NAudio + Whisper.net | 自寫 C#；呼叫 Windows COM／C++ DLL，跨語言 ABI；無 exec | WASAPI process tree，真機驗證 | WASAPI loopback | **未知**，先測 base／small／medium／large-v3-turbo | 中：音訊同步、UI、模型整合 | self-contained exe + 原生相依／模型 | 編譯、合成 PCM、WAV 推論及發佈 |
+| B 真 Chrome 網頁／擴充 | 自寫 JS／HTML；Chrome 自帶原生引擎，無 exec | Chrome 分頁可選；桌面 app 視窗音訊隔離未證實 | Windows 螢幕分享可選系統混音 | 同一 Chrome 模型是基準；音軌與離線實作仍待驗 | 小至中；瀏覽器權限、音軌及下載 | 需安裝 Chrome；網頁／擴充非獨立 exe | JS 與模擬測試；音源、語言包和 CER 真機 |
+| C Rust + Windows API + whisper-rs | 自寫 Rust；呼叫 Windows COM 和 whisper.cpp C/C++，跨 ABI；無 exec | 理論可用同一 WASAPI，整合未驗 | WASAPI loopback | 同模型與參數預期接近 A，未實測 | 中高：UI、COM 與綁定 | exe + 原生庫／模型，未實測 | 編譯、模擬與 WAV；真機音源另測 |
 
-## 擷取、同步與混音
+A 最接近三種音源與少量自寫語言的需求，且不需自行維護 C++ addon；精度及 CPU 效能尚不能保證。B 是基準和備案，不能在未證實桌面 app 隔離及獨立 exe 前宣稱滿足全部需求。C 的 Rust 原生實作／綁定與打包細節**未查證**，不作已驗證方案。［9–12］
 
-- 麥克風：同一 C++ Node-API addon 使用 WASAPI capture，選定音訊輸入裝置並處理 Windows 麥克風隱私權限。renderer 只負責 UI，不擷取或混音。
-- Electron `desktopCapturer` + `getDisplayMedia`，由 main 的 `setDisplayMediaRequestHandler` 提供 `audio: 'loopback'`，可取得 Windows **系統**播放混音；選視窗不保證只抓該 app。它不滿足單一 app 隔離，不能靜默降級成系統音訊。
-- 選定 app：Windows 原生 C++ Node-API addon 呼叫 `ActivateAudioInterfaceAsync`、`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`，設目標 PID 與 `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`。Microsoft 範例最低 Windows 10 build **20348**；`EXCLUDE` 是排除該樹，不符需求。
-- include 包含子行程；Zoom／Teams 若音訊由樹外服務或另一個獨立行程播放，不能保證完全涵蓋。先以真機 PoC 驗證目標版本及隔離；失敗時明示限制，不改抓系統聲音。
-- app 清單以 Windows AudioSession 的 `IAudioSessionControl2` PID 為主，同 PID 多 session 去重，顯示名稱及 PID、允許刷新；視窗只補標籤。尚未出聲可能不在清單；行程退出或 PID 重用須停止並要求重選。
-- 函式庫：NAudio 與 Rust `wasapi` 有 process loopback 相關 API，但分別需要 .NET／Rust 原生橋接；實際版本與行為須驗證。PyAudioWPatch 文件證實裝置 loopback，per-process 支援**未查證**。首版直接封裝官方 API。
-- 混音：同一原生 addon 取得兩路 WASAPI 封包的 QPC 時間戳（換算單位後），映射到共同 QPC 時間軸，在原生端緩衝對齊、降為 mono float、混音並重取樣為 16 kHz mono PCM，再經有界佇列送至推論程序。時間戳不可用或不可信時顯示並重新同步，驗證 process loopback 時間戳可靠性。
-- 共同 QPC 避開 Chromium 與原生擷取之間的時鐘映射，但音訊裝置仍有各自取樣時鐘；量測相對漂移並緩慢調整重取樣比。缺資料補靜音、失步過大則提示並重新同步；單音源不等雙路對齊緩衝。
-- 預設兩路增益各 0.5 後限峰，避免削波；建議戴耳機以減少喇叭聲回授。裝置中斷、權限失敗、佇列滿、靜音及目標退出均顯示狀態；靜音不等於失敗，也不推斷原因。
+### A：擷取與四塊功能
 
-## 轉錄與輸出
+- 麥克風：NAudio WASAPI capture；系統音訊：render endpoint WASAPI loopback，兩者均是 Windows 原生 API 的 .NET 封裝。［9、13］
+- 單一 app：`ActivateAudioInterfaceAsync` + `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`，採 `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`；exclude 是排除該樹。Microsoft 範例列 Windows 10 build **20348**，先以此保守門檻；NAudio 原始碼另標較低版本，差異未釐清，不擴大支援宣稱。［9、10］
+- NAudio 3 正式版 release notes 列出 `WasapiRecorderBuilder.WithProcessLoopback` 與非同步 `BuildAsync`；固定實際 NuGet 版本並在首單驗證 API／真機，失敗則用 C# COM interop／P/Invoke 呼叫官方 API，仍無 exec。舊版不可一概認為有高階 API。［9］
+- 清單以 `IAudioSessionControl2` 的 PID 為主，同 PID 多 session 去重，顯示名稱與 PID、可刷新；視窗僅補標籤。未發聲 app 可能不在清單；目標退出或 PID 重用時停止並重選。
+- 樹外服務、獨立音訊行程可能漏收：Zoom／Teams 真機試 A/B 隔離；不靜默退為系統混音。管理員行程／受保護音訊不能保證可擷取，失敗或靜音顯示狀態。
+- 混音：兩路 WASAPI 封包時間戳換算至共同 QPC 時間軸，緩衝對齊、轉 mono float、各路 0.5 增益並限峰、重取樣至 16 kHz；量測時鐘漂移並緩慢調整重取樣比，缺包補靜音，嚴重失步提示重同步。單一路不等另一來源。process loopback 時間戳可靠性需實測。
+- 辨識：Whisper.net 是 .NET binding，載入同程序的 whisper.cpp 原生 runtime，以 unmanaged interop 呼叫；沒有 exec，卻確實存在 C# → C/C++ ABI 邊界，並非整個依賴樹都用 C# 寫。CPU 優先、GPU 非必要；多語模型在本機分段推論。［11、12］
+- 手動選中／日／英，不預設自動語言偵測；VAD／分段、有界佇列及停止後尾段排空。積壓滿則停止並提示未處理範圍。中文輸出以 OpenCC 相容轉換轉繁體，僅處理中文段；C# 可用的同程序實作、詞典版本與授權**未查證**，首單驗證。［14］
+- 預設繁中 UI、即時字幕加手動匯出 txt／srt；txt 易存取但無時間碼，srt 有時間碼但需播放器，字幕適合即時閱讀。寫檔失敗保留文字並提示；SRT 按共同音訊時間軸遞增。
 
-- 使用者手動指定中文／日文／英文；保留自動偵測選項但不預設，避免短分段誤判。
-- VAD 搭配片段長度上限，送至 utilityProcess 的單一有界推論佇列，以 whisper.cpp addon 執行 CPU 推論，顯示待確認／定稿與積壓；停止時排空尾段。佇列達上限停止並提示未處理範圍，不靜默丟音。
-- 中文段落以 OpenCC 轉繁體，字幕與匯出一致；不對日文段落強行轉換，混語及詞彙轉換需實測。重疊說話不保證分離。
-- 預設繁中介面、字幕視窗並手動匯出 txt／srt：字幕方便即看，匯出可留存但增加檔案管理。txt 僅存定稿；SRT 用共同音訊時間軸，防止時間倒退或重疊。寫檔失敗保留文字並提示。
-- 模型安裝後與辨識期間不需網路；禁止把音訊或逐字稿送上雲端。模型首次下載只取得模型檔，不上傳錄音。
+### B：真的 Chrome
 
-## 主案與原案比較
+- `getUserMedia` 擷取麥克風；`getDisplayMedia({video:true,audio:true})` 取得分享音訊；Web Audio 混合後由 `MediaStreamAudioDestinationNode` 輸出音軌供 `start(track)`。［6、15］
+- Windows 選「整個螢幕」並勾系統音訊時，可錄到 Zoom／Teams 等透過該系統輸出播放的聲音，也會包含其他 app；選 Chrome 分頁可只錄該分頁。選桌面視窗時是否提供該視窗專屬音訊及多行程隔離**未查證**，不能保證做到需求的單一桌面 app。［15、16］
+- 螢幕分享會跳出選擇器並顯示分享狀態，每次 `getDisplayMedia` 都要使用者選擇；音訊未必附帶，必須檢查 audio track。這條路不是隱形錄音，也可能要求分享畫面。Chrome 擴充的 `tabCapture` 對使用者操作觸發的分頁可走不同流程，不代表可靜默抓桌面 app。［15］
+- File System Access 可由使用者選擇路徑存檔；網頁須安全環境及相關授權。Chrome 本體、系統底層也是原生程式，因此 B 只有應用程式碼單語言。［17］
 
-| 面向 | Electron + 原生擷取 + whisper.cpp（主案） | C# WPF + whisper.cpp（備案） |
-|---|---|---|
-| 開發量 | 需兩個 C++ addon、Electron 相容建置及 utilityProcess PCM 傳輸；原生端統一時間同步 | Windows 桌面 UI 與 WASAPI 整合；需 .NET 與原生模型綁定，同樣處理裝置同步 |
-| 準確度 | 同 whisper.cpp 模型、量化及參數時預期接近 | 同模型預期接近；實際結果仍須驗證 |
-| 延遲 | 原生 CPU 推論、PCM 傳輸與分段影響；未量測 | 原生 CPU 推論、綁定與分段影響；未量測 |
-| 大小 | Electron runtime + addon + 獨立模型；實際大小未量測 | self-contained .NET + 原生庫 + 獨立模型；實際大小未量測 |
-| CI | Windows 編譯 addon、合成 PCM、WAV 推論、封裝；實際音源須真機 | 同樣可編譯、測 WAV 與封裝；實際音源須真機 |
-
-建議先做 Electron 可行性驗證，尤其是 app 行程樹、時鐘同步和 CPU 推論；若未達門檻再評估 WPF 備案。
-
-## 三張圖
-
-### 元件與資料流
+## 三張圖（A）
 
 ```text
-[麥克風 WASAPI capture] ───┐
-                            ├→ [原生 addon：QPC 對齊／混音／16kHz mono]
-[選定 PID process loopback] ┘                       ↓
-                                     [VAD／有界 PCM 佇列]
-                                     [utilityProcess: whisper.cpp addon]
-                                                    ↓
-                                [OpenCC → 字幕／定稿 → txt、srt]
-[Electron main + preload] ← 安全 IPC → [renderer UI]
+[麥克風 WASAPI] ──┐
+                   ├→ [C# 對齊／重取樣／混音] → [Whisper.net → native DLL + 模型]
+[app process tree] ┘                                           ↓
+[WPF UI：控制、字幕] ←────────────────────────────── [文字／OpenCC]
+[檔案存取 txt／srt] ←──────────────────────────────────────────┘
 ```
-
-### 控制時序
 
 ```text
-使用者         UI／main       原生音訊 addon     推論程序         輸出
-  |--開啟、選音源／語言---------->|                 |               |
-  |--開始------>|--權限／PID----->|                 |               |
-  |             |                 |--對齊混音／16k PCM------------->|
-  |             |                 |                 |--VAD／推論     |
-  |             |                 |                 |--定稿-------->|
-  |<-------------------------------字幕／狀態------------------------|
-  |--停止------>|--停止擷取------>|--最後片段------>|--排空-------->|
-  |             |<---------------------------完成，可匯出------------|
+使用者          UI           擷取／混音       辨識             檔案
+  |--選音源、語言-->|              |              |                |
+  |--開始---------->|--建立裝置/PID->|--PCM-------->|--本機辨識      |
+  |<-----------------------------字幕與狀態---------|                |
+  |--停止---------->|--停止-------->|--尾段-------->|--排空定稿      |
+  |--匯出---------->|--------------------------------------------->|
 ```
-
-### 介面
 
 ```text
-+-------------------------------------------------+
-| 音源 [麥克風 / 指定 app / 混音 v]               |
-| 麥克風 [裝置 v]    app [名稱 (PID) v] [刷新]    |
-| 語言 [請選中文 / 日文 / 英文 / 自動 v]          |
-| [開始] [停止]  狀態：收音中／積壓／錯誤         |
-|-------------------------------------------------|
-| 字幕：定稿文字……                                |
-| [待確認] 辨識中的文字……                         |
-|-------------------------------------------------|
-| [匯出 txt] [匯出 srt]                           |
-+-------------------------------------------------+
++--------------------------------------------------+
+| 音源 [麥克風 / 指定 app / 混音 v]                |
+| 麥克風 [裝置 v]   app [名稱 (PID) v] [刷新]      |
+| 語言 [中文 / 日文 / 英文 v]    [開始] [停止]     |
+| 狀態：收音中／積壓／錯誤                         |
+|--------------------------------------------------|
+| 字幕：定稿文字……   [待確認] 辨識中……             |
+|--------------------------------------------------|
+| [匯出 txt] [匯出 srt]                            |
++--------------------------------------------------+
 ```
 
-## CI 與真機驗收
+## 首要實驗：日文精度必須達到 Chrome 基準
 
-- GitHub Actions `windows-latest`：固定 Node／Electron／依賴，編譯 x64 addon 與程式；測音訊格式、時間戳映射、漂移模擬、補靜音、佇列、尾段、OpenCC 與 SRT。
-- 固定版本及校驗雜湊的模型和可公開 WAV，跑 whisper.cpp 原生 CPU 辨識，驗非空、關鍵詞與時間範圍；建置 Windows 發行包，檢查原生檔、模型配置及可行的啟動 smoke test。
-- hosted runner 不保證音訊裝置或互動桌面；無法代替真實麥克風、正在出聲 app、長時間會議及 UI 驗收。
-- 真機記錄 Windows build、CPU／RAM、裝置、Electron／addon／模型版本；準備耳機、麥克風及可播放不同語句的 app A、B。
-- 僅麥克風：說話並讓 A、B 播放，確認自己的聲音可辨識、無其他來源滲入；避免聲學回授。
-- 僅 app：A、B 同時播放不同句，選 A 確認只收到 A，再換 B；另測 Zoom／Teams 多行程及樹外音訊，記錄版本與限制。
-- 混音：先各路單獨發聲、再同時發聲，確認兩路可辨識；持續至少 10 分鐘，量測相對漂移、削波及端到端延遲。重疊語音品質另記。
-- 測停止尾段、重啟、靜音、PID 退出與重用、拔裝置、拒權限、缺模型、低版本、佇列滿；另測管理員 app 與受 DRM 保護音訊，失敗／靜音提示可能原因，不繞過保護。
-- 在指定目標機及各語言至少 10 分鐘代表性單人標註音檔，驗句末至定稿 P95 ≤ 5 秒、連續 10 分鐘整體 CPU 平均 ≤ 80%（所有邏輯核心合計 100%）、每語言 CER ≤ 20%；CER 先統一標點、空白、繁簡。這是提案門檻，非實測保證；混語和重疊語音另記。
-- 在乾淨 Windows x64 機器斷網，使用已備妥模型的包測啟動、三音源及匯出；記錄 CPU 指令集、記憶體、效能、SmartScreen 與錯誤。
+- 固定同一 Windows 真機、Chrome 版本與日文語言包、Whisper.net／runtime、模型版本／量化／解碼設定；記錄 CPU、RAM、是否 GPU、網路關閉狀態。Chrome 設 `ja-JP`、`processLocally=true`，確認離線成功且非雲端，否則基準無效。
+- 同一批可授權使用、有人工逐字稿的日文會議類單人語音，至少 10 分鐘，含不同說話者／音質；逐檔同樣音量及來源、固定分段。優先把相同 WAV 以 Web Audio 輸出 live track 餵 Chrome、以同樣 PCM 餵 Whisper；若 Chrome 拒絕該音軌或不能離線，標記基準不可用，**不以麥克風隨意播放的不同錄音冒充同一輸入**。
+- 對 base、small、medium、large-v3-turbo 多語模型逐一測試（資源不足者標無法完成）；兩端使用同一標註、Unicode NFKC，統一移除空白和標點、保留日文假名漢字；先鎖定規則，再計算 CER =（替換 + 刪除 + 插入）／參考字數。
+- **通過條件：候選整批 CER ≤ Chrome 整批 CER**，同時計算逐檔 CER 與差異，報告原始逐字稿、分段及規範化後結果；不把尚未測得的某個模型寫成達標。另驗各語言 CER ≤ 20%（同規範化）、句末至定稿 P95 ≤ 5 秒、10 分鐘 CPU 平均 ≤ 80%（整機所有邏輯核心合計 100%），目標機與負載須記錄。以上為提案門檻，重疊語音另報。
+- 精度不達標、算力不足或 Chrome 基準不可取得時，記錄失敗與原因，停止把 A 視為已符合要求；回報測試結果再選模型或方案。
 
-## 打包與分發
+## CI、真機及打包
 
-- 發佈 Windows x64 安裝程式或可攜目錄；安裝入口可為 exe，但 Electron runtime、`.node` 原生 addon、相依 DLL／WASM 與模型構成完整發行包，**不宣稱只有單一 exe**。
-- 固定 Electron ABI／Node-API 與架構，針對 Electron 重建 addon；原生 `.node`／DLL 放在 ASAR 外可載入的位置，打包後測實際載入、相依 DLL、CPU 指令集及無支援硬體提示。
-- 預設首次下載模型至使用者資料目錄，顯示來源、大小與進度，驗證 SHA-256、支援重試；提供預放模型的離線包。缺模型或網路時明確提示，不轉用雲端。
-- whisper.cpp 未量化 base 約 142 MiB、small 約 466 MiB，僅供量級參考；**所選量化模型檔、Electron 套件及安裝包大小未查證**，以 CI 產物與模型檔實測公布。
-- 實際分發前逐項附授權聲明。未簽章或缺乏聲譽可能觸發 SmartScreen；Authenticode 可標示發行者但不保證無警告，先內部驗收再決定簽章。
-- Electron 採 context isolation、sandbox 與最小 preload IPC；原生擷取與檔案功能不直接暴露給任意網頁。
+- Actions `windows-latest`：固定 SDK／NuGet／模型雜湊，建置、單元測試 PCM 對齊／漂移／靜音／佇列、OpenCC 與 SRT，固定公開 WAV 測本機推論、打包及載入 smoke test。runner 不保證互動桌面或音訊裝置，不能取代真機。［18］
+- 真機用耳機：先測僅麥克風；讓 A、B app 同時播放不同內容，選 A 再選 B，確認隔離；測 Zoom／Teams；混音分別及同時發聲、連續 10 分鐘量漂移／延遲／削波。測權限拒絕、裝置拔除、PID 退出／重用、靜音、佇列滿、尾段及離線匯出；記錄系統、應用版本與失敗。
+- A 發佈 win-x64 self-contained，預設 exe 加原生庫／模型；.NET 單檔可設 `IncludeNativeLibrariesForSelfExtract=true`，原生庫啟動時解壓，仍需驗證 Whisper.net loader、相依 DLL、VC runtime 與 CPU 指令集；不保證整套只有一個檔案。［11、19］
+- 模型預設首次下載、驗 SHA-256 並可重試，也提供預放模型的離線包；不傳送音訊或逐字稿。whisper.cpp 未量化 base 約 142 MiB、small 約 466 MiB；選定模型與完整發佈包大小**未查證**，以實際產物量測。［12］
+- 附第三方授權；未簽章或聲譽不足可能觸發 SmartScreen，簽章不保證無警告。［20］
 
-## 實作拆單建議（不建立工單）
+## 拆單建議（不建立 issue）
 
-1. **可行性 PoC**：固定 Electron／模型版本，先驗證同一 C++ addon 的 WASAPI 麥克風及 process loopback、QPC 同步和 PCM 傳輸，並驗證 utilityProcess 中的 whisper.cpp 原生 CPU 推論。
-   CI：addon 編譯、固定 WAV 推論；真機：Zoom／Teams 及 A/B 隔離、基本延遲與離線。失敗先回報，不偷換系統音源。
-2. **音訊管線**：原生 addon 的裝置／PID 選擇、去重、QPC 對齊、16 kHz mono 混音、漂移與異常。
-   CI：合成 PCM、時間軸、缺包及佇列；真機：三模式、長時間同步、目標退出及裝置錯誤。
-3. **辨識與輸出**：VAD、utilityProcess／whisper.cpp addon、模型管理、語言指定、OpenCC、字幕及匯出。
-   CI：固定 WAV、尾段、文字轉換與 SRT；真機：中日英依上述品質／延遲／CPU 門檻驗收。
-4. **發佈**：打包原生相依、模型下載／離線包、第三方授權。
-   CI：win-x64 包與內容檢查；真機：乾淨機離線啟動、實際 addon 載入及 SmartScreen 記錄。
+1. **先驗精度與可行性**：照上述同音檔 CER 實驗測四模型；驗 Chrome 本機音軌、NAudio 固定版本 process loopback 與 C# OpenCC 方案。CI：固定 WAV／模型可重現；真機：離線 Chrome 基準、A/B 隔離、日文 CER／延遲／CPU。未通過不進入交付假設。
+2. **音訊與 UI**：三音源、PID 去重、同步／重取樣、狀態。CI：合成 PCM 與錯誤；真機：Zoom／Teams、三模式及 10 分鐘漂移。
+3. **辨識與輸出**：模型管理、語言指定、尾段、字幕與 txt／srt。CI：固定 WAV、佇列、中文轉換與輸出；真機：中日英與目標門檻。
+4. **發佈**：exe、原生相依與模型、授權。CI：發佈包檢查及 smoke test；真機：乾淨 Windows、離線載入、安裝與 SmartScreen。
 
 ## 待決
 
-- **方案**：Electron 主案／C# WPF 備案；建議 Electron 主案，先完成 PoC 再確認可交付性。
-- **輸出形式**：字幕／文字檔／字幕加手動匯出；建議字幕加 txt、srt 匯出。
-- **驗收門檻與目標機**：採上述 CER、P95、CPU 提案／調整數值；建議採上述數值，並指定實際目標機。
+1. **原生相依邊界**：接受 C# 應用同程序呼叫 C/C++ DLL／嚴格禁止任何跨語言依賴；建議接受前者，否則 A、B、C 均不能宣稱符合。
+2. **驗收設備與門檻**：指定實際 Windows 目標機並採上列日文不劣於 Chrome、CER／延遲／CPU 門檻；或指定其他設備及數值。建議採前者。
 
-## 查證來源
+## 官方出處
 
-- Chrome 139 on-device Web Speech：https://developer.chrome.com/blog/new-in-chrome-139
-- MDN 本機辨識、下載及離線：https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API
-- W3C Web Speech API 草案：https://webaudio.github.io/web-speech-api/
-- Electron 原始碼（on-device stub）：https://github.com/electron/electron/blob/main/shell/browser/electron_browser_client.cc
-- Electron Web Speech issue：https://github.com/electron/electron/issues/46143
-- Electron desktopCapturer：https://www.electronjs.org/docs/latest/api/desktop-capturer
-- Microsoft per-process loopback 與 build：https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/
-- Transformers.js、ONNX、WebGPU：https://huggingface.co/docs/transformers.js/guides/webgpu
-- Whisper 模型與授權：https://github.com/openai/whisper ；https://github.com/ggml-org/whisper.cpp
-- OpenCC：https://github.com/BYVoid/OpenCC
-- Windows 語音：https://learn.microsoft.com/en-us/windows/uwp/ui-input/speech-recognition
-- Azure 語言：https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=stt
-- OpenAI STT：https://platform.openai.com/docs/guides/speech-to-text
-- Electron ASAR：https://www.electronjs.org/docs/latest/tutorial/asar-archives
-- SmartScreen：https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/
+1. Chrome SODA 元件原始碼：https://chromium.googlesource.com/chromium/src.git/+/dff7c7d8b77ae63a721a52f46dc3477f3c52cd0c/chrome/browser/component_updater/soda_component_installer.cc
+2. Electron 本機後端：https://github.com/electron/electron/blob/main/shell/browser/electron_browser_client.cc
+3. Chrome 發布說明：https://developer.chrome.com/blog/new-in-chrome-139
+4. MDN 本機辨識：https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API
+5. MDN 相容資料變更：https://chromium.googlesource.com/external/github.com/mdn/browser-compat-data/+/2d047ffb5f58a5e917fc95072c34804f2c7211e8
+6. Web Speech 規格：https://webaudio.github.io/web-speech-api/ ；MDN：https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/start
+7. Chromium IDL：https://chromium.googlesource.com/chromium/src/+/refs/heads/main/third_party/blink/renderer/modules/speech/speech_recognition.idl
+8. Electron 語音 issue：https://github.com/electron/electron/issues/46143
+9. NAudio 發布紀錄：https://github.com/naudio/NAudio/blob/main/RELEASE_NOTES.md
+10. Microsoft process loopback 範例：https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/
+11. Whisper.net 原生架構：https://github.com/sandrohanea/whisper.net/blob/main/DEVELOPMENT.md ；runtime：https://github.com/sandrohanea/whisper.net
+12. whisper.cpp：https://github.com/ggml-org/whisper.cpp
+13. Microsoft loopback：https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording
+14. OpenCC：https://github.com/BYVoid/OpenCC
+15. Chrome 畫面擷取：https://developer.chrome.com/docs/extensions/how-to/web-platform/screen-capture
+16. Chrome 分享選項：https://developer.chrome.com/docs/web-platform/screen-sharing-controls
+17. Chrome File System Access：https://developer.chrome.com/docs/capabilities/web-apis/file-system-access
+18. GitHub runner：https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+19. .NET 單檔：https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/overview
+20. SmartScreen：https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/
