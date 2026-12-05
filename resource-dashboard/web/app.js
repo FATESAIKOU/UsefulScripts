@@ -1,7 +1,9 @@
-(function () {
+(function (root) {
   'use strict';
 
-  const core = window.RenderCore;
+  const core = (typeof window !== 'undefined' && window.RenderCore)
+    ? window.RenderCore
+    : require('./render-core.js');
   let timerId = null;
 
   function makeCell(text, className) {
@@ -152,6 +154,46 @@
     tbody.replaceChildren(...rows);
   }
 
+  function renderCosts(costs) {
+    const tbody = document.getElementById('costs-body');
+    if (!Array.isArray(costs) || costs.length === 0) {
+      renderEmptyRow(tbody, 6, '未接');
+      return;
+    }
+    const rows = costs.map((c) => {
+      const tr = document.createElement('tr');
+      const period = `${core.formatTimestamp(c.period_start)} ~ ${core.formatTimestamp(c.period_end)}`;
+      tr.appendChild(makeCell(period));
+      tr.appendChild(makeCell(c.currency || '未知'));
+      tr.appendChild(makeCell(core.formatCostAmount(c.amount_decimal)));
+      tr.appendChild(makeCell(core.formatBooleanOrUnknown(c.estimated)));
+      tr.appendChild(makeCell(core.formatCoverageStatus(c.coverage)));
+      tr.appendChild(makeCell(c.source_id || '—'));
+      return tr;
+    });
+    tbody.replaceChildren(...rows);
+  }
+
+  const TABLE_SPECS = [
+    ['sources-body', 6],
+    ['workers-body', 5],
+    ['agents-body', 5],
+    ['hosts-body', 5],
+    ['github-body', 6],
+    ['costs-body', 6]
+  ];
+
+  function markTablesUnknown(reason) {
+    const msg = reason || '未知（連線中斷／快照過期）';
+    document.getElementById('generated-at').textContent = '未知（連線中斷）';
+    const mainEl = document.querySelector('main');
+    if (mainEl) mainEl.classList.add('stale-data');
+    for (const [id, colSpan] of TABLE_SPECS) {
+      const tbody = document.getElementById(id);
+      if (tbody) renderEmptyRow(tbody, colSpan, msg);
+    }
+  }
+
   function setAlert(visible, text) {
     const banner = document.getElementById('alert-banner');
     if (visible) {
@@ -170,9 +212,12 @@
       const resp = await fetch('./snapshot.json', { cache: 'no-store' });
       if (!resp.ok) {
         setAlert(true, `連線中斷／快照過期 (HTTP ${resp.status})`);
+        markTablesUnknown(`未知（連線中斷 HTTP ${resp.status}）`);
         return;
       }
       const data = await resp.json();
+      const mainEl = document.querySelector('main');
+      if (mainEl) mainEl.classList.remove('stale-data');
       document.getElementById('generated-at').textContent = core.formatTimestamp(data.generated_at);
 
       if (core.isSnapshotExpired(data.generated_at, nowMs)) {
@@ -186,8 +231,10 @@
       renderAgents(data.agents);
       renderHosts(data.hosts);
       renderGithub(data.github);
+      renderCosts(data.costs);
     } catch (_err) {
       setAlert(true, '連線中斷／快照過期');
+      markTablesUnknown('未知（連線中斷／快照過期）');
     }
   }
 
@@ -201,10 +248,20 @@
     timerId = setInterval(fetchAndRender, sec * 1000);
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    document.getElementById('refresh-interval').addEventListener('change', scheduleRefresh);
-    document.getElementById('refresh-now').addEventListener('click', fetchAndRender);
-    fetchAndRender();
-    scheduleRefresh();
-  });
-})();
+  if (typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('refresh-interval').addEventListener('change', scheduleRefresh);
+      document.getElementById('refresh-now').addEventListener('click', fetchAndRender);
+      fetchAndRender();
+      scheduleRefresh();
+    });
+  }
+
+  if (typeof module === 'object' && module.exports) {
+    module.exports = {
+      renderCosts,
+      fetchAndRender,
+      markTablesUnknown
+    };
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

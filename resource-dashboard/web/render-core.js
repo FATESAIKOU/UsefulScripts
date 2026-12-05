@@ -120,7 +120,7 @@
     if (issueStatus === 'known') {
       if (typeof issue !== 'string' || !issue) return '未知 (unknown)';
       const match = issue.match(/^([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?#\d+)/);
-      return match ? match[1] : issue.split(/\s+/)[0];
+      return match ? match[1] : '未知 (unknown)';
     }
     return '未知 (unknown)';
   }
@@ -139,6 +139,25 @@
     return String(isoString);
   }
 
+  function formatCostAmount(amountDecimal) {
+    if (amountDecimal === null || amountDecimal === undefined || amountDecimal === '') {
+      return '未知';
+    }
+    return String(amountDecimal);
+  }
+
+  function formatBooleanOrUnknown(val) {
+    if (val === true) return '是';
+    if (val === false) return '否';
+    return '未知';
+  }
+
+  function formatCoverageStatus(status) {
+    if (status === 'complete') return '完整 (complete)';
+    if (status === 'partial') return '部分 (partial)';
+    return '未知 (unknown)';
+  }
+
   return {
     DEFAULT_SNAPSHOT_MAX_AGE_MS,
     DEFAULT_SOURCE_STALE_AGE_MS,
@@ -153,6 +172,9 @@
     formatPresence,
     formatIssue,
     formatCoverage,
-    formatTimestamp
+    formatTimestamp,
+    formatCostAmount,
+    formatBooleanOrUnknown,
+    formatCoverageStatus
   };
 });

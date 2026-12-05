@@ -90,9 +90,22 @@ test('formatBytesOrUnknown formats bytes and respects unknown/stale', () => {
 test('formatIssue separates known, unassigned, and unknown without showing titles', () => {
   assert.equal(core.formatIssue('UsefulScripts#36', 'known'), 'UsefulScripts#36');
   assert.equal(core.formatIssue('org/repo#123 some title', 'known'), 'org/repo#123');
+  assert.equal(core.formatIssue('not-an-issue-format title', 'known'), '未知 (unknown)');
   assert.equal(core.formatIssue(null, 'unassigned'), '未指派 (unassigned)');
   assert.equal(core.formatIssue(null, 'unknown'), '未知 (unknown)');
   assert.equal(core.formatIssue(null, 'known'), '未知 (unknown)');
+});
+
+test('formatCostAmount, formatBooleanOrUnknown, and formatCoverageStatus', () => {
+  assert.equal(core.formatCostAmount('12.34'), '12.34');
+  assert.equal(core.formatCostAmount(null), '未知');
+  assert.equal(core.formatCostAmount(''), '未知');
+  assert.equal(core.formatBooleanOrUnknown(true), '是');
+  assert.equal(core.formatBooleanOrUnknown(false), '否');
+  assert.equal(core.formatBooleanOrUnknown(null), '未知');
+  assert.equal(core.formatCoverageStatus('complete'), '完整 (complete)');
+  assert.equal(core.formatCoverageStatus('partial'), '部分 (partial)');
+  assert.equal(core.formatCoverageStatus('unknown'), '未知 (unknown)');
 });
 
 test('formatCoverage and formatPresence', () => {
