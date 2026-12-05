@@ -37,6 +37,22 @@ All external calls (`gh`, `ssh`) are isolated behind injectable transports in `c
 
 待本人授權，見 #35。
 
+## 怎麼看這個頁面（Static Dashboard）
+
+在 Gateway 上用 Python 內建 HTTP 伺服器只綁定本機迴路位址，服務 `snapshot.json` 所在的目錄（須與 `web/` 內靜態檔案同目錄或將快照輸出至該目錄）：
+
+```sh
+python3 -m http.server --bind 127.0.0.1 8080 --directory /path/to/snapshot-and-web-dir
+```
+
+再從自己的機器用 SSH port forwarding 轉發觀看：
+
+```sh
+ssh -L 8080:127.0.0.1:8080 <gateway-host>
+```
+
+接著在瀏覽器開啟 `http://127.0.0.1:8080/`。實際對外或常駐部署在 #35，需待本人授權後才執行。
+
 A v1 snapshot has `schema_version`, `generated_at`, and `sources`, `workers`,
 `agents`, `hosts`, `github`, `costs` arrays. Each configured source has an
 independent status, observation and last-success time, and closed error code.

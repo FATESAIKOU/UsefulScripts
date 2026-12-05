@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>資源狀態儀表板（只讀快照）</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="page-header">
+    <div class="header-main">
+      <h1>資源狀態儀表板（只讀快照）</h1>
+      <div class="controls">
+        <label for="refresh-interval">更新間隔（秒）：</label>
+        <input id="refresh-interval" type="number" min="1" max="3600" value="15">
+        <button id="refresh-now" type="button">立即重新讀取</button>
+      </div>
+    </div>
+    <div class="meta-bar">
+      <span>快照產生時間：<strong id="generated-at">—</strong></span>
+      <span>最後讀取時間：<strong id="last-fetch-at">—</strong></span>
+    </div>
+    <div id="alert-banner" class="alert-banner hidden" role="alert">
+      連線中斷／快照過期
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>來源（Sources）</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>來源 ID</th>
+            <th>種類</th>
+            <th>狀態</th>
+            <th>觀測時間 (observed_at)</th>
+            <th>最後成功 (last_success_at)</th>
+            <th>錯誤碼 (error_code)</th>
+          </tr>
+        </thead>
+        <tbody id="sources-body"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Worker</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Worker ID</th>
+            <th>名冊存在</th>
+            <th>實際觀測</th>
+            <th>Host ID</th>
+            <th>來源 IDs</th>
+          </tr>
+        </thead>
+        <tbody id="workers-body"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Agent</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Sidecar</th>
+            <th>ID</th>
+            <th>Role</th>
+            <th>State</th>
+            <th>Issue</th>
+          </tr>
+        </thead>
+        <tbody id="agents-body"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>主機與群組（Hosts &amp; Groups）</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Host ID</th>
+            <th>CPU %</th>
+            <th>記憶體使用 / 總量</th>
+            <th>記憶體 %</th>
+            <th>群組（worker / ci）</th>
+          </tr>
+        </thead>
+        <tbody id="hosts-body"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>GitHub Quota</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Quota ID</th>
+            <th>Bucket</th>
+            <th>Limit</th>
+            <th>Used</th>
+            <th>Remaining</th>
+            <th>Reset At</th>
+          </tr>
+        </thead>
+        <tbody id="github-body"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>成本（Costs）</h2>
+      <p id="costs-status" class="muted-box">未接</p>
+    </section>
+  </main>
+
+  <script src="render-core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
