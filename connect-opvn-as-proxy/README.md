@@ -35,4 +35,4 @@ curl --socks5-hostname 127.0.0.1:1080 https://ifconfig.me
 - 憑證要內嵌在設定檔裡；引用外部檔案、或需要互動輸入帳密的設定不支援。
 - Colima 預設只掛載家目錄，設定檔要放在家目錄底下。
 - OpenVPN 結束時 container 一起結束；proxy 只從 VPN 介面出去，不會改走原本網路。
-- proxy 只綁 `127.0.0.1`，沒有帳密。DNS 查詢用 1.1.1.1。
+- proxy 只綁 `127.0.0.1`，沒有帳密。DNS 查詢用 1.1.1.1，連上後固定走 VPN（split tunnel 設定也一樣）。
