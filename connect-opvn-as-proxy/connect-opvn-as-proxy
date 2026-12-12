@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# connect-opvn-as-proxy — run OpenVPN inside a container and expose it as a
+# SOCKS5 proxy on 127.0.0.1. The host's routing table is not touched, so only
+# programs pointed at the proxy go through the VPN.
+set -euo pipefail
+
+IMAGE=alpine:3
+
+usage() {
+    cat <<'EOT'
+usage: connect-opvn-as-proxy --opvn-cfg FILE [--proxy-port PORT]
+
+  --opvn-cfg FILE    OpenVPN config with certificates inline
+  --proxy-port PORT  SOCKS5 port on 127.0.0.1 (default 1080)
+  -h, --help
+
+Runs in the foreground; Ctrl-C disconnects.
+EOT
+}
+
+die() { echo "connect-opvn-as-proxy: $*" >&2; exit 1; }
+
+CFG=""; PORT=1080
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --opvn-cfg)   [[ $# -ge 2 ]] || die "$1 needs a value"; CFG="$2"; shift 2 ;;
+        --proxy-port) [[ $# -ge 2 ]] || die "$1 needs a value"; PORT="$2"; shift 2 ;;
+        -h|--help)    usage; exit 0 ;;
+        *)            usage >&2; die "unknown option: $1" ;;
+    esac
+done
+[[ -n "$CFG" ]] || { usage >&2; exit 2; }
+[[ -f "$CFG" ]] || die "no such file: $CFG"
+[[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT <= 65535 )) || die "bad port: $PORT"
+if grep -qE '^[[:space:]]*auth-user-pass[[:space:]]*$' "$CFG"; then
+    die "config asks for username/password interactively, which is not supported"
+fi
+CFG="$(cd "$(dirname "$CFG")" && pwd)/$(basename "$CFG")"
+
+command -v docker >/dev/null || die "docker not found"
+if ! docker info >/dev/null 2>&1; then
+    command -v colima >/dev/null || die "docker is not running"
+    colima start
+fi
+
+# Runs inside the container. The container exits when openvpn does, and dante
+# only sends through tun0, so a dead VPN never falls back to the direct route.
+INNER='
+[ -f /vpn.ovpn ] || { echo "config is not visible in the container; with Colima, keep it under your home directory"; exit 1; }
+apk add -q --no-cache openvpn dante-server || exit 1
+cat > /etc/sockd.conf <<CONF
+logoutput: stderr
+internal: eth0 port = 1080
+external: tun0
+user.unprivileged: nobody
+clientmethod: none
+socksmethod: none
+client pass { from: 0.0.0.0/0 to: 0.0.0.0/0 }
+socks pass { from: 0.0.0.0/0 to: 0.0.0.0/0 }
+CONF
+openvpn --config /vpn.ovpn &
+vpn=$!
+until ip -4 addr show tun0 2>/dev/null | grep -q inet; do
+    kill -0 $vpn 2>/dev/null || exit 1
+    sleep 1
+done
+sockd -f /etc/sockd.conf &
+echo "proxy ready: socks5://127.0.0.1:$PORT"
+wait $vpn
+'
+
+echo "starting VPN proxy on socks5://127.0.0.1:$PORT (Ctrl-C to disconnect)"
+echo "Chrome: open -na 'Google Chrome' --args --user-data-dir=\"\$HOME/.chrome-vpn\" --proxy-server=socks5://127.0.0.1:$PORT --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+
+exec docker run --rm --init --name "connect-opvn-as-proxy-$PORT" \
+    --cap-add=NET_ADMIN --device /dev/net/tun \
+    --dns 1.1.1.1 \
+    -p "127.0.0.1:$PORT:1080" \
+    -v "$CFG:/vpn.ovpn:ro" \
+    -e "PORT=$PORT" \
+    "$IMAGE" sh -c "$INNER"
