@@ -120,8 +120,10 @@ export function createAiController({
       flags.permission = permission;
       return settings;
     } catch {
+      // No storage (e.g. file://) or a failed read: the safe defaults, shown as the lock reason.
       flags.gate = false;
       flags.hasSettings = false;
+      flags.permission = PERMISSION_STATES.DENIED;
       return null;
     }
   }
