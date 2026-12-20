@@ -45,6 +45,7 @@ import {
   planSummaryFold,
   applySummaryFold,
 } from './rolling-summary.js';
+import { applyPreMeetingContext } from './pre-meeting.js';
 import { readAiEnabledGate, loadSettings } from './ai-settings.js';
 import { aiLockOf, LOCK_REASON } from './ai-view.js';
 import { CLIENT_ERRORS } from './ai-client.js';
@@ -88,6 +89,7 @@ export function createAiController({
   let starting = false;
   let epoch = 0; // bumped by every halt; replies from an older epoch are dropped
   let inflight = 0;
+  let retryAfterMs = null; // Retry-After of the last 429, for the degradation hint only
   const flags = {
     gate: flagsSeed.gate === true,
     permission: flagsSeed.permission ?? PERMISSION_STATES.DENIED,
@@ -98,7 +100,7 @@ export function createAiController({
   };
 
   function snapshot() {
-    return { state, flags: { ...flags }, hint: ERROR_HINTS[flags.error] ?? null };
+    return { state, flags: { ...flags }, hint: ERROR_HINTS[flags.error] ?? null, retryAfterMs };
   }
 
   function emit() {
@@ -247,6 +249,7 @@ export function createAiController({
       const fatal = FATAL.has(reply.code);
       if (fatal) halt();
       flags.error = reply.code;
+      retryAfterMs = reply.retryAfterMs ?? null;
       emit();
       return fatal ? { ok: false } : { ok: false, retryAfterMs: reply.retryAfterMs };
     }
@@ -260,6 +263,7 @@ export function createAiController({
 
     applyResult(kind, parsed.value, { seq, mode, plan });
     flags.error = null;
+    retryAfterMs = null;
     emit();
     return {
       ok: true,
@@ -295,6 +299,15 @@ export function createAiController({
     halt();
     flags.switchOn = false;
     flags.error = null;
+    emit();
+  }
+
+  /**
+   * Writes the pre-meeting form (purpose and background) into the state, in memory only.
+   * Blank input is valid and leaves the context empty; the first digest fills it in.
+   */
+  function setPreMeetingContext(input) {
+    state = applyPreMeetingContext(state, input);
     emit();
   }
 
@@ -337,5 +350,5 @@ export function createAiController({
     return flags.gate === true;
   }
 
-  return { start, stop, refresh, onFinalSegment, onPause, onResume, onButton, snapshot, gateOpen };
+  return { start, stop, refresh, setPreMeetingContext, onFinalSegment, onPause, onResume, onButton, snapshot, gateOpen };
 }

@@ -18,6 +18,8 @@ import { createAiController } from './ai-controller.js';
 import { createAiClient } from './ai-client.js';
 import { createAiPermissions } from './ai-permissions.js';
 import { renderAiPane, openSettingsPage } from './ai-view.js';
+import { normalizePreMeeting, truncationNote } from './pre-meeting.js';
+import { degradeMessageOf } from './degrade.js';
 
 const SETTLE_TIMEOUT_MS = 3000;
 
@@ -67,6 +69,8 @@ const aiEls = {
   driftReason: $('drift-reason'),
   driftSay: $('drift-say'),
   noDriftStrip: $('no-drift-strip'),
+  pre: { purpose: $('pre-purpose'), background: $('pre-background'), note: $('pre-note') },
+  degrade: { box: $('ai-degrade'), text: $('ai-degrade-text'), action: $('ai-degrade-action') },
 };
 
 let appState = createInitialState();
@@ -167,6 +171,8 @@ function render() {
   els.downloadBtn.disabled = captionState.entries.length === 0;
   els.mode.disabled = !isIdle;
   els.lang.disabled = !isIdle;
+  aiEls.pre.purpose.disabled = !isIdle;
+  aiEls.pre.background.disabled = !isIdle;
   els.installBtn.hidden = langAvailability !== 'downloadable';
   els.installBtn.disabled = !isIdle;
 
@@ -440,6 +446,7 @@ async function handleStart() {
   clock = createClock();
   notice = '';
   errorDismissed = false;
+  applyPreMeetingForm();
   renderTranscript();
   render();
   ensureMeterRunning();
@@ -602,22 +609,50 @@ const ai = createAiController({
   onUpdate: paintAi,
 });
 
-function paintAi({ state, flags, hint }) {
+function paintAi({ state, flags, retryAfterMs }) {
   const vm = renderAiPane(state, { els: aiEls, flags });
-  if (!vm.lock.locked && hint) {
-    aiEls.lockNote.textContent = hint;
-    aiEls.lockNote.hidden = false;
-  }
+  // A lock state already shows its reason in the lock note above, so the strip is for errors only.
+  const degrade = vm.lock.locked ? null : degradeMessageOf(flags.error, { ...flags, retryAfterMs });
+  aiEls.degrade.box.hidden = degrade === null;
+  aiEls.degrade.text.textContent = degrade?.text ?? '';
+  aiEls.degrade.action.hidden = !degrade?.action;
 }
 
+// Pre-meeting form: values stay in memory and are written to the AI state only when a meeting or
+// the AI switch starts. Over-long input is cut to the limit and the cut is reported under the form.
+function readPreMeetingForm() {
+  return normalizePreMeeting({ purpose: aiEls.pre.purpose.value, background: aiEls.pre.background.value });
+}
+
+function applyPreMeetingForm() {
+  ai.setPreMeetingContext(readPreMeetingForm());
+}
+
+function onPreMeetingInput() {
+  const form = readPreMeetingForm();
+  if (form.truncated.purpose) aiEls.pre.purpose.value = form.purpose;
+  if (form.truncated.background) aiEls.pre.background.value = form.background;
+  const note = truncationNote(form.truncated);
+  aiEls.pre.note.textContent = note;
+  aiEls.pre.note.hidden = note === '';
+}
+
+aiEls.pre.purpose.addEventListener('input', onPreMeetingInput);
+aiEls.pre.background.addEventListener('input', onPreMeetingInput);
+
 aiEls.toggle.addEventListener('click', () => {
-  if (ai.snapshot().flags.switchOn) ai.stop();
-  else ai.start();
+  if (ai.snapshot().flags.switchOn) {
+    ai.stop();
+  } else {
+    applyPreMeetingForm();
+    ai.start();
+  }
 });
 for (const [mode, button] of Object.entries(aiEls.modeButtons)) {
   button.addEventListener('click', () => ai.onButton(mode));
 }
 aiEls.settingsBtn.addEventListener('click', () => openSettingsPage());
+aiEls.degrade.action.addEventListener('click', () => openSettingsPage());
 
 // ---- init ------------------------------------------------------------------
 

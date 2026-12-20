@@ -86,6 +86,24 @@
         <button id="ai-settings-btn" type="button" class="btn">設定を開く</button>
       </div>
       <p id="ai-lock-note" class="ai-note" hidden></p>
+      <div id="ai-degrade" class="degrade" role="status" aria-live="polite" hidden>
+        <p id="ai-degrade-text" class="ai-note"></p>
+        <button id="ai-degrade-action" type="button" class="btn" hidden>設定を開く</button>
+      </div>
+
+      <!-- 会前の入力（既定で開いている・空欄可）。値は本機のメモリにだけ置き、保存しない -->
+      <section id="pre-meeting" class="pre-meeting" aria-labelledby="pre-meeting-title">
+        <h2 id="pre-meeting-title" class="lbl">会議の前に（任意・空欄のままでも始められます）</h2>
+        <label class="pre-field">
+          <span>会議の目的（1 行・100 字まで）</span>
+          <input id="pre-purpose" type="text" autocomplete="off">
+        </label>
+        <label class="pre-field">
+          <span>背景（任意・400 字まで）</span>
+          <textarea id="pre-background" rows="3"></textarea>
+        </label>
+        <p id="pre-note" class="hint" hidden></p>
+      </section>
 
       <!-- 三点（常に見える）：論点の状態・AI 提案・今やること -->
       <section class="core" aria-label="論点・AI 提案・今やること">
