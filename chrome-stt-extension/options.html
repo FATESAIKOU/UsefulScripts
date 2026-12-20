@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>設定 - ローカル文字起こし</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <h1>設定</h1>
+      <a href="app.html" class="link-btn">文字起こしに戻る</a>
+    </header>
+
+    <section class="card" aria-labelledby="ai-heading">
+      <h2 id="ai-heading">AI 支援の設定</h2>
+      <p class="hint">
+        設定ファイル（JSON）を読み込むと、API キーとモデル設定をこの端末の Chrome 内（chrome.storage.local）にだけ保存します。
+        保存先は暗号化されていません。同じ OS アカウントの他のプログラムから読めるおそれがあります。
+      </p>
+      <p class="hint">
+        許可されたモデル以外は拒否されます。会議の文字起こしは実データとして扱ってください。
+      </p>
+      <p>状態: <span id="status-text">確認中…</span></p>
+
+      <label class="file-field">
+        <span>設定ファイルを選ぶ</span>
+        <input id="file-input" type="file" accept="application/json">
+      </label>
+
+      <div id="import-done" class="notice" hidden>
+        <p>インポート成功。一時ファイルを今すぐ削除してください。</p>
+        <label class="check-field">
+          <input id="confirm-check" type="checkbox">
+          <span>一時ファイルを削除したことを確認しました</span>
+        </label>
+      </div>
+      <p id="import-error" class="error" role="alert" hidden></p>
+
+      <button id="clear-btn" type="button" class="danger-btn">キーと設定を一括消去</button>
+    </section>
+  </main>
+  <script type="module" src="js/options.js"></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+/* Settings page only; colors and base styles come from app.css. */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+h2 { font-size: 1rem; margin: 0; }
+.file-field { display: flex; flex-direction: column; gap: 6px; font-size: .9rem; }
+.check-field { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
+.notice {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.notice p { margin: 0; }
+.error {
+  background: var(--err-bg);
+  color: var(--err);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin: 0;
+}
+.danger-btn {
+  align-self: flex-start;
+  border: 1px solid var(--err);
+  background: var(--surface);
+  color: var(--err);
+  border-radius: 999px;
+  padding: 6px 14px;
+}
