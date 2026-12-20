@@ -4,13 +4,16 @@
 
 **網路原則（本人 2026-12-05 同意）**：辨識時的音訊與文字**絕不外傳**，不回退雲端；唯一例外是第一次使用時，由 **Chrome 自己**下載本機語言模型（`install()`，下載行為屬瀏覽器，不是擴充程式碼發出的連線）。擴充本身不申請任何網路權限，也不連任何外部伺服器或 CDN。
 
+> **修訂（#68，2026-12-20）**：音訊與辨識仍留在本機，不外傳。AI 支援預設關閉；只有在使用者開啟 AI 支援、並於設定頁透過按鈕授權 `https://ollama.com/*`（`optional_host_permissions`，預設不授權）之後，已辨識的逐字稿文字與會議脈絡（滾動摘要、論點結構、開場目的與背景）才會送往 `https://ollama.com`（CSP `connect-src` 僅列此一處）。模型下載仍由 Chrome 自己做。本段以下的「不申請網路權限」僅指未授權時的預設狀態。
+
 ## 1. MV3 架構與權限
 
 - **UI 承載（獨立擴充分頁 `app.html`）**：Popup 失焦即關閉並中斷錄音，不採用。點工具列圖示由 Service Worker 開啟或聚焦 `app.html`，由它承載 UI、音訊混音與 `SpeechRecognition`。不用 Side Panel 與 Offscreen Document：獨立分頁可正常彈出麥克風與分享權限視窗，且 `SpeechRecognition` 在 Offscreen 中能否運作未驗證（要實測）。
 - **Service Worker（`background.js`）**：`chrome.action.onClicked` 開啟／切換 `app.html`（manifest **不可**設 `default_popup`，否則 `onClicked` 不會觸發）；不再負責任何音訊擷取。
 - **Permissions**：只有 `storage`（`app.html` 以 `storage.local` 存語言與音源偏好；Service Worker 以 `storage.session` 記住 `app.html` 分頁 id）。**已移除** `tabCapture`、`desktopCapture`：音源改用標準的 `getDisplayMedia`（共有ダイアログ），不需任何擴充權限；也不需要 `tabs`／`activeTab`，因為不再記錄目標分頁。
-  - **不申請 `host_permissions` 或網路權限**：不注入網頁、不攔截流量。
-  - 可選強化（要實測）：manifest 的 `content_security_policy.extension_pages` 加 `connect-src 'none'`，從擴充層面封鎖頁面的 fetch／XHR／WebSocket；須確認不影響 `SpeechRecognition` 與 Chrome 的模型下載。
+  - **不申請 `host_permissions`**：不注入網頁、不攔截流量。（修訂 #68，2026-12-20）網路權限只有 `optional_host_permissions: ["https://ollama.com/*"]`，預設不授予，由設定頁按鈕（使用者手勢）呼叫 `chrome.permissions.request` 才申請；撤銷由 `permissions.onRemoved` 偵測並顯示「未許可」，AI 支援即無效。權限存取只經 `js/ai-permissions.js`。
+  - **CSP（修訂 #68，2026-12-20）**：`manifest.json` 的 `content_security_policy.extension_pages` 為 `"script-src 'self'; object-src 'self'; connect-src 'self' https://ollama.com"`，即只允許本機腳本與連線至 `https://ollama.com`。原先「可選強化 `connect-src 'none'`」因採直連方案 A 而不採用；仍須實機確認不影響 `SpeechRecognition` 與 Chrome 的模型下載。
+  - `options_ui` 設為 `options.html`（`open_in_tab: true`），設定頁在獨立分頁開啟。
 
 ## 2. 各音源取得與跨平台差異
 

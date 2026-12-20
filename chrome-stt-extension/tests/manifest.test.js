@@ -7,13 +7,32 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
 
-test('manifest is MV3 with only the storage permission and no network access', () => {
+test('manifest is MV3 with only the storage permission; the only network host is optional and ollama.com', () => {
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual([...manifest.permissions].sort(), ['storage']);
   assert.equal(manifest.host_permissions, undefined);
-  assert.equal(manifest.optional_host_permissions, undefined);
+  assert.deepEqual(manifest.optional_host_permissions, ['https://ollama.com/*']);
   assert.equal(manifest.content_scripts, undefined);
   assert.equal(manifest.background.service_worker, 'background.js');
+});
+
+test('manifest CSP allows only local scripts and connections to ollama.com', () => {
+  assert.equal(
+    manifest.content_security_policy?.extension_pages,
+    "script-src 'self'; object-src 'self'; connect-src 'self' https://ollama.com",
+  );
+});
+
+test('manifest has no host_permissions, nativeMessaging, or content_scripts; permissions stay storage only', () => {
+  assert.equal(manifest.host_permissions, undefined);
+  assert.equal(manifest.nativeMessaging, undefined);
+  assert.equal(manifest.permissions.includes('nativeMessaging'), false);
+  assert.equal(manifest.content_scripts, undefined);
+  assert.deepEqual([...manifest.permissions].sort(), ['storage']);
+});
+
+test('manifest points the options page at options.html in a tab', () => {
+  assert.deepEqual(manifest.options_ui, { page: 'options.html', open_in_tab: true });
 });
 
 function files(dir) {

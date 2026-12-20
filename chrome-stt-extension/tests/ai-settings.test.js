@@ -199,12 +199,13 @@ test('the gate writer accepts only a boolean', async () => {
   assert.equal(await readAiEnabledGate(storage), true);
 });
 
-test('options.js stays a read-only UI: no logging, no network, no gate flip, no permission request', () => {
+test('options.js stays a read-only UI: no logging, no network, no gate flip; permissions only via js/ai-permissions.js', () => {
   const src = readFileSync(join(root, 'js', 'options.js'), 'utf8');
   assert.doesNotMatch(src, /console\.log/);
   assert.doesNotMatch(src, /\bfetch\(/);
   assert.doesNotMatch(src, /setAiEnabledGateForFlipPR/, 'the UI must not reference the gate writer');
-  assert.doesNotMatch(src, /chrome\.permissions/);
+  assert.doesNotMatch(src, /chrome\??\.permissions/, 'options.js must not reference chrome.permissions directly');
+  assert.match(src, /from '\.\/ai-permissions\.js'/, 'permission access must go through js/ai-permissions.js');
   assert.doesNotMatch(src, /https?:\/\//);
 });
 
