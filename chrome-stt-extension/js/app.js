@@ -14,6 +14,10 @@ import { formatDownloadText, downloadFileName } from './transcript.js';
 import { formatClock, isNearBottom, rmsLevel, meterFill, smoothLevel, formatErrorDetail } from './ui.js';
 import { acquireCapture } from './capture.js';
 import { checkLanguageAvailability, installLanguagePack, startRecognition } from './recognition.js';
+import { createMeetingState, setProposal } from './ai-state.js';
+import { readAiEnabledGate, loadSettings } from './ai-settings.js';
+import { createAiPermissions, PERMISSION_STATES } from './ai-permissions.js';
+import { renderAiPane, toggleSwitch, aiLockOf, openSettingsPage } from './ai-view.js';
 
 const SETTLE_TIMEOUT_MS = 3000;
 
@@ -42,6 +46,27 @@ const els = {
   transcript: $('transcript'),
   transcriptEmpty: $('transcript-empty'),
   jumpBtn: $('jump-btn'),
+};
+
+// AI pane (d3a: state indicator only; nothing is sent from here).
+const aiEls = {
+  toggle: $('ai-switch'),
+  status: $('ai-status-text'),
+  settingsBtn: $('ai-settings-btn'),
+  lockNote: $('ai-lock-note'),
+  topicNo: $('ai-topic-no'),
+  topicTitle: $('ai-topic-title'),
+  modeButtons: { deep: $('ai-mode-deep'), expand: $('ai-mode-expand'), converge: $('ai-mode-converge') },
+  proposal: $('ai-proposal'),
+  topicList: $('ai-topic-list'),
+  purpose: $('ai-purpose'),
+  background: $('ai-background'),
+  conditions: $('ai-conditions'),
+  driftSlot: $('drift-slot'),
+  driftStrip: $('drift-strip'),
+  driftReason: $('drift-reason'),
+  driftSay: $('drift-say'),
+  noDriftStrip: $('no-drift-strip'),
 };
 
 let appState = createInitialState();
@@ -551,6 +576,55 @@ function handleDownload() {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+// ---- AI pane ---------------------------------------------------------------
+
+// Empty meeting until d3b feeds it; the pane shows the empty-state copy, not sample data.
+let aiMeeting = createMeetingState({ meetingId: '', lang: 'ja-JP' });
+const aiFlags = {
+  gate: false,
+  permission: PERMISSION_STATES.DENIED,
+  hasSettings: false,
+  switchOn: false,
+  sending: false,
+  error: null,
+};
+const aiPermissions = createAiPermissions();
+// Read-only adapter: the gate and settings are only read here, never written.
+const aiStorage = { getItem: async (key) => (await chrome.storage.local.get(key))[key] };
+
+function renderAi() {
+  renderAiPane(aiMeeting, { els: aiEls, flags: aiFlags });
+}
+
+async function refreshAiGate() {
+  try {
+    const [gate, settings, permission] = await Promise.all([
+      readAiEnabledGate(aiStorage),
+      loadSettings(aiStorage),
+      aiPermissions.hasOllamaPermission(),
+    ]);
+    aiFlags.gate = gate;
+    aiFlags.hasSettings = settings !== null;
+    aiFlags.permission = permission;
+    if (aiLockOf(aiFlags).locked) aiFlags.switchOn = false;
+  } catch {
+    // Keep the locked defaults; the pane shows why the switch is unavailable.
+  }
+  renderAi();
+}
+
+aiEls.toggle.addEventListener('click', () => {
+  Object.assign(aiFlags, toggleSwitch(aiFlags));
+  renderAi();
+});
+for (const [mode, button] of Object.entries(aiEls.modeButtons)) {
+  button.addEventListener('click', () => {
+    aiMeeting = setProposal(aiMeeting, { recommendedAction: aiMeeting.proposal.recommendedAction, mode }, Date.now());
+    renderAi();
+  });
+}
+aiEls.settingsBtn.addEventListener('click', () => openSettingsPage());
+
 // ---- init ------------------------------------------------------------------
 
 async function loadPrefs() {
@@ -598,3 +672,5 @@ await loadPrefs();
 renderTranscript();
 drawMeter();
 refreshLanguageStatus();
+renderAi();
+refreshAiGate();
