@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ローカル文字起こし — 会議支援プロトタイプ</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --surface-2: #eceef2;
+      --surface-3: #e2e5eb;
+      --text: #1c1e23;
+      --muted: #5c6370;
+      --border: #d9dce3;
+      --accent: #e5322d;
+      --accent-soft: rgba(229, 50, 45, .14);
+      --focus: #2f6fed;
+      --focus-soft: rgba(47, 111, 237, .12);
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+      --warn-border: #f59e0b;
+      --err: #c0302b;
+      --err-bg: #fdeceb;
+      --radius: 14px;
+      --radius-sm: 10px;
+      --meter: #e5322d;
+      --meter-idle: #c4c8d0;
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #14161a;
+      --surface: #1e2127;
+      --surface-2: #2a2e36;
+      --surface-3: #343944;
+      --text: #eceef2;
+      --muted: #9aa1ad;
+      --border: #353a44;
+      --accent: #ff5a54;
+      --accent-soft: rgba(255, 90, 84, .22);
+      --focus: #6e9bff;
+      --focus-soft: rgba(110, 155, 255, .16);
+      --ok: #4ade80;
+      --ok-bg: rgba(74, 222, 128, .15);
+      --warn: #fbbf24;
+      --warn-bg: #3a2e16;
+      --warn-border: #d97706;
+      --err: #ff8a85;
+      --err-bg: #3d2322;
+      --meter: #ff5a54;
+      --meter-idle: #4a505b;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", Meiryo, sans-serif;
+      line-height: 1.5;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    @media (max-width: 960px) {
+      body { height: auto; overflow: auto; }
+    }
+    [hidden] { display: none !important; }
+    button, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .45; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+    /* Global Topbar */
+    .global-bar {
+      flex-shrink: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand h1 {
+      font-size: 1.05rem;
+      margin: 0;
+      font-weight: 700;
+    }
+    .global-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* AI Send Switch & Indicator */
+    .ai-switch-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: .85rem;
+    }
+    .send-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--meter-idle);
+    }
+    .ai-switch-wrap.is-on {
+      border-color: var(--ok);
+      background: var(--ok-bg);
+    }
+    .ai-switch-wrap.is-on .send-dot {
+      background: var(--ok);
+      animation: blink 1.2s ease-in-out infinite;
+    }
+    .switch-btn {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      border-radius: 999px;
+      border: none;
+      background: var(--meter-idle);
+      padding: 0;
+      transition: background .15s;
+    }
+    .switch-btn::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform .15s;
+    }
+    .switch-btn[aria-checked="true"] {
+      background: var(--ok);
+    }
+    .switch-btn[aria-checked="true"]::after {
+      transform: translateX(16px);
+    }
+
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: .85rem;
+    }
+    .pill-btn:hover:not(:disabled) {
+      background: var(--surface-3);
+    }
+
+    /* Split Workspace */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 14px;
+      padding: 14px 20px 18px;
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto;
+      min-height: 0;
+    }
+    @media (max-width: 960px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .pane {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+    }
+
+    /* Left Pane: STT Controls + Transcript */
+    .stt-controls {
+      flex-shrink: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+    }
+    .controls-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .field {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: .82rem;
+      color: var(--muted);
+    }
+    select {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: .85rem;
+      color: var(--text);
+    }
+
+    .recorder-compact {
+      flex-shrink: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .rec-status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: .8rem;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .badge i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--meter-idle);
+    }
+    .badge[data-state="recording"] { color: var(--accent); background: var(--accent-soft); }
+    .badge[data-state="recording"] i { background: var(--accent); animation: blink 1.2s ease-in-out infinite; }
+    .badge[data-state="paused"] { color: var(--warn); background: var(--warn-bg); }
+    .badge[data-state="paused"] i { background: var(--warn); }
+
+    .timer {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 1.45rem;
+      font-weight: 400;
+    }
+    .transport {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .rec-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      padding: 0;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      display: grid;
+      place-items: center;
+    }
+    .rec-btn .dot {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--accent);
+      transition: border-radius .15s, transform .15s;
+    }
+    .rec-btn.is-active { border-color: var(--accent); }
+    .rec-btn.is-active .dot { border-radius: 5px; transform: scale(.6); }
+
+    .transcript-card {
+      flex: 1;
+      min-height: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card-head {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: .88rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin: 0;
+    }
+    .transcript-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .transcript-item {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      font-size: .92rem;
+    }
+    .transcript-time {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: .78rem;
+      color: var(--muted);
+      margin-right: 6px;
+    }
+
+    /* Right Pane: AI Support */
+    .ai-pane-inner {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ai-disabled-box {
+      flex: 1;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 36px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 12px;
+      color: var(--muted);
+    }
+
+    /* Compact Off-topic Banner */
+    .drift-banner {
+      flex-shrink: 0;
+      background: var(--warn-bg);
+      border: 2px solid var(--warn-border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      animation: slideIn .25s ease-out;
+    }
+    .drift-body {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: .88rem;
+    }
+    .drift-summary {
+      font-weight: 700;
+      color: var(--warn);
+    }
+    .drift-say {
+      background: var(--surface);
+      border-left: 4px solid var(--warn-border);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-weight: 600;
+    }
+    .icon-btn {
+      background: none;
+      border: none;
+      font-size: 1.2rem;
+      line-height: 1;
+      padding: 2px 6px;
+      color: var(--muted);
+    }
+
+    /* AI Sections */
+    .ai-card {
+      flex-shrink: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ai-card.detail-card {
+      flex: 1;
+      flex-shrink: 1;
+      min-height: 0;
+    }
+    .detail-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-right: 4px;
+    }
+
+    .topic-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .topic-pill {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: .85rem;
+      transition: background .15s, border-color .15s;
+    }
+    .topic-pill.is-active {
+      background: var(--focus-soft);
+      border-color: var(--focus);
+      color: var(--focus);
+      font-weight: 700;
+    }
+    .topic-pill.is-new {
+      animation: popIn .35s ease-out;
+    }
+
+    .detail-block h3 {
+      margin: 0 0 4px;
+      font-size: .8rem;
+      color: var(--muted);
+      letter-spacing: .03em;
+    }
+    .detail-block ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: .88rem;
+    }
+    .detail-block li { margin-bottom: 2px; }
+    .purpose-box {
+      background: var(--surface-2);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      font-size: .88rem;
+      font-weight: 600;
+    }
+
+    .action-box {
+      background: var(--focus-soft);
+      border: 1px solid var(--focus);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: .9rem;
+    }
+    .action-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .mode-btn {
+      flex: 1;
+      min-width: 96px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: .85rem;
+      font-weight: 600;
+    }
+    .mode-btn.is-selected {
+      background: var(--focus);
+      border-color: var(--focus);
+      color: #fff;
+    }
+
+    /* Demo Floating Panel */
+    .demo-dock {
+      position: fixed;
+      right: 16px;
+      bottom: 14px;
+      z-index: 50;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 12px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .demo-label {
+      font-size: .75rem;
+      font-weight: 700;
+      color: var(--focus);
+      background: var(--focus-soft);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+    @keyframes slideIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes popIn { 0% { transform: scale(.9); opacity: .4; } 100% { transform: scale(1); opacity: 1; } }
+  </style>
+</head>
+<body>
+  <header class="global-bar">
+    <div class="brand">
+      <h1>ローカル文字起こし</h1>
+    </div>
+    <div class="global-actions">
+      <div id="ai-switch-wrap" class="ai-switch-wrap">
+        <span class="send-dot" aria-hidden="true"></span>
+        <span id="ai-send-label">文字送信：OFF</span>
+        <button id="ai-toggle-btn" type="button" class="switch-btn" role="switch" aria-checked="false" aria-label="逐次文字起こしをAIへ送信"></button>
+      </div>
+      <button id="theme-btn" type="button" class="pill-btn" aria-label="テーマ切替">テーマ切替</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左半：字幕・録音コントロール -->
+    <section class="pane" aria-label="字幕と録音">
+      <div class="stt-controls">
+        <div class="controls-group">
+          <label class="field">
+            <span>音源</span>
+            <select id="mode-select">
+              <option value="mic">マイク</option>
+              <option value="system">PCの音声</option>
+              <option value="mic+system" selected>マイク＋PCの音声</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>言語</span>
+            <select id="lang-select">
+              <option value="ja-JP" selected>日本語</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
+        </div>
+        <button id="download-btn" type="button" class="pill-btn">ダウンロード</button>
+      </div>
+
+      <div class="recorder-compact">
+        <div class="rec-status">
+          <span id="status-badge" class="badge" data-state="idle"><i></i><span id="status-text">待機中</span></span>
+          <div id="timer" class="timer">00:12:34</div>
+        </div>
+        <div class="transport">
+          <button id="pause-btn" type="button" class="pill-btn" disabled>一時停止</button>
+          <button id="start-btn" type="button" class="rec-btn" aria-label="開始"><span class="dot"></span></button>
+          <button id="stop-btn" type="button" class="pill-btn" disabled>終了</button>
+        </div>
+      </div>
+
+      <div class="transcript-card">
+        <div class="card-head">
+          <h2 class="card-title">文字起こし（ローカル処理）</h2>
+        </div>
+        <ol id="transcript-list" class="transcript-list"></ol>
+      </div>
+    </section>
+
+    <!-- 右半：AI 支援 -->
+    <section class="pane" aria-label="AI 会議支援">
+      <div id="drift-banner" class="drift-banner" role="alert" hidden>
+        <div class="drift-body">
+          <div class="drift-summary">⚠ 話題が逸れています：CSSの比較に移っています（今は「担当分担」の議論中）</div>
+          <div class="drift-say">そのまま言える一言：「デザインの詳細は後で決めるとして、まずは誰がどの画面を担当するか決めませんか？」</div>
+        </div>
+        <button id="drift-close-btn" type="button" class="icon-btn" aria-label="閉じる">×</button>
+      </div>
+
+      <div id="ai-disabled-box" class="ai-disabled-box">
+        <div style="font-size:1.1rem;font-weight:700;color:var(--text);">AI 支援は未有効です</div>
+        <div>音声はローカルに留まります。上部の「文字送信」を ON にすると、文字起こしテキストのみを AI に送信して論点整理を開始します。</div>
+        <button id="ai-quick-on-btn" type="button" class="pill-btn" style="border-color:var(--focus);color:var(--focus);font-weight:600;">文字送信を ON にする</button>
+      </div>
+
+      <div id="ai-active-pane" class="ai-pane-inner" hidden>
+        <!-- 上：現在の論点 -->
+        <div class="ai-card">
+          <div class="card-head">
+            <h2 class="card-title">現在の論点</h2>
+          </div>
+          <div id="topic-pills" class="topic-pills"></div>
+        </div>
+
+        <!-- 中：背景・目的・議論条件（内部スクロール） -->
+        <div class="ai-card detail-card">
+          <h2 id="detail-topic-title" class="card-title">論点の詳細</h2>
+          <div class="detail-scroll">
+            <div class="detail-block">
+              <h3>目的</h3>
+              <div id="topic-purpose" class="purpose-box"></div>
+            </div>
+            <div class="detail-block">
+              <h3>背景</h3>
+              <ul id="topic-background"></ul>
+            </div>
+            <div class="detail-block">
+              <h3>議論条件</h3>
+              <ul id="topic-conditions"></ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- 下：今やること -->
+        <div class="ai-card">
+          <h2 class="card-title">AI 提案「今やること」</h2>
+          <div id="action-text" class="action-box"></div>
+          <div class="action-btns">
+            <button type="button" class="mode-btn is-selected" data-mode="deep">深掘り</button>
+            <button type="button" class="mode-btn" data-mode="broad">広げる</button>
+            <button type="button" class="mode-btn" data-mode="converge">まとめる</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- デモ用コントロール -->
+  <aside class="demo-dock" aria-label="デモ用操作">
+    <span class="demo-label">デモ用</span>
+    <button id="demo-play-btn" type="button" class="pill-btn">再生デモ</button>
+    <button id="sim-topic-btn" type="button" class="pill-btn">模擬話題切換</button>
+    <button id="sim-drift-btn" type="button" class="pill-btn">模擬離題</button>
+  </aside>
+
+  <script>
+    (function () {
+      const TOPICS = [
+        {
+          id: "t1",
+          title: "1. 読書会『Web開発入門』第3章の振り返り",
+          purpose: "DOM操作とイベント処理の基本概念を全員で揃える",
+          background: [
+            "先週の課題で第3章（DOMとイベント）を各自読んできた",
+            "イベントバブリングの挙動が直感的でないという質問が出た",
+            "次週から実際にミニアプリを作るため、基礎の理解が必須",
+            "サンプルコードの動作環境はブラウザのみで統一済み",
+            "読書会の前半20分で疑問点を解消する予定"
+          ],
+          conditions: [
+            "専門用語はできるだけ身近な例に置き換えて説明する",
+            "1人あたりの質問時間は3分以内を目安にする",
+            "フレームワークの話題には踏み込まず素のJSに絞る",
+            "コードの書き方の好みではなく動作原理を優先する",
+            "未解決の疑問はメモに残して後半へ持ち越さない"
+          ],
+          actions: {
+            deep: "【深掘り】イベントバブリングについて、親要素と子要素にクリックイベントを付けた簡単な例を1つ挙げて、発火順を確認しましょう。",
+            broad: "【広げる】第3章の内容が、実際のWebアプリ（Todoリストやフォーム検証など）のどの部分で使われるか例を出し合いましょう。",
+            converge: "【まとめる】第3章の要点を「要素取得・イベント登録・DOM更新」の3点に整理して、次の分担の話へ移りましょう。"
+          }
+        },
+        {
+          id: "t2",
+          title: "2. 初心者Webプロジェクトの担当分担",
+          purpose: "サンプルアプリ（読書記録アプリ）の初回マイルストーン担当を決める",
+          background: [
+            "全員で1つの小さなWebアプリを4週間で作る計画",
+            "HTML/CSSの経験が少しある人と、JS基礎を練習したい人がいる",
+            "今週中に画面ワイヤーフレームとデータ構造を固めたい",
+            "週1回のオンライン読書会で進捗を共有するルール",
+            "まずは最小限の画面・登録・一覧の3パートに分ける案が出ている"
+          ],
+          conditions: [
+            "1人1機能（画面・入力・保存など）を明確に割り振る",
+            "作業量は週2〜3時間で収まる範囲に抑える",
+            "外部ライブラリは使わずHTML/CSS/JSのみで実装する",
+            "Gitのブランチ運用は最初はシンプルに1人1ブランチ",
+            "今日中に誰が何を担当するか合意して終了する"
+          ],
+          actions: {
+            deep: "【深掘り】「入力フォーム担当」と「一覧表示担当」の間で、データの受け渡し形式（配列とオブジェクトの形）を先に決めましょう。",
+            broad: "【広げる】必須機能以外に「検索」や「タグ付け」など、余裕があれば追加したい機能候補もリストアップしておきましょう。",
+            converge: "【まとめる】画面・CSS担当、登録処理担当、一覧・保存担当の3役で仮決定し、全員の確認を取りましょう。"
+          }
+        }
+      ];
+
+      const EXTRA_TOPIC = {
+        id: "t3",
+        title: "3. 次回までのスケジュールと確認方法",
+        purpose: "来週の読書会までに各自がやるべきタスクと連絡手段を確定する",
+        background: [
+          "担当分担が大枠で決まったため、具体的な期限を合わせる必要がある",
+          "平日の夜に詰まったとき質問できる場所がほしいという声がある",
+          "来週はコードレビューではなく動作確認をメインにする予定",
+          "環境構築でつまずく人を減らすためテンプレートを用意したい",
+          "会議の残り時間が10分を切っている"
+        ],
+        conditions: [
+          "中間チェックの日時を1つだけ設定する",
+          "質問はチャットにスクリーンショット付きで投げるルールにする",
+          "完璧を目指さず動く最小版（MVP）を目標にする",
+          "欠席時の連絡は前日までに共有する",
+          "時間ぴったりに会議を終了する"
+        ],
+        actions: {
+          deep: "【深掘り】テンプレートHTMLを誰がいつまでに共有リポジトリへ置くか、具体的な時刻まで決めましょう。",
+          broad: "【広げる】もし途中で仕様を変えたくなった場合の相談フローも軽く決めておきましょう。",
+          converge: "【まとめる】「水曜に中間報告・来週日曜に動作確認」の日程で合意し、本日の会議を締めましょう。"
+        }
+      };
+
+      const INITIAL_TRANSCRIPTS = [
+        { time: "00:01:12", text: "それでは『Web開発入門』第3章の読書会を始めます。" },
+        { time: "00:03:45", text: "イベントバブリングのところが少し分かりにくかったです。" },
+        { time: "00:06:20", text: "子要素をクリックしたときに親にも伝わる仕組みですね。" }
+      ];
+
+      const DEMO_LINES = [
+        { time: "00:12:40", text: "では次に、担当分担を決めましょう。", switchTopic: "t2" },
+        { time: "00:12:55", text: "JavaScriptで一覧表示と保存のあたりをやってみたいです。" },
+        { time: "00:13:10", text: "ではHTMLとCSSで全体の見た目を作りますね。" },
+        { time: "00:13:25", text: "ところでTailwind CSSって使った方がいいですか？" }
+      ];
+
+      let activeTopicId = "t1";
+      let activeMode = "deep";
+      let aiEnabled = false;
+      let extraAdded = false;
+      let demoTimer = null;
+      let demoIndex = 0;
+      let recState = "idle";
+
+      const $ = (id) => document.getElementById(id);
+
+      // Theme init & toggle
+      const root = document.documentElement;
+      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      root.setAttribute("data-theme", prefersDark ? "dark" : "light");
+
+      $("theme-btn").addEventListener("click", () => {
+        const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+      });
+
+      // AI Send toggle
+      function renderAiToggle() {
+        const wrap = $("ai-switch-wrap");
+        const btn = $("ai-toggle-btn");
+        btn.setAttribute("aria-checked", String(aiEnabled));
+        wrap.classList.toggle("is-on", aiEnabled);
+        $("ai-send-label").textContent = aiEnabled ? "文字送信中" : "文字送信：OFF";
+        $("ai-disabled-box").hidden = aiEnabled;
+        $("ai-active-pane").hidden = !aiEnabled;
+      }
+
+      $("ai-toggle-btn").addEventListener("click", () => {
+        aiEnabled = !aiEnabled;
+        renderAiToggle();
+      });
+      $("ai-quick-on-btn").addEventListener("click", () => {
+        aiEnabled = true;
+        renderAiToggle();
+      });
+
+      // Off-topic banner
+      $("sim-drift-btn").addEventListener("click", () => {
+        $("drift-banner").hidden = false;
+      });
+      $("drift-close-btn").addEventListener("click", () => {
+        $("drift-banner").hidden = true;
+      });
+
+      // Topics & Details
+      function renderTopics(newId) {
+        const container = $("topic-pills");
+        container.innerHTML = "";
+        TOPICS.forEach((t) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "topic-pill" + (t.id === activeTopicId ? " is-active" : "") + (t.id === newId ? " is-new" : "");
+          btn.textContent = t.title;
+          btn.addEventListener("click", () => {
+            activeTopicId = t.id;
+            renderTopics();
+            renderTopicDetail();
+          });
+          container.appendChild(btn);
+        });
+      }
+
+      function renderTopicDetail() {
+        const topic = TOPICS.find((t) => t.id === activeTopicId) || TOPICS[0];
+        $("detail-topic-title").textContent = "論点の詳細：" + topic.title;
+        $("topic-purpose").textContent = topic.purpose;
+
+        const bgList = $("topic-background");
+        bgList.innerHTML = "";
+        topic.background.forEach((item) => {
+          const li = document.createElement("li");
+          li.textContent = item;
+          bgList.appendChild(li);
+        });
+
+        const condList = $("topic-conditions");
+        condList.innerHTML = "";
+        topic.conditions.forEach((item) => {
+          const li = document.createElement("li");
+          li.textContent = item;
+          condList.appendChild(li);
+        });
+
+        $("action-text").textContent = topic.actions[activeMode];
+      }
+
+      $("sim-topic-btn").addEventListener("click", () => {
+        if (!extraAdded) {
+          TOPICS.push(EXTRA_TOPIC);
+          extraAdded = true;
+        }
+        activeTopicId = EXTRA_TOPIC.id;
+        renderTopics(EXTRA_TOPIC.id);
+        renderTopicDetail();
+      });
+
+      // Action mode buttons
+      document.querySelectorAll(".mode-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeMode = btn.getAttribute("data-mode");
+          document.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("is-selected", b === btn));
+          renderTopicDetail();
+        });
+      });
+
+      // Transcript & Demo playback
+      function appendTranscript(item) {
+        const list = $("transcript-list");
+        const li = document.createElement("li");
+        li.className = "transcript-item";
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "transcript-time";
+        timeSpan.textContent = "[" + item.time + "]";
+        const bodySpan = document.createElement("span");
+        bodySpan.textContent = item.text;
+        li.appendChild(timeSpan);
+        li.appendChild(bodySpan);
+        list.appendChild(li);
+        list.scrollTop = list.scrollHeight;
+      }
+
+      INITIAL_TRANSCRIPTS.forEach(appendTranscript);
+
+      $("demo-play-btn").addEventListener("click", () => {
+        if (demoTimer) {
+          clearInterval(demoTimer);
+          demoTimer = null;
+          $("demo-play-btn").textContent = "再生デモ";
+          return;
+        }
+        $("demo-play-btn").textContent = "デモ停止";
+        demoTimer = setInterval(() => {
+          if (demoIndex >= DEMO_LINES.length) {
+            clearInterval(demoTimer);
+            demoTimer = null;
+            $("demo-play-btn").textContent = "再生デモ（完了）";
+            return;
+          }
+          const line = DEMO_LINES[demoIndex++];
+          appendTranscript(line);
+          if (line.switchTopic) {
+            activeTopicId = line.switchTopic;
+            renderTopics(line.switchTopic);
+            renderTopicDetail();
+          }
+        }, 1500);
+      });
+
+      // Visual-only recorder controls
+      function updateRecUI() {
+        const badge = $("status-badge");
+        badge.setAttribute("data-state", recState);
+        $("status-text").textContent = recState === "recording" ? "録音中" : recState === "paused" ? "一時停止" : "待機中";
+        $("start-btn").classList.toggle("is-active", recState === "recording");
+        $("pause-btn").disabled = recState === "idle";
+        $("stop-btn").disabled = recState === "idle";
+      }
+      $("start-btn").addEventListener("click", () => {
+        recState = recState === "recording" ? "idle" : "recording";
+        updateRecUI();
+      });
+      $("pause-btn").addEventListener("click", () => {
+        recState = recState === "paused" ? "recording" : "paused";
+        updateRecUI();
+      });
+      $("stop-btn").addEventListener("click", () => {
+        recState = "idle";
+        updateRecUI();
+      });
+
+      renderAiToggle();
+      renderTopics();
+      renderTopicDetail();
+    })();
+  </script>
+</body>
+</html>
