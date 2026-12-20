@@ -18,54 +18,113 @@
     </div>
   </div>
 
-  <main>
-    <header class="topbar">
-      <h1>ローカル文字起こし</h1>
-      <div class="controls">
-        <label class="field">
-          <span>音源</span>
-          <select id="mode-select">
-            <option value="mic">マイク</option>
-            <option value="system">PCの音声</option>
-            <option value="mic+system">マイク＋PCの音声</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>言語</span>
-          <select id="lang-select">
-            <option value="ja-JP" selected>日本語</option>
-            <option value="en-US">English</option>
-          </select>
-        </label>
-        <button id="download-btn" type="button" class="save-btn" disabled>
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 20h14"/></svg>
-          テキストで保存
+  <main class="app">
+    <div class="left">
+      <header class="topbar">
+        <h1>ローカル文字起こし</h1>
+        <div class="controls">
+          <label class="field">
+            <span>音源</span>
+            <select id="mode-select">
+              <option value="mic">マイク</option>
+              <option value="system">PCの音声</option>
+              <option value="mic+system">マイク＋PCの音声</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>言語</span>
+            <select id="lang-select">
+              <option value="ja-JP" selected>日本語</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
+          <button id="download-btn" type="button" class="save-btn" disabled>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 20h14"/></svg>
+            テキストで保存
+          </button>
+        </div>
+      </header>
+
+      <section class="recorder" aria-label="録音">
+        <div class="row">
+          <span id="status-badge" class="badge" data-state="idle"><i></i><span id="status-text">待機中</span></span>
+          <span id="timer" class="timer" aria-live="off">00:00:00</span>
+          <div class="transport">
+            <button id="pause-btn" type="button" class="side-btn" disabled>一時停止</button>
+            <button id="start-btn" type="button" class="rec-btn" aria-label="録音開始"><span class="dot"></span></button>
+            <button id="stop-btn" type="button" class="side-btn" disabled>停止</button>
+          </div>
+        </div>
+        <canvas id="meter" class="meter" width="480" height="56" aria-hidden="true"></canvas>
+        <p id="source-note" class="hint"></p>
+        <p id="lang-status-text" class="hint"></p>
+        <button id="install-btn" type="button" class="link-btn" hidden>認識モデルをダウンロード</button>
+      </section>
+
+      <!-- 離題の帯は字幕の直上。AI 欄とは別の列にあり、出てもAI欄の三点は動かない -->
+      <div id="drift-slot" class="drift-slot" hidden>
+        <div id="drift-strip" class="strip-warn" role="status" aria-live="polite" hidden>
+          <div class="h"><span>⚠ 話題のずれ</span></div>
+          <div id="drift-reason" class="sum"></div>
+          <p id="drift-say" class="say" lang="ja"></p>
+        </div>
+        <div id="no-drift-strip" class="strip-ok" hidden><span>話題のずれなし</span></div>
+      </div>
+
+      <section id="transcript-wrap" class="transcript-wrap" aria-label="文字起こし">
+        <ol id="transcript" class="transcript"></ol>
+        <p id="transcript-empty" class="empty">ここに文字起こしが表示されます。</p>
+        <button id="jump-btn" type="button" class="jump-btn" hidden>最新へ ↓</button>
+      </section>
+    </div>
+
+    <aside class="right" aria-label="AI 支援">
+      <div class="right-head">
+        <button id="ai-switch" type="button" class="switch-btn" role="switch" aria-checked="false" aria-label="AI 支援" aria-describedby="ai-lock-note" disabled>
+          <span class="dot" aria-hidden="true"></span><span id="ai-status-text">AI 停止中</span>
         </button>
+        <button id="ai-settings-btn" type="button" class="btn">設定を開く</button>
       </div>
-    </header>
+      <p id="ai-lock-note" class="ai-note" hidden></p>
 
-    <section class="recorder" aria-label="録音">
-      <span id="status-badge" class="badge" data-state="idle"><i></i><span id="status-text">待機中</span></span>
-      <div id="timer" class="timer" aria-live="off">00:00:00</div>
-      <canvas id="meter" class="meter" width="480" height="56" aria-hidden="true"></canvas>
+      <!-- 三点（常に見える）：論点の状態・AI 提案・今やること -->
+      <section class="core" aria-label="論点・AI 提案・今やること">
+        <div class="status">
+          <span class="lbl">論点の状態 <span id="ai-topic-no"></span></span>
+          <h2 id="ai-topic-title">論点はまだありません</h2>
+        </div>
+        <div class="suggest">
+          <span class="lbl">AI 提案</span>
+          <div class="modes" role="group" aria-label="AI 提案の動き方">
+            <button id="ai-mode-deep" type="button" class="mode" data-mode="deep" aria-pressed="false">深掘り</button>
+            <button id="ai-mode-expand" type="button" class="mode" data-mode="expand" aria-pressed="false">広げる</button>
+            <button id="ai-mode-converge" type="button" class="mode" data-mode="converge" aria-pressed="false">まとめる</button>
+          </div>
+        </div>
+        <div class="todo">
+          <span class="lbl">今やること</span>
+          <p id="ai-proposal" class="next">AI 提案はまだありません</p>
+        </div>
+      </section>
 
-      <div class="transport">
-        <button id="pause-btn" type="button" class="side-btn" disabled>一時停止</button>
-        <button id="start-btn" type="button" class="rec-btn" aria-label="録音開始"><span class="dot"></span></button>
-        <button id="stop-btn" type="button" class="side-btn" disabled>停止</button>
-      </div>
-      <p class="rec-label">録音開始</p>
-
-      <p id="source-note" class="hint"></p>
-      <p id="lang-status-text" class="hint"></p>
-      <button id="install-btn" type="button" class="link-btn" hidden>認識モデルをダウンロード</button>
-    </section>
-
-    <section class="transcript-wrap" aria-label="文字起こし">
-      <ol id="transcript" class="transcript"></ol>
-      <p id="transcript-empty" class="empty">ここに文字起こしが表示されます。</p>
-      <button id="jump-btn" type="button" class="jump-btn" hidden>最新へ ↓</button>
-    </section>
+      <!-- 可展開区（既定で閉じる）：論点一覧・目的・背景・議論条件 -->
+      <details id="ai-more" class="more">
+        <summary>論点一覧・目的・背景・議論条件（開く）</summary>
+        <div class="more-body">
+          <p class="ai-note">音声は本機に留まります。AI 支援を ON にしたときに送るのは文字起こしのテキストだけです。</p>
+          <span class="lbl">論点一覧</span>
+          <ol id="ai-topic-list" class="topic-list"></ol>
+          <div class="detail-block">
+            <h3>目的</h3>
+            <p id="ai-purpose"></p>
+            <h3>背景</h3>
+            <ul id="ai-background"></ul>
+            <h3>議論条件</h3>
+            <ul id="ai-conditions"></ul>
+          </div>
+        </div>
+      </details>
+    </aside>
   </main>
   <script type="module" src="js/app.js"></script>
 </body>
