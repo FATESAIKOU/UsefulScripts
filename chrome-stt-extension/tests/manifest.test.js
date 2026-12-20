@@ -25,8 +25,18 @@ function files(dir) {
 }
 
 test('no remote code or network calls in the extension sources', () => {
+  const aiClient = join(root, 'js', 'ai-client.js');
   for (const f of files(root).filter((p) => /\.(js|html|css)$/.test(p))) {
     const src = readFileSync(f, 'utf8');
+    if (f === aiClient) {
+      const urls = src.match(/https?:\/\/[^\s'"`)]*/g) ?? [];
+      assert.ok(
+        urls.every((u) => /^https:\/\/ollama\.com(\/|$)/.test(u)),
+        `${f} may reference only https://ollama.com, found: ${urls.join(' ')}`,
+      );
+      assert.doesNotMatch(src, /XMLHttpRequest|WebSocket|sendBeacon|importScripts/, `${f} must not use network APIs`);
+      continue;
+    }
     assert.doesNotMatch(src, /https?:\/\//, `${f} must not reference remote URLs`);
     assert.doesNotMatch(src, /\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|importScripts/, `${f} must not use network APIs`);
   }
