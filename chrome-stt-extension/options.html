@@ -41,6 +41,17 @@
 
       <button id="clear-btn" type="button" class="danger-btn">キーと設定を一括消去</button>
     </section>
+
+    <section class="card" aria-labelledby="perm-heading">
+      <h2 id="perm-heading">AI 通信の許可</h2>
+      <p class="hint">
+        AI 支援を使うには、ollama.com への通信を許可してください。許可しない限り、この拡張機能は AI 用の通信を行いません。
+        許可の取り消しは Chrome の拡張機能の設定から行えます。
+      </p>
+      <p>状態: <span id="perm-status">確認中…</span></p>
+      <button id="perm-btn" type="button">AI 通信を許可</button>
+      <p id="perm-error" class="error" role="alert" hidden></p>
+    </section>
   </main>
   <script type="module" src="js/options.js"></script>
 </body>

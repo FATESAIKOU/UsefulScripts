@@ -14,6 +14,7 @@ import {
   maskKey,
   describeMask,
 } from './ai-settings.js';
+import { createAiPermissions, PERMISSION_STATES } from './ai-permissions.js';
 
 const IMPORT_ERROR_TEXT = Object.freeze({
   [IMPORT_ERRORS.NOT_JSON]: 'JSON として読めません。',
@@ -33,6 +34,16 @@ const importDone = document.getElementById('import-done');
 const confirmCheck = document.getElementById('confirm-check');
 const importError = document.getElementById('import-error');
 const clearBtn = document.getElementById('clear-btn');
+const permStatus = document.getElementById('perm-status');
+const permBtn = document.getElementById('perm-btn');
+const permError = document.getElementById('perm-error');
+
+const PERMISSION_TEXT = Object.freeze({
+  [PERMISSION_STATES.GRANTED]: '許可済み',
+  [PERMISSION_STATES.DENIED]: '未許可。AI は無効です。',
+  [PERMISSION_STATES.REVOKED]: '取り消されました。未許可。AI は無効です。',
+  [PERMISSION_STATES.UNAVAILABLE]: '権限を確認できません。AI は無効です。',
+});
 
 // chrome.storage.local wrapped in the item-style adapter ai-settings.js expects.
 const area = globalThis.chrome?.storage?.local;
@@ -60,6 +71,22 @@ function clearError() {
   importError.hidden = true;
 }
 
+function showPermError(text) {
+  permError.textContent = text;
+  permError.hidden = false;
+}
+
+function clearPermError() {
+  permError.textContent = '';
+  permError.hidden = true;
+}
+
+const perms = createAiPermissions();
+
+function renderPermission(state) {
+  permStatus.textContent = PERMISSION_TEXT[state] ?? PERMISSION_TEXT[PERMISSION_STATES.UNAVAILABLE];
+}
+
 async function refreshStatus() {
   if (!storage) {
     statusText.textContent = '保存先が使えません（拡張機能の画面として開いてください）。';
@@ -78,7 +105,15 @@ fileInput.addEventListener('change', async () => {
   importDone.hidden = true;
   confirmCheck.checked = false;
 
-  const parsed = parseImportText(await file.text());
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    fileInput.value = '';
+    showError('ファイルを読み込めませんでした。別のファイルを選んでください。');
+    return;
+  }
+  const parsed = parseImportText(text);
   const result = parsed.ok ? await saveSettings(storage, parsed.value) : parsed;
   fileInput.value = '';
 
@@ -103,4 +138,15 @@ clearBtn.addEventListener('click', async () => {
   await refreshStatus();
 });
 
+// Permission button: the request runs only from this click, never on page load.
+permBtn.addEventListener('click', async () => {
+  clearPermError();
+  const state = await perms.requestOllamaPermission();
+  renderPermission(state);
+  if (state === PERMISSION_STATES.UNAVAILABLE) showPermError('権限の確認に失敗しました。Chrome を再読み込みしてからお試しください。');
+});
+
+perms.onOllamaPermissionRemoved((state) => renderPermission(state));
+
 refreshStatus();
+perms.hasOllamaPermission().then(renderPermission);
