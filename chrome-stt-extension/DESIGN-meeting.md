@@ -42,7 +42,7 @@
 
 - **通道與啟動模型（無回送埠、無常駐）**：
   - 推論請求與回應**全部經由 Chrome Native Messaging（stdio）傳遞**，**不開 `127.0.0.1:<port>` 回送埠、不使用共享 token、不設 `launchd` 常駐**。
-  - **啟動與除錯**：由 Chrome 在擴充呼叫時依 Native Host manifest 自動啟動 helper，無需背景常駐（生命週期行為待實測，**未驗**）。本機除錯不開埠、無 token，直接以 `stdin` 餵測試訊息給 helper 驗證。
+  - **啟動與除錯**：由 Chrome 在擴充呼叫時依 Native Host manifest 自動啟動 helper，無需背景常駐（生命週期行為待實測，**未驗**）。本機除錯不開埠、無 token，（僅開發旗標下）直接以 `stdin` 餵測試訊息給 helper 驗證。
   - **單則訊息大小限制**：須確認 Native Messaging 單則訊息大小上限（據 Chrome 文件，helper → Chrome 單則上限約 1 MB、Chrome → helper 約 4 GB，**未驗**；本設計單次請求與回應僅數 KB，仍須於實作時實測確認）。
 - **身分驗證與剩餘風險**：
   - Chrome Native Messaging 只會啟動 manifest 指定的 helper 執行檔，並以 manifest 中的 `allowed_origins` 限定僅此 `<extension-id>` 可連線，排除的是網頁與非 Chrome 啟動的呼叫；**同一 OS 使用者下的其他程序仍可直接執行 helper 或自行依 NM stdio 協定送訊，信任邊界是 OS 使用者帳號，不是擴充**（stdin 除錯模式僅限開發旗標下啟用，release 版移除）。
@@ -309,7 +309,7 @@
   - **請求 JSON（擴充 → helper）**：`{ "action": "infer", "requestId": "<uuid>", "role": "fast" | "main"（`role` 對應 Gateway 的分層方式待確認，未驗，見 §1.2），"timeoutMs": 3500 | 13000, "messages": [...] }`（另支援 `{ "action": "ping" }` 健康檢查）。
   - **回應 JSON（helper → 擴充）**：成功回 `{ "ok": true, "requestId": "<uuid>", "data": <structured-json> }`；失敗回 `{ "ok": false, "requestId": "<uuid>", "errorCode": "NO_CANDIDATE" | "UPSTREAM_401" | "UPSTREAM_429" | "UPSTREAM_5XX" | "TIMEOUT" | "INTERNAL_ERROR" }`（絕不回傳上游回應本文、標頭或憑證）。
 
-> 若本人選定**方案 C**，除上述擴充模組外，另需於專案新增獨立的 **Mac 本機小程式模組**（經 Chrome Native Messaging stdio 由 `allowed_origins` 限定擴充呼叫、支援本機 stdin 測試訊息除錯、每次請求呼叫 `GET /v1/resolve?data=real` 並僅於記憶體持有憑證轉發推論、僅回固定錯誤碼、附 Native Host manifest 安裝腳本）。
+> 若本人選定**方案 C**，除上述擴充模組外，另需於專案新增獨立的 **Mac 本機小程式模組**（經 Chrome Native Messaging stdio 由 `allowed_origins` 限定擴充呼叫、支援本機 stdin 測試訊息除錯（僅開發旗標下，release 移除）、每次請求呼叫 `GET /v1/resolve?data=real` 並僅於記憶體持有憑證轉發推論、僅回固定錯誤碼、附 Native Host manifest 安裝腳本）。
 
 ---
 
