@@ -1,49 +1,29 @@
+/* 色は light-dark(浅, 深)。OS 設定に従うが、data-theme（展示用 ?theme=）で強制できる */
 :root {
   color-scheme: light dark;
-  --bg: #f4f5f7;
-  --surface: #ffffff;
-  --surface-2: #eceef2;
-  --text: #1c1e23;
-  --muted: #6b7280;
-  --border: #d9dce3;
-  --accent: #e5322d;
-  --accent-soft: rgba(229, 50, 45, .18);
-  --focus: #2f6fed;
-  --on-focus: #ffffff;
-  --ok: #14703a;
-  --ok-bg: #dcf5e4;
-  --warn: #b7791f;
-  --warn-bg: #fff6df;
-  --warn-line: #c27a0a;
-  --err: #c0302b;
-  --err-bg: #fdeceb;
+  --bg: light-dark(#f4f5f7, #14161a);
+  --surface: light-dark(#ffffff, #1e2127);
+  --surface-2: light-dark(#eceef2, #2a2e36);
+  --text: light-dark(#1c1e23, #eceef2);
+  --muted: light-dark(#6b7280, #9aa1ad);
+  --border: light-dark(#d9dce3, #353a44);
+  --accent: light-dark(#e5322d, #ff5a54);
+  --accent-soft: light-dark(rgba(229, 50, 45, .18), rgba(255, 90, 84, .25));
+  --focus: light-dark(#2f6fed, #6e9bff);
+  --on-focus: light-dark(#ffffff, #0b1020);
+  --ok: light-dark(#14703a, #6ee7a0);
+  --ok-bg: light-dark(#dcf5e4, rgba(110, 231, 160, .14));
+  --warn: light-dark(#b7791f, #f0c060);
+  --warn-bg: light-dark(#fff6df, #3a3220);
+  --warn-line: light-dark(#c27a0a, #e0a030);
+  --err: light-dark(#c0302b, #ff8a85);
+  --err-bg: light-dark(#fdeceb, #3d2322);
   --radius: 14px;
-  --meter: #e5322d;
-  --meter-idle: #c4c8d0;
+  --meter: light-dark(#e5322d, #ff5a54);
+  --meter-idle: light-dark(#c4c8d0, #4a505b);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14161a;
-    --surface: #1e2127;
-    --surface-2: #2a2e36;
-    --text: #eceef2;
-    --muted: #9aa1ad;
-    --border: #353a44;
-    --accent: #ff5a54;
-    --accent-soft: rgba(255, 90, 84, .25);
-    --focus: #6e9bff;
-    --on-focus: #0b1020;
-    --ok: #6ee7a0;
-    --ok-bg: rgba(110, 231, 160, .14);
-    --warn: #f0c060;
-    --warn-bg: #3a3220;
-    --warn-line: #e0a030;
-    --err: #ff8a85;
-    --err-bg: #3d2322;
-    --meter: #ff5a54;
-    --meter-idle: #4a505b;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
@@ -270,4 +250,17 @@ select:disabled { opacity: .55; }
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .right { border-left: none; border-top: 1px solid var(--border); max-height: 55vh; }
   .transcript-wrap { max-height: 28vh; }
+}
+
+/* 480px 級（≤699px）：各列は視窗の幅に収め、並んだ部品は換行する。水平捲動は出さない。
+   ボタンの高さ・字級は変えない（1440 の版面も変えない）。 */
+@media (max-width: 699px) {
+  .left, .right, .topbar, .recorder, .right-head, .core, .pre-meeting, .controls, .field {
+    min-width: 0; max-width: 100%;
+  }
+  .topbar, .controls, .right-head, .row { flex-wrap: wrap; }
+  .meter, select { max-width: 100%; }
+  .btn, .switch-btn, .save-btn, .side-btn, .link-btn { overflow-wrap: anywhere; }
+  .modes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+  .strip-warn .say { overflow-wrap: anywhere; }
 }

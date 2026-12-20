@@ -20,6 +20,7 @@ import { createAiPermissions } from './ai-permissions.js';
 import { renderAiPane, openSettingsPage } from './ai-view.js';
 import { normalizePreMeeting, truncationNote } from './pre-meeting.js';
 import { degradeMessageOf } from './degrade.js';
+import { parseDemoQuery, applyDemoTheme, renderDemoPage } from './demo.js';
 
 const SETTLE_TIMEOUT_MS = 3000;
 
@@ -599,15 +600,8 @@ function handleDownload() {
 
 // ---- AI pane ---------------------------------------------------------------
 
-// Read-only adapter: the gate, settings and key are only read here, never written.
-const aiStorage = { getItem: async (key) => (await chrome.storage.local.get(key))[key] };
-const ai = createAiController({
-  client: createAiClient({ gate: () => ai.gateOpen() }),
-  storage: aiStorage,
-  permissions: createAiPermissions(),
-  lang: () => els.lang.value,
-  onUpdate: paintAi,
-});
+// Created by initLive() on the live page only; the demo page never creates it.
+let ai = null;
 
 function paintAi({ state, flags, retryAfterMs }) {
   const vm = renderAiPane(state, { els: aiEls, flags });
@@ -637,23 +631,6 @@ function onPreMeetingInput() {
   aiEls.pre.note.hidden = note === '';
 }
 
-aiEls.pre.purpose.addEventListener('input', onPreMeetingInput);
-aiEls.pre.background.addEventListener('input', onPreMeetingInput);
-
-aiEls.toggle.addEventListener('click', () => {
-  if (ai.snapshot().flags.switchOn) {
-    ai.stop();
-  } else {
-    applyPreMeetingForm();
-    ai.start();
-  }
-});
-for (const [mode, button] of Object.entries(aiEls.modeButtons)) {
-  button.addEventListener('click', () => ai.onButton(mode));
-}
-aiEls.settingsBtn.addEventListener('click', () => openSettingsPage());
-aiEls.degrade.action.addEventListener('click', () => openSettingsPage());
-
 // ---- init ------------------------------------------------------------------
 
 async function loadPrefs() {
@@ -667,38 +644,79 @@ async function loadPrefs() {
 }
 
 function savePrefs() {
-  chrome.storage.local.set({ lang: els.lang.value, mode: els.mode.value }).catch(() => {});
+  // No storage (e.g. file://): the preference is simply not kept.
+  globalThis.chrome?.storage?.local?.set({ lang: els.lang.value, mode: els.mode.value })?.catch(() => {});
 }
 
-els.startBtn.addEventListener('click', handleStart);
-els.pauseBtn.addEventListener('click', handlePauseResume);
-els.stopBtn.addEventListener('click', handleStop);
-els.downloadBtn.addEventListener('click', handleDownload);
-els.installBtn.addEventListener('click', handleInstall);
-els.noticeClose.addEventListener('click', () => {
-  notice = '';
-  render();
-});
-els.errorClose.addEventListener('click', () => {
-  errorDismissed = true;
-  render();
-});
-els.transcript.addEventListener('scroll', updateJumpButton);
-els.jumpBtn.addEventListener('click', () => {
-  els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'smooth' });
-});
-setInterval(updateTimer, 250);
-els.lang.addEventListener('change', () => {
-  savePrefs();
-  refreshLanguageStatus();
-});
-els.mode.addEventListener('change', () => {
-  savePrefs();
-  render();
-});
+// The live page: wires the recording and AI controls, then reads the stored preferences.
+async function initLive() {
+  // Read-only adapter: the gate, settings and key are only read here, never written.
+  // Without chrome.storage every read is undefined, which the controller treats as the safe default.
+  const aiStorage = { getItem: async (key) => (await globalThis.chrome?.storage?.local?.get(key))?.[key] };
+  ai = createAiController({
+    client: createAiClient({ gate: () => ai.gateOpen() }),
+    storage: aiStorage,
+    permissions: createAiPermissions(),
+    lang: () => els.lang.value,
+    onUpdate: paintAi,
+  });
 
-await loadPrefs();
-renderTranscript();
-drawMeter();
-refreshLanguageStatus();
-ai.refresh();
+  els.startBtn.addEventListener('click', handleStart);
+  els.pauseBtn.addEventListener('click', handlePauseResume);
+  els.stopBtn.addEventListener('click', handleStop);
+  els.downloadBtn.addEventListener('click', handleDownload);
+  els.installBtn.addEventListener('click', handleInstall);
+  els.noticeClose.addEventListener('click', () => {
+    notice = '';
+    render();
+  });
+  els.errorClose.addEventListener('click', () => {
+    errorDismissed = true;
+    render();
+  });
+  els.transcript.addEventListener('scroll', updateJumpButton);
+  els.jumpBtn.addEventListener('click', () => {
+    els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: 'smooth' });
+  });
+  setInterval(updateTimer, 250);
+  els.lang.addEventListener('change', () => {
+    savePrefs();
+    refreshLanguageStatus();
+  });
+  els.mode.addEventListener('change', () => {
+    savePrefs();
+    render();
+  });
+
+  aiEls.pre.purpose.addEventListener('input', onPreMeetingInput);
+  aiEls.pre.background.addEventListener('input', onPreMeetingInput);
+  aiEls.toggle.addEventListener('click', () => {
+    if (ai.snapshot().flags.switchOn) {
+      ai.stop();
+    } else {
+      applyPreMeetingForm();
+      ai.start();
+    }
+  });
+  for (const [mode, button] of Object.entries(aiEls.modeButtons)) {
+    button.addEventListener('click', () => ai.onButton(mode));
+  }
+  aiEls.settingsBtn.addEventListener('click', () => openSettingsPage());
+  aiEls.degrade.action.addEventListener('click', () => openSettingsPage());
+
+  await loadPrefs();
+  renderTranscript();
+  drawMeter();
+  refreshLanguageStatus();
+  ai.refresh();
+}
+
+// `?theme=` applies on every page. `?demo=` renders the fictional state only (no controller, no
+// storage, no recording, no requests); without it the live page starts as before.
+const demoQuery = parseDemoQuery(globalThis.location?.search ?? '');
+applyDemoTheme(document, demoQuery.theme);
+if (demoQuery.demo) {
+  renderDemoPage(demoQuery.demo, { doc: document, els: aiEls });
+} else {
+  initLive();
+}
