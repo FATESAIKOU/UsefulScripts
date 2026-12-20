@@ -304,7 +304,7 @@
 | `js/ai-scheduler.js` | 管理三種節奏計時與「無新發言不呼叫」游標檢查、暫停／恢復與 single-flight 互斥控制（時間與 timer 由外部注入） | **純函式／依賴注入**，可用假時鐘測跳過與退避邏輯 |
 | `js/ai-client.js` | 依選定方案封裝呼叫：方案 C 透過 `chrome.runtime.sendNativeMessage` 呼叫本機 helper（金鑰邊界見 §1.1–§2，不開回送埠、不發起 `fetch`）；方案 A 以 `fetch` 連供應商付費端點並執行付費模型白名單檢查。統一處理 timeout、`AbortController` 與「正在送出」狀態回呼 | **可注入 mock `sendNativeMessage`／`fetch`** 測逾時、401/409/429 降級與直連白名單檢查 |
 
-- **Native Messaging 契約（方案 C，供 `d2` 與 `c-helper` 並行開發）**：
+- **Native Messaging 契約（方案 C，供 `d2` 以 mock 驗證，並供 `c-helper` 於 #68 結束後實作）**：
   - **Host 名稱**：`com.usefulscripts.chrome_stt_helper`（Native Host manifest 置於 Chrome `NativeMessagingHosts` 目錄，`allowed_origins` 限定 `chrome-extension://<extension-id>/`）。
   - **請求 JSON（擴充 → helper）**：`{ "action": "infer", "requestId": "<uuid>", "role": "fast" | "main"（`role` 對應 Gateway 的分層方式待確認，未驗，見 §1.2），"timeoutMs": 3500 | 13000, "messages": [...] }`（另支援 `{ "action": "ping" }` 健康檢查）。
   - **回應 JSON（helper → 擴充）**：成功回 `{ "ok": true, "requestId": "<uuid>", "data": <structured-json> }`；失敗回 `{ "ok": false, "requestId": "<uuid>", "errorCode": "NO_CANDIDATE" | "UPSTREAM_401" | "UPSTREAM_429" | "UPSTREAM_5XX" | "TIMEOUT" | "INTERNAL_ERROR" }`（絕不回傳上游回應本文、標頭或憑證）。
