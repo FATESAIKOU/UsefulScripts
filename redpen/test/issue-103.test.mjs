@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,10 +53,10 @@ async function session(state) {
   const res = await fetch(`${url.origin}/api/session`, { method: 'POST', headers: { origin: url.origin, 'content-type': 'application/json' }, body: JSON.stringify({ code: new URLSearchParams(url.hash.slice(1)).get('c') }) });
   return { base: url.origin, token: (await res.json()).token };
 }
-async function api(base, token, route, { method = 'GET', body } = {}) {
+async function api(base, token, route, { method = 'GET', body, raw } = {}) {
   const headers = { origin: base, 'x-redpen-token': token };
   if (body !== undefined) headers['content-type'] = 'application/json';
-  const res = await fetch(base + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(base + route, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
   return { status: res.status, text: await res.text() };
 }
 // 草稿的最底層資料夾：<狀態資料夾>/<hash>/<sha>。
@@ -147,5 +147,43 @@ test('#103 (4) C-5 頁面開著時兩下 Ctrl-C 隔 5 毫秒 → 碼 2，不被�
       const { code, signal } = await exitWithin(state.child);
       assert.deepEqual({ code, signal }, { code: 2, signal: null }, `第 ${i + 1} 次：${state.stderr}`);
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// 讀端先關掉 stderr：寫 stderr 會得到 EPIPE，不能因此改掉結束碼。
+test('#103 (5) stderr 讀端關掉後 Ctrl-C 取消 → 碼 2', async () => {
+  const { dir, file, env } = sandbox();
+  const state = start(['--no-open', '--out', path.join(dir, 'out'), file], env);
+  try {
+    await waitFor(state, '#c=');
+    await session(state);
+    state.child.stderr.destroy();
+    state.child.kill('SIGINT');
+    const { code, signal } = await exitWithin(state.child);
+    assert.deepEqual({ code, signal }, { code: 2, signal: null });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#103 (6) stderr 讀端關掉後送出成功 → 碼 0，stdout 與 feedback.json 相同', async () => {
+  const { dir, file, env } = sandbox();
+  const out = path.join(dir, 'out');
+  const state = start(['--no-open', '--out', out, file], env);
+  try {
+    await waitFor(state, '#c=');
+    const { base, token } = await session(state);
+    const doc = JSON.parse((await api(base, token, '/api/doc')).text);
+    const saved = await api(base, token, '/api/draft/0', { method: 'PUT', body: { baseRev: doc.files[0].rev, marks: [mark('送出')] } });
+    assert.equal(saved.status, 200, saved.text);
+    const plan = JSON.parse((await api(base, token, '/api/plan', { method: 'POST', body: { revs: [JSON.parse(saved.text).rev] } })).text);
+    for (const shot of plan.files[0].shots) {
+      const up = await api(base, token, `/api/shot/${plan.planId}/${shot.name}`, { method: 'PUT', raw: png });
+      assert.equal(up.status, 204, up.text);
+    }
+    state.child.stderr.destroy();
+    const sent = await api(base, token, '/api/submit', { method: 'POST', body: { planId: plan.planId } });
+    assert.equal(sent.status, 204, sent.text);
+    const { code, signal } = await exitWithin(state.child);
+    assert.deepEqual({ code, signal }, { code: 0, signal: null });
+    assert.equal(state.stdout, readFileSync(path.join(out, 'feedback.json'), 'utf8'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

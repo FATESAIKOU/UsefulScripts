@@ -148,6 +148,7 @@ async function main() {
     try { if (browser) rmSync(browser.profile, { recursive: true, force: true }); } catch {}
     // 不清的話 --out 會留下 .redpen，下次同一個資料夾會因為非空被拒。已發布的結果 cleanupOutput 不會動。
     try { if (output) cleanupOutput(output); } catch {}
+    // 主流程已經結束（exitCode 已設好）就用它；還在收尾時 teardownCode 才是對的。
     process.exit(process.exitCode ?? teardownCode);
   };
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, signal);
@@ -303,7 +304,9 @@ async function main() {
     if (output) cleanupOutput(output);
   }
 }
+// 讀端先關掉時寫入會發出 EPIPE：不接的話會以碼 1 結束，取消與送出的結束碼都會錯。
 process.stdout.on('error', () => {});
+process.stderr.on('error', () => {});
 process.exitCode = await main();
 // 寫完就直接結束，不讓事件迴圈慢慢排空：排空時收到的訊號進不了處理函式，第二次 Ctrl-C 會以訊號結束（碼不是 2）。
 await Promise.all([process.stdout, process.stderr].map(stream => new Promise(resolve => stream.write('', resolve))));
