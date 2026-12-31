@@ -32,6 +32,14 @@ export function validateMarks(pages, marks) {
   });
 }
 
+// 本體在發布後才解析：發布後一律先回 published，不驗本體（DESIGN 第 6 節）。
+const parseBody = buffer => {
+  try { return JSON.parse(buffer.toString('utf8')); } catch { return bad(); }
+};
+const planIdOf = buffer => {
+  try { return JSON.parse(buffer.toString('utf8'))?.planId; } catch { return undefined; }
+};
+
 function pngDimensions(data) {
   if (data.length < 33 || !data.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) || data.readUInt32BE(8) !== 13 || data.toString('ascii', 12, 16) !== 'IHDR') bad();
   return [data.readUInt32BE(16), data.readUInt32BE(20)];
@@ -45,17 +53,19 @@ export function createResult(files, output, { onPublished = () => {}, onCancel =
   };
   const writable = () => { if (published) conflict('published'); };
   return {
-    draft(index, input) {
+    draft(index, buffer) {
       writable();
       plan = undefined;
       const file = files[index];
+      const input = parseBody(buffer);
       if (!file || !isObject(input) || !Number.isSafeInteger(input.baseRev)) bad();
       const marks = validateMarks(file.pages, input.marks);
       try { return { rev: saveDraft(file.draft, input.baseRev, marks).rev }; }
       catch (error) { if (['taken_over', 'stale_page'].includes(error.code)) conflict(error.code); throw error; }
     },
-    plan(input) {
+    plan(buffer) {
       writable();
+      const input = parseBody(buffer);
       if (!isObject(input) || !Array.isArray(input.revs) || input.revs.length !== files.length || !input.revs.every(Number.isSafeInteger)) bad();
       current();
       if (files.some((f, i) => f.draft.rev !== input.revs[i])) conflict('stale_page');
@@ -78,12 +88,13 @@ export function createResult(files, output, { onPublished = () => {}, onCancel =
       assertOutput(output);
       plan.images.set(name, data);
     },
-    submit(input) {
-      if (!isObject(input) || typeof input.planId !== 'string') bad();
+    submit(buffer) {
       if (published) {
-        if (input.planId === plan?.planId) return;
+        if (plan && planIdOf(buffer) === plan.planId) return;
         conflict('published');
       }
+      const input = parseBody(buffer);
+      if (!isObject(input) || typeof input.planId !== 'string') bad();
       current();
       if (!plan || input.planId !== plan.planId) conflict('stale_plan');
       if (plan.files.some(f => f.shots.some(s => !plan.images.has(s.name)))) conflict('missing_shot');

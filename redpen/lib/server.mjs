@@ -9,6 +9,9 @@ const assets = {
   '/core.js': ['../core/core.js', 'text/javascript; charset=utf-8'],
 };
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const statusCodes = { 400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 413: 'too_large', 500: 'internal' };
+const JSON_LIMIT = 5 * 1024 * 1024;
+const SHOT_LIMIT = 20 * 1024 * 1024;
 const secret = () => randomBytes(32).toString('base64url');
 function equal(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -16,18 +19,18 @@ function equal(a, b) {
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
-async function body(req, limit) {
+async function body(req, limit = Infinity) {
   const chunks = [];
   let length = 0;
   for await (const chunk of req) {
     length += chunk.length;
-    if (length > limit) throw Object.assign(new Error('body too large'), { status: 413 });
+    if (length > limit) throw Object.assign(new Error('本體太大'), { status: 413, code: 'too_large' });
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
 }
 
-/** Serve the UI and delegate API operations to callbacks. */
+/** 只聽本機；路由與身分在這裡，業務邏輯在傳進來的回呼。 */
 export async function createServer(callbacks, { graceMs = 30000 } = {}) {
   let code = secret();
   let token;
@@ -44,7 +47,10 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
     const host = `127.0.0.1:${server.address().port}`;
     const respond = (status, value) => {
       res.statusCode = status;
-      if (value === undefined && status >= 400) value = { error: ({ 400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 413: 'too_large', 500: 'internal' })[status] || 'internal', message: http.STATUS_CODES[status] || 'Error' };
+      if (status === 413) res.setHeader('Connection', 'close');
+      if (value === undefined && status >= 400) {
+        value = { error: statusCodes[status] || 'internal', message: status === 500 ? 'Internal error' : statusCodes[status] };
+      }
       if (value === undefined) return res.end();
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(value));
@@ -65,8 +71,8 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
         }
       }
       if (req.method === 'POST' && url.pathname === '/api/session') {
-        const input = JSON.parse((await body(req, 5 * 1024 * 1024)).toString());
-        if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.code !== 'string') return respond(400);
+        const input = parseJsonObject(await body(req, JSON_LIMIT));
+        if (!input || typeof input.code !== 'string') return respond(400);
         if (!code || !equal(input.code, code)) return respond(403);
         code = null;
         token = secret();
@@ -88,34 +94,35 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
         });
         return;
       }
-      if (req.method === 'GET' && url.pathname === '/api/doc') return respond(200, await callbacks.doc());
+      if (req.method === 'GET' && url.pathname === '/api/doc') return respond(200, callbacks.doc());
       const page = /^\/api\/page\/(\d+)\/(\d+)\/(\d+)$/.exec(url.pathname);
       if (req.method === 'GET' && page) {
-        const result = await callbacks.page(...page.slice(1).map(Number));
+        const result = callbacks.page(...page.slice(1).map(Number));
         if (!result) return respond(404);
-        res.setHeader('Content-Type', result.type || 'image/png');
+        res.setHeader('Content-Type', result.type);
         return res.end(result.data);
       }
       const draft = /^\/api\/draft\/(\d+)$/.exec(url.pathname);
+      if (req.method === 'PUT' && draft) return respond(200, callbacks.draft(Number(draft[1]), await body(req)));
+      if (req.method === 'POST' && url.pathname === '/api/plan') return respond(200, callbacks.plan(await body(req, JSON_LIMIT)));
       const shot = /^\/api\/shot\/([^/]+)\/([^/]+)$/.exec(url.pathname);
       if (req.method === 'PUT' && shot) {
-        await callbacks.shot(shot[1], shot[2], await body(req, 20 * 1024 * 1024));
+        callbacks.shot(shot[1], shot[2], await body(req, SHOT_LIMIT));
         return respond(204);
       }
-      if ((req.method === 'PUT' && draft) || (req.method === 'POST' && ['/api/plan', '/api/submit', '/api/cancel'].includes(url.pathname))) {
-        const input = JSON.parse((await body(req, 5 * 1024 * 1024)).toString());
-        if (draft) return respond(200, await callbacks.draft(Number(draft[1]), input));
-        if (url.pathname === '/api/plan') return respond(200, await callbacks.plan(input));
-        if (url.pathname === '/api/submit') { await callbacks.submit(input); return respond(204); }
-        await callbacks.cancel(input);
+      if (req.method === 'POST' && url.pathname === '/api/submit') {
+        await callbacks.submit(await body(req, JSON_LIMIT));
+        return respond(204);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/cancel') {
+        callbacks.cancel(await body(req, JSON_LIMIT));
         return respond(204);
       }
       return respond(404);
     } catch (error) {
-      if (error instanceof SyntaxError) return respond(400, { error: 'bad_request', message: 'Invalid JSON' });
       const status = error.status || 500;
-      const code = status === 500 ? 'internal' : status === 413 ? 'too_large' : error.code || 'bad_request';
-      return respond(status, { error: code, message: status === 500 ? 'Internal error' : error.message });
+      if (status === 500) return respond(500, { error: 'internal', message: 'Internal error' });
+      return respond(status, { error: error.code || statusCodes[status] || 'bad_request', message: error.message });
     }
   });
   await new Promise((resolve, reject) => {
@@ -126,13 +133,24 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
   return {
     url,
     close: async () => {
-      everAlive = false;
       closing = true;
       clearTimeout(timer);
       for (const stream of streams) stream.destroy();
+      const closed = new Promise(resolve => server.close(() => resolve()));
+      // 送出的 204 要先到畫面；預先開好沒送請求的連線等不到 server.close，這裡強制收掉。
       const force = setTimeout(() => server.closeAllConnections(), 500);
-      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      await closed;
       clearTimeout(force);
     },
   };
+}
+
+// 只有 session 要在這裡解析；其他 JSON 路由由回呼解析，好讓「發布後不驗本體」。
+function parseJsonObject(buffer) {
+  try {
+    const value = JSON.parse(buffer.toString('utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
