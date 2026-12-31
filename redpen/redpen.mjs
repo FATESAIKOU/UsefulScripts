@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { rmSync, statSync } from 'node:fs';
+import { realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hold } from './lib/hold.mjs';
 import { launch } from './lib/chrome.mjs';
 import { renderImage, renderShots } from './lib/render/image.mjs';
@@ -12,17 +13,37 @@ import { reserveOutput, cleanupOutput, snapshot, openDraft, takeoverDraft, clean
 import { rebind } from './core/core.js';
 import { escapeControls } from './lib/safe.mjs';
 import { parseReply, readReply } from './lib/reply.mjs';
+import { runSkill } from './lib/skill.mjs';
 
+const VERSION = '0.1.0';
 const usage = '用法: redpen [--no-open] [--out <資料夾>] [--] <圖片...>';
 const renderUsage = '用法: redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片...>';
+const skillUsage = '用法: redpen skill install | remove | status';
+const skillActions = ['install', 'remove', 'status'];
+const help = [
+  '用法:',
+  '  redpen [--no-open] [--out <資料夾>] [--] <檔案> [<檔案> …]',
+  '  redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片> [<圖片> …]',
+  '  redpen skill install | remove | status',
+  '  redpen --help | --version',
+  '',
+  'skill 把使用說明裝成 Claude Code、Codex、Antigravity 的 skill（寫家目錄）。',
+  '  install 建立缺的資料夾（權限 0700），每建一個就印一行「已建立資料夾」。',
+].join('\n');
+// 這台的 redpen.mjs 與旁邊的 AI-USAGE.md；安裝時代入指令路徑。
+const redpenPath = realpathSync(fileURLToPath(import.meta.url));
+const usagePath = path.join(path.dirname(redpenPath), 'AI-USAGE.md');
 const supported = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.gif', 'image/gif']]);
 // render 用自己的清單：圈選之後會加入的檔型不會自動跟著開放。
 const renderImages = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.gif', 'image/gif']]);
 
 function parse(args) {
-  if (args.length === 1 && args[0] === '--help') return { text: usage };
-  if (args.length === 1 && args[0] === '--version') return { text: 'redpen 0.1.0' };
-  if (args[0] === 'skill') throw new Error('skill 子指令尚未支援');
+  if (args.length === 1 && args[0] === '--help') return { text: help };
+  if (args.length === 1 && args[0] === '--version') return { text: `redpen ${VERSION}` };
+  if (args[0] === 'skill') {
+    if (args.length !== 2 || !skillActions.includes(args[1])) throw new Error(skillUsage);
+    return { skill: args[1] };
+  }
   if (args[0] === 'render') return parseRender(args.slice(1));
   const inputs = [];
   let noOpen = false;
@@ -88,6 +109,14 @@ async function main() {
   try { options = parse(process.argv.slice(2)); }
   catch (error) { console.error(`redpen: ${escapeControls(error.message)}`); return 1; }
   if (options.text) { console.log(options.text); return 0; }
+  // skill 只讀寫家目錄的 skill 位置：不開埠、不啟動 Chrome、不建輸出資料夾。
+  if (options.skill) {
+    let outcome;
+    try { outcome = await runSkill(options.skill, { redpenPath, usagePath, version: VERSION, env: process.env }); }
+    catch (error) { console.error(`redpen: ${escapeControls(error.message)}`); return 1; }
+    for (const { path: file, message } of outcome.results) console.log(`${escapeControls(file)}: ${message}`);
+    return outcome.code;
+  }
   // 回覆要在裝訊號處理之前讀完：讀 stdin 時 Ctrl-C 不能卡住。
   let reply;
   if (options.render) {

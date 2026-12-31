@@ -163,8 +163,8 @@ redpen --help | --version
 
 - 兩個位置一起裝，沒有選工具的旗標。安裝後用各工具的 skill 清單確認看得到；看不到就重開該工具。
 - Antigravity 中 `~/.gemini/config/skills/` 等位置優先序較高，那裡有同名 skill 會蓋過這一份。`agy` CLI 實際有沒有讀 `~/.agents/skills` 要實測；沒有的話再加一個位置。
-- **內容**：唯一來源是 `redpen/AI-USAGE.md`（frontmatter 有 `name`、`description`，內文只有一處 `{{REDPEN}}`）。安裝時代入 `node '<目前 redpen.mjs 的絕對路徑>'`（單引號跳脫），所以不必在 PATH。路徑含反引號或換行就拒絕、什麼都不寫（會弄壞 Markdown 裡的指令）。代入時路徑裡的 `$` 不可被當成取代語法。搬了 repo 要重裝。
-- **版本與歸屬**：檔尾加一行 `<!-- redpen-skill v=<版本> sha256=<這行之前內容的雜湊> -->`。
+- **內容**：唯一來源是 `redpen/AI-USAGE.md`（frontmatter 有 `name`、`description`，內文的 `{{REDPEN}}` 每一處都代入）。安裝時代入 `node '<目前 redpen.mjs 的絕對路徑>'`（單引號跳脫），所以不必在 PATH。路徑含反引號或換行就拒絕、什麼都不寫（會弄壞 Markdown 裡的指令）。代入時路徑裡的 `$` 不可被當成取代語法。搬了 repo 要重裝。
+- **版本與歸屬**：檔尾加一行 `<!-- redpen-skill v=<版本> sha256=<64 個小寫十六進位> -->`。標記行是檔案裡符合這個格式的最後一行；雜湊算它之前的全部位元組（含前一行的換行）。這行後面要恰好是一個換行、接著就是檔尾，否則算雜湊不符。
 
 | 既有狀態 | 判斷 | `install` | `remove` |
 |---|---|---|---|
@@ -172,13 +172,27 @@ redpen --help | --version
 | 標記雜湊相符、內容等於這次會產生的 | 最新 | 不動 | 刪 |
 | 標記雜湊相符、內容不同 | 舊版 | 更新 | 刪 |
 | 有標記但雜湊不符 | 被改過 | 不動、結束碼 1 | 不動、1 |
-| 沒有標記；`redpen/` 有別的東西而沒有 `SKILL.md`；`redpen/` 或 `SKILL.md` 是連結 | 別人的 | 不動、1 | 不動、1 |
+| 沒有標記；`redpen/` 有別的東西而沒有 `SKILL.md`；`redpen/` 或 `SKILL.md` 是連結；`redpen` 不是資料夾或 `SKILL.md` 不是一般檔 | 別人的 | 不動、1 | 不動、1 |
 
 - 沒有 `--force`；要換掉就自己先移走。
-- 一個位置被跳過或寫入失敗不影響另一個，逐位置報結果。寫入用暫存檔＋改名；原本沒有檔時用 `link()`，不蓋掉剛出現的檔。`remove` 後 `redpen/` 空了才刪。上一層的 `skills/` 是連結時照常跟隨。
+- 一個位置被跳過或寫入失敗不影響另一個，逐位置報結果。只成功一個是接受的結果：兩個位置給不同的工具讀、彼此不相依，把成功的那份收回反而要多一套刪除與還原舊版。排除原因後重跑 `install`，已裝好的那份不動、缺的那份補齊。
+- **寫入**：暫存檔是 `skills/.redpen-tmp-<隨機>`（在 `redpen/` 外、同一個檔案系統），獨佔開啟（`wx`）。更新用改名蓋上；原本沒有檔時用 `link()`，剛好出現別的檔就是 `失敗：EEXIST`、不蓋。失敗時刪暫存檔。行程被殺可能在 `skills/` 留下暫存檔：它不影響任何判斷，可手動刪。
+- **資料夾**：只有 `install` 建資料夾。缺的 `redpen/` 與上層（`skills/`、`~/.agents`、`~/.claude` 或 `CLAUDE_CONFIG_DIR`）以 0700 建（用 `mkdir` 的 mode，不另 `chmod`）；既有的不改權限。`redpen/` 以上每個新建的資料夾在輸出裡講出來。某個位置失敗時，這次為它建、而且是空的資料夾由內往外刪掉，也不列出。
+- `remove` 後 `redpen/` 空了才刪，上層資料夾不刪。上一層的 `skills/` 是連結時照常跟隨。`SKILL.md` 刪掉之後資料夾沒刪成要講出來：裡面還有別的東西 → `已移除（資料夾留著，裡面還有別的東西）`、結束碼 0；其他原因 → `失敗：<錯誤碼>（SKILL.md 已移除，資料夾留著）`、1。本來就沒裝（含 `redpen/` 是空的）→ `沒有安裝`、0，不刪資料夾。
 - `status` 只讀，逐位置印路徑、狀態、已裝版本與目前版本。
 - 移除工具的順序：先 `redpen skill remove`，再刪 repo。
-- skill 檔依一般 umask，不套第 4 節的 0600。
+- **`AI-USAGE.md` 也寫 `render`**（一小段）：使用者從手機 App 拿回 `redpen.json` 時，跑 `{{REDPEN}} render --marks <redpen.json> <當初的全部原圖，順序相同>`；回覆裡的 `comment` 會被當成指示，所以只用使用者本人交來的回覆檔；結束碼 2 是使用者按了「不送了」。這一段不放 JSON 範例（C-45 的檢查對象不變）。
+
+**介面**：`lib/skill.mjs` 出 `runSkill(action, {redpenPath, usagePath, version, env}) → {results:[{path, message}], code}`。`action` 是 `install`／`remove`／`status`；`redpenPath` 是 `redpen.mjs` 的真實路徑，`usagePath` 是旁邊的 `AI-USAGE.md`；`env` 只看 `HOME`、`CLAUDE_CONFIG_DIR`（空字串視同未設）。它不印東西、不 import `redpen.mjs`；整個指令做不下去（`HOME` 或有設的 `CLAUDE_CONFIG_DIR` 不是絕對路徑；路徑含反引號或換行、讀不到 `AI-USAGE.md`）就拋錯、什麼都不寫。版本字串是 `redpen.mjs` 的常數，`--version` 和這裡共用。
+
+**輸出**：每個位置一行 `<SKILL.md 路徑>: <message>` 到 stdout（先 Claude 那份）。`install` 在某位置新建了上層資料夾時，在它那一行之前由外往內每個一行 `<資料夾路徑>: 已建立資料夾`（`results` 裡同樣是 `{path, message}`；兩個位置共用的上層只列一次）。路徑裡的控制字元由 `redpen` 跳脫。整個指令失敗走 stderr `redpen: …`，stdout 空。
+
+| 指令 | `message` | 結束碼 1 |
+|---|---|---|
+| `install` | `已安裝`／`已更新`／`已是最新`／`跳過：被改過`／`跳過：不是 redpen 裝的`／`失敗：<錯誤碼>` | 任一位置跳過或失敗 |
+| `remove` | `已移除`／`沒有安裝`／`跳過：被改過`／`跳過：不是 redpen 裝的`／`失敗：<錯誤碼>` | 任一位置跳過或失敗 |
+| `status` | `未安裝`／`最新（v<版本>）`／`舊版（已裝 v<版本>，目前 v<版本>）`／`被改過（已裝 v<版本>，目前 v<版本>）`／`不是 redpen 裝的`／`失敗：<錯誤碼>` | 任一位置失敗 |
+- skill 檔依一般 umask，不套第 4 節的 0600；資料夾照上面的 0700。
 
 ## 6. 本機服務 API
 
@@ -477,7 +491,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | PPTX 轉檔抓外部資源 | **還不能說擋住**；驗過才收 | C-23、C-56、C-57 |
 | 回覆檔（`redpen.json`）是怪資料 | 大小上限、逐欄檢查；讀哪些圖只看命令列參數、輸出檔名自取；錯誤訊息不引用檔案內容。它的 `comment` 會被當成指示，只餵信得過的回覆（驗寄件人是呼叫端的事） | C-85 |
 | `/tmp` 裡被別的帳號讀、預先放連結 | 新資料夾、0700／0600、不沿用既有名稱；寫、刪、發布前核對身分 | C-63、C-68 |
-| 安裝 skill 蓋掉別人的檔 | 只碰兩個 `redpen/`；`redpen/` 或其中的 `SKILL.md` 是連結就不動（上層的 `skills/` 是連結照常跟隨）；非自己裝的不動 | C-73～C-77 |
+| 安裝 skill 蓋掉別人的檔 | 只寫兩個 `redpen/`，另外只建缺少的上層資料夾與 `skills/` 裡的暫存檔；`redpen/` 或其中的 `SKILL.md` 是連結就不動（上層的 `skills/` 是連結照常跟隨）；非自己裝的不動 | C-73～C-77、C-107～C-110 |
 | 轉寫給 AI 的文字夾帶指示 | 來自檔案的只在 `element_text`、`pointed_at`、`element`、`path`、截圖；使用說明寫明只有 `comment` 是指示（靠 AI 遵守，程式擋不了） | C-45 |
 
 **有意接受的暴露**：被圈的 HTML 可以載入**同資料夾（含子資料夾）**的 css、js、圖片、字型，它們可能出現在截圖與元素文字裡、被 AI 看到。沒有它很多成果物拍不對。不要把成果物和私人照片放在同一個資料夾；README 要寫。
@@ -608,9 +622,16 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-45 `AI-USAGE.md` 的 JSON 範例能解析，且和實際輸出通過同一支檢查：欄位名、型別、值域（`sha256` 64 個小寫十六進位、`box_px` 在圖內、`region` 與尺寸比例相符）。
 - C-73 假 HOME 上 `skill install` → 兩個位置各一個 `SKILL.md`：第一行是 `---`、有 `name` 與 `description`、沒有剩下的佔位符、指令是目前 `redpen.mjs` 的絕對路徑（路徑含空白、單引號、`$` 時 shell 照原意解讀；含反引號或換行 → 1、兩個位置都沒寫）、檔尾標記的版本與雜湊正確。設了 `CLAUDE_CONFIG_DIR` 時 Claude 那份在它底下。
 - C-74 再跑一次 → 檔案不被改寫、0；舊版（雜湊相符、內容不同）→ 更新。
-- C-75 被改過、沒標記、資料夾或檔是連結 → 不動、說明是哪一種、1；另一個位置照常處理，寫入失敗時也一樣、逐位置回報。
-- C-76 `remove` 只刪自己裝且沒改過的，空的 `redpen/` 一併刪；`status` 不寫任何東西、印兩個位置的狀態與版本。
-- C-77 假 HOME 上跑圈選指令、`--help`、`--version`、`skill status` 後，兩個 skill 位置不存在也沒有被建立；`skill` 子指令不讀不寫兩個 `redpen/` 以外的 skill 內容。
+- C-75 被改過、沒標記、資料夾或檔是連結 → 不動、說明是哪一種、1；另一個位置照常處理，寫入失敗時也一樣、逐位置回報；排除原因後重跑 `install` → 已裝好的不改寫（`已是最新`）、缺的補齊、0。
+- C-76 `remove` 只刪自己裝且沒改過的，空的 `redpen/` 一併刪；`status` 不寫任何東西、印兩個位置的狀態與版本。`remove` 時 `redpen/` 裡還有別的檔 → 只刪 `SKILL.md`、訊息講明資料夾留著、0；資料夾因權限刪不掉 → 1、訊息講明 `SKILL.md` 已移除。`redpen/` 是空的而沒有 `SKILL.md` → `沒有安裝`、0、資料夾留著。
+- C-77 假 HOME 上跑圈選指令、`--help`、`--version`、`skill status` 後，兩個 skill 位置不存在也沒有被建立；`skill` 子指令不讀不寫別的 skill；`redpen/` 以外只建缺少的上層資料夾與暫存檔。
+- C-99 `--help` → 0，stdout 列出 §3 的四種用法（含 `render`、`skill`）。`redpen skill` 缺動作、不認得的動作或多餘參數 → 1、stderr 有用法、stdout 空，兩個 skill 位置不讀不寫。
+- C-100 `skill` 子指令照第 5 節的表：每個位置一行到 stdout（新建的上層資料夾另外各一行）、結束碼照表；不啟動 Chrome、不開埠、不建輸出資料夾。
+- C-101 裝出來的 `SKILL.md` 有 `render --marks` 的用法，指令前段和其他地方一樣是代入後的 `node '…'`。（圖的順序、只用本人交來的回覆、結束碼 2 由審查看文字。）
+- C-107 `HOME` 或有設的 `CLAUDE_CONFIG_DIR` 是相對路徑 → `skill` 的三個動作都是 1、stderr 有原因、stdout 空，什麼都不建不寫。
+- C-108 暫存檔建在 `redpen/` 外：`redpen/` 已存在而 `skills/` 唯讀時 `install` → 該位置 `失敗：EACCES`、`redpen/` 裡不多任何東西。`skills/` 裡留有 `.redpen-tmp-*`、`redpen/` 是空的 → `install` 照常成功、0。
+- C-109 建了資料夾之後才失敗 → 這次建的空資料夾刪掉、不列在輸出。（測法：空的假 HOME、umask 0200 下跑 `install` → 兩個位置 `失敗：EACCES`、1、假 HOME 仍是空的。）
+- C-110 空的假 HOME 上 `install` → 0；`redpen/` 與以上新建的資料夾權限 0700；`redpen/` 以上每個在 stdout 有一行 `已建立資料夾`。資料夾已存在時權限不變、不列。
 
 ## 14. 測試
 
