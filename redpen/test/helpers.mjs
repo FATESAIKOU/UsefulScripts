@@ -1,11 +1,20 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REDPEN = fileURLToPath(new URL('../redpen.mjs', import.meta.url));
+const FAKE = fileURLToPath(new URL('./fake-chrome.mjs', import.meta.url));
+
+/** 假 Chrome：包一層 shell，讓 CHROME 指向它（不開真瀏覽器，不需要 flock）。 */
+export async function fakeChrome(dir) {
+  const wrapper = path.join(dir, 'chrome');
+  await writeFile(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
+  await chmod(wrapper, 0o755);
+  return wrapper;
+}
 
 // 1×1 的 PNG；測試用的假內容。
 export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=', 'base64');
@@ -35,8 +44,8 @@ export function request(port, method, route, { headers = {}, body } = {}) {
  * 起真的 redpen.mjs（--no-open、--out 指到暫存資料夾、假的草稿資料夾）。
  * files: [[檔名, 內容]]；回傳路徑與 stderr 等待器，close() 收掉行程與暫存。
  */
-export async function startRedpen(files, { env = {} } = {}) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'redpen-api-'));
+export async function startRedpen(files, { env = {}, dir: given } = {}) {
+  const dir = given ?? await mkdtemp(path.join(tmpdir(), 'redpen-api-'));
   const inputs = [];
   for (const [name, data] of files) {
     const file = path.join(dir, name);

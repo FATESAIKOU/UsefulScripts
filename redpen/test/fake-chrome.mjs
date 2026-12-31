@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 
 if (process.env.FAKE_PID_FILE) fs.writeFileSync(process.env.FAKE_PID_FILE, String(process.pid));
+if (process.env.FAKE_ARGV_FILE) fs.writeFileSync(process.env.FAKE_ARGV_FILE, JSON.stringify(process.argv.slice(2)));
 if (process.env.FAKE_HOLD_FILE) {
   const grandchild = spawn('sleep', ['600'], { stdio: ['ignore', 'ignore', 'inherit'] });
   fs.writeFileSync(process.env.FAKE_HOLD_FILE, String(grandchild.pid));
@@ -30,7 +31,12 @@ input.on('data', chunk => {
         // 模擬 Ctrl-C：整個行程群組收到訊號，Chrome 也一起死（錯誤可能比訊號先到）。
         if (process.env.FAKE_SIGINT_PARENT) { process.kill(process.ppid, 'SIGINT'); process.exit(1); }
         reply(message.id, { result: { value: { width: 1, height: 1 } } }); break;
-      case 'Browser.close': send({ id: message.id, result: {} }); process.exit(0);
+      case 'Browser.close':
+        // 不理會關閉要求：要靠 redpen 強制結束。
+        if (process.env.FAKE_IGNORE_CLOSE) break;
+        // 模擬收尾關瀏覽器的時候，使用者按了 Ctrl-C。
+        if (process.env.FAKE_SIGINT_ON_CLOSE) process.kill(process.ppid, 'SIGINT');
+        send({ id: message.id, result: {} }); process.exit(0);
       default: reply(message.id, {});
     }
   }

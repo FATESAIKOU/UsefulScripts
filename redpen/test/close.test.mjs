@@ -156,3 +156,61 @@ test('收尾中收到第二次訊號：結束碼不變、--out 沒有 .redpen、
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// 暫時設定環境變數，跑完還原。
+async function withEnv(vars, fn) {
+  const saved = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  try { return await fn(); }
+  finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+}
+
+test('C-8 關閉後 Chrome 暫存設定檔已刪', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-profile-'));
+  try {
+    await withEnv({ CHROME: fakeChrome(dir) }, async () => {
+      const browser = await launch();
+      assert.equal(existsSync(browser.profile), true, '啟動後設定檔應該存在');
+      await browser.close();
+      assert.equal(existsSync(browser.profile), false, '關閉後設定檔要刪掉');
+    });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('C-27 Chrome 啟動旗標含封網 proxy 與 WebRTC 限制', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-flags-'));
+  const argvFile = path.join(dir, 'argv.json');
+  try {
+    await withEnv({ CHROME: fakeChrome(dir), FAKE_ARGV_FILE: argvFile }, async () => {
+      const browser = await launch();
+      await browser.close();
+    });
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
+    assert.ok(argv.includes('--proxy-server=http://127.0.0.1:1'), argv.join(' '));
+    assert.ok(argv.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'), argv.join(' '));
+    assert.ok(argv.includes('--webrtc-ip-handling-policy=disable_non_proxied_udp'), argv.join(' '));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('C-8 Chrome 不理會關閉要求時，close 會強制結束它', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-stubborn-'));
+  const pidFile = path.join(dir, 'chrome.pid');
+  let pid;
+  try {
+    await withEnv({ CHROME: fakeChrome(dir), FAKE_IGNORE_CLOSE: '1', FAKE_PID_FILE: pidFile }, async () => {
+      const browser = await launch();
+      pid = Number(readFileSync(pidFile, 'utf8'));
+      assert.equal(alive(pid), true, '啟動後假 Chrome 應該在跑');
+      await browser.close();
+      assert.equal(browser.proc.signalCode, 'SIGKILL', '應該被強制結束');
+      assert.equal(alive(pid), false, '強制結束後不該還活著');
+    });
+  } finally {
+    if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
