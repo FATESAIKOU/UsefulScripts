@@ -156,8 +156,9 @@ test('C-83 同一組圖、同一批意見：render 與圈選送出的 feedback.j
       const up = await api(`/api/shot/${plan.planId}/${shot.name}`, { method: 'PUT', token, raw: png(shot.width, shot.height) });
       assert.equal(up.status, 204, up.text);
     }
+    const circleExit = once(circle, 'exit');   // 先掛監聽：送件後行程會結束，之後才掛會漏事件
     assert.equal((await api('/api/submit', { method: 'POST', token, body: { planId: plan.planId } })).status, 204);
-    const [circleCode] = await once(circle, 'exit');
+    const [circleCode] = await circleExit;
     assert.equal(circleCode, 0, cStderr);
 
     const reply = replyFor([{ i: 1, sha256: sha256(readFileSync(a)), width: 100, height: 100, marks: [mark(box)] }], 2);

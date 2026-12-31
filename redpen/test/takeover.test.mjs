@@ -71,8 +71,9 @@ test('C-94 素材改到頁面變矮後再開：意見全部帶回、文字一字
       const up = await fetch(`${second.base}/api/shot/${plan.planId}/${shot.name}`, { method: 'PUT', headers: { origin: second.base, 'x-redpen-token': second.token }, body: pngOf(shot.width, shot.height) });
       assert.equal(up.status, 204, await up.text());
     }
+    const exited = once(second.child, 'exit');   // 先掛監聽：送件後行程會結束，之後才掛會漏事件
     assert.equal((await api(second, '/api/submit', { method: 'POST', body: { planId: plan.planId } })).status, 204);
-    const [code] = await once(second.child, 'exit');
+    const [code] = await exited;
     assert.equal(code, 0, second.stderr);
     const feedback = JSON.parse(second.stdout);
     assert.ok(feedback.files[0].warnings.includes('marks_moved'), JSON.stringify(feedback.files[0].warnings));

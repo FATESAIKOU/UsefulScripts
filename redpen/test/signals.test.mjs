@@ -41,6 +41,8 @@ async function waitFor(state, text) {
 }
 // 等行程結束；超過期限就失敗（失敗才會用到期限，成功時不等）。
 async function exitWithin(child, ms = 15000) {
+  // 已經結束（事件可能在送訊號之後、掛監聽之前就發過了）：直接用行程的結束碼，不等事件
+  if (child.exitCode !== null || child.signalCode !== null) return { code: child.exitCode, signal: child.signalCode };
   let timer;
   const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`還沒結束（${ms} ms）`)), ms); });
   try {

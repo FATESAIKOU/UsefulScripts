@@ -490,6 +490,8 @@ t('C-59 點清單跳到該頁並閃一下', async () => {
     await s.page.waitFor("document.querySelector('#title').textContent.includes('23')");
     await s.page.evaluate("document.querySelector('#next').click()");
     await s.page.waitFor("document.querySelector('#page-number').textContent === '24 / 24'");
+    // 基準要在第 24 頁畫好之後才讀（還沒畫好時畫布是空的）
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn === '22/1'");
     const base = await s.page.pixel(50, 50);
     await s.page.evaluate("document.querySelector('#previous').click()");
     await s.page.waitFor("document.querySelector('#page-number').textContent === '23 / 24'");

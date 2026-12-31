@@ -223,7 +223,9 @@ function drawThumb(thumb, f, p) {
       try { c.drawImage(image, 0, tile.y * scaleDown, thumb.width, tile.height * scaleDown); } finally { image.close(); }
     }
     thumb.dataset.done = done;
-  })().catch(() => {});
+  })().catch(() => {
+    delete thumb.dataset.busy;   // 失敗：下次重建清單會再試
+  });
 }
 
 // ---- 畫面 ----
@@ -253,9 +255,6 @@ function scheduleDraw() {
     drawTiles();
   });
 }
-function paint() {
-  scheduleDraw();
-}
 
 // 每一塊一張畫布，上下相接；每張寬＝頁寬×s、高＝該塊高×s（DESIGN 第 8 節）。第一張保留 id canvas。
 let shownTiles = [];
@@ -277,6 +276,8 @@ function drawCanvas(c, tile, image, shot, numbered) {
     c.height = tile.height;
   }
   ctx = c.getContext('2d');
+  // 尺寸沒變時 width 不會清空：透明處要自己清，否則會疊出上一次畫的像素（拖框、閃爍的殘影也一樣）
+  ctx.clearRect(0, 0, c.width, c.height);
   ctx.save();
   ctx.translate(0, -tile.y);
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
@@ -309,7 +310,8 @@ function drawTiles() {
   const numbered = numberMarks(f.marks.filter(m => !m.sent));
   const ns = numbered.filter(m => m.page === pageIndex + 1).map(m => m.n);
   const shot = { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns };
-  // 版面先行：只由分塊資料與 s 決定，不等圖
+  // 警告列先顯示（它的高度影響 Hv）；版面先行：只由分塊資料與 s 決定，不等圖
+  renderWarnings(f.warnings || []);
   scale = scaleFor(pg);
   while (tileCanvases.length < tiles.length) tileCanvases.push(addTileCanvas());
   for (const extra of tileCanvases.splice(tiles.length)) extra.remove();
@@ -319,7 +321,6 @@ function drawTiles() {
     tileCanvases[i].style.width = `${pg.width * scale}px`;
     tileCanvases[i].style.height = `${tile.height * scale}px`;
   });
-  renderWarnings(f.warnings || []);
   // 捲到位在保留範圍之前（畫布尺寸已定，位置不會再動）
   if (pendingJump) {
     const box = pendingJump;
@@ -347,6 +348,11 @@ function drawTiles() {
     if (!image) {
       ready = false;
       delete c.dataset.drawn;
+      // 還沒載好：畫布點陣歸零，不留上一頁的內容（DESIGN：換頁時畫布不留上一頁的內容）
+      if (c.width) {
+        c.width = 0;
+        c.height = 0;
+      }
       tileImage(fileIndex, pageIndex, i).then(scheduleDraw, () => {
         notice = '圖片載入失敗';
         refresh();
@@ -488,6 +494,7 @@ function noteRow(mark, i, number) {
     if (!closeEditor(true)) return;
     const m = current().marks[i];
     navigate(fileIndex, m.page - 1);
+    if (m.box) pendingJump = m.box;   // 捲到框，小框開在框旁（畫好之後才捲，同清單的跳轉）
     openEditor(m, i, m.comment);
   }, 'say');
   row.append(dot, where, del, say);
@@ -513,13 +520,14 @@ function render() {
   $('restored').hidden = !f.restored;
   $('files').replaceChildren(...files.map(fileButton));
   $('files').children[fileIndex].scrollIntoView({ block: 'nearest' });
-  $('pages').replaceChildren(...f.pages.map((_, i) => pageButton(i)));
+  // 只有一頁的檔不建頁籤縮圖（不另外抓圖，DESIGN C-124）
+  $('pages').replaceChildren(...(f.pages.length > 1 ? f.pages.map((_, i) => pageButton(i)) : []));
   $('pages').hidden = f.pages.length < 2;
   const numbers = new Map();
   f.marks.forEach((mark, i) => { if (!mark.sent) numbers.set(i, numbers.size + 1); });
   $('list').replaceChildren(...f.marks.map((mark, i) => noteRow(mark, i, numbers.get(i))));
   refresh();
-  paint();
+  scheduleDraw();
 }
 
 // ---- 小框 ----
@@ -642,8 +650,8 @@ function jumpTo(i) {
   if (!mark.box) return;
   flash = mark.box;
   pendingJump = mark.box;   // 畫完之後才捲（跨頁時畫布還沒建好）
-  paint();
-  setTimeout(() => { flash = null; paint(); }, 700);
+  scheduleDraw();
+  setTimeout(() => { flash = null; scheduleDraw(); }, 700);
 }
 
 // 撤銷只限這次新加、還在這個檔裡的意見（送過或接回的不動）
@@ -916,7 +924,7 @@ addEventListener('beforeunload', e => {
 });
 addEventListener('pagehide', () => { alive?.abort(); alive = null; });
 addEventListener('pageshow', e => { if (e.persisted) connectAlive(); });
-addEventListener('resize', () => paint());
+addEventListener('resize', () => scheduleDraw());
 stage.addEventListener('scroll', scheduleDraw);
 
 // 接回的意見裡有送出過的：停在最後一個有意見的頁的下一頁（已是最後一頁就停在它）；否則第一頁
