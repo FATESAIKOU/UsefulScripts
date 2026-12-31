@@ -18,18 +18,18 @@ after(() => browser?.close());
 
 const RED = [217, 53, 31];
 
-// 起真的服務，等它印出網址
-async function startRedpen(count) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'redpen-e2e-'));
+// 起真的服務，等它印出網址。dir 可以給，同一個 dir 再開就會接回草稿。
+async function startRedpen(count, { dir, out, env = {} } = {}) {
+  dir ??= await mkdtemp(path.join(tmpdir(), 'redpen-e2e-'));
   const files = [];
   for (let i = 1; i <= count; i++) {
     const file = path.join(dir, `slide-${String(i).padStart(2, '0')}.png`);
-    await writeFile(file, grayPng(100, 100, 200));
+    if (!existsSync(file)) await writeFile(file, grayPng(100, 100, 200));
     files.push(file);
   }
-  const out = path.join(dir, 'out');
+  out ??= path.join(dir, 'out');
   const child = spawn(process.execPath, [entry, '--no-open', '--out', out, ...files], {
-    env: { ...process.env, REDPEN_STATE_DIR: path.join(dir, 'state') }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, REDPEN_STATE_DIR: path.join(dir, 'state'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
   let stderr = '';
@@ -48,11 +48,15 @@ async function startRedpen(count) {
     child.once('close', () => { clearTimeout(timer); reject(new Error(`服務提前結束：${stderr}`)); });
   });
   return {
-    url, out, exited, child,
+    url, out, dir, exited, child,
     stdout: () => stdout,
+    stderr: () => stderr,
     async stop() {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
       await exited;
+    },
+    async cleanup() {
+      await this.stop();
       await rm(dir, { recursive: true, force: true });
     },
   };
@@ -64,6 +68,50 @@ async function openUi(url) {
   return page;
 }
 
+// 用真的滑鼠點元素中心（不呼叫頁面的函式）。
+async function clickEl(page, selector) {
+  const [x, y] = await page.evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) throw new Error('找不到 ' + ${JSON.stringify(selector)});
+    const r = el.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })()`);
+  await page.mouse('mouseMoved', x, y, 0);
+  await page.mouse('mousePressed', x, y);
+  await page.mouse('mouseReleased', x, y);
+}
+
+// 在 scope 裡找文字完全相同的按鈕，用真的滑鼠點它。
+async function clickText(page, scope, text) {
+  const point = await page.evaluate(`(() => {
+    const el = [...document.querySelectorAll(${JSON.stringify(scope)})].find(e => e.textContent.trim() === ${JSON.stringify(text)});
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })()`);
+  assert.ok(point, `找不到 ${scope} 裡的「${text}」`);
+  await page.mouse('mouseMoved', point[0], point[1], 0);
+  await page.mouse('mousePressed', point[0], point[1]);
+  await page.mouse('mouseReleased', point[0], point[1]);
+}
+
+// 送出的新流程：按「送出」→ 確認框裡再按「送出」。
+async function sendAll(page) {
+  await clickEl(page, '#send');
+  await page.waitFor("document.querySelector('[role=dialog]') !== null");
+  await clickText(page, '[role=dialog] button', '送出');
+  await page.waitFor("document.querySelector('#status').textContent.includes('已送出')", 30000);
+}
+
+async function typeComment(page, text) {
+  await page.press('Enter');
+  await page.type(text);
+  await page.press('Enter');
+  await page.waitFor(`document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes(${JSON.stringify(text)})`);
+}
+
+const readPngSize = buffer => [buffer.readUInt32BE(16), buffer.readUInt32BE(20)];
+
 test('C-40 真服務截圖：框四邊是紅色，編號圓點在框角', { skip: unavailable }, async () => {
   const red = await startRedpen(1);
   const page = await openUi(red.url);
@@ -73,8 +121,7 @@ test('C-40 真服務截圖：框四邊是紅色，編號圓點在框角', { skip
     await page.type('圈選');
     await page.press('Enter');
     await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('圈選')");
-    await page.press('Enter', { modifiers: 2 });
-    await page.waitFor("document.querySelector('#status').textContent.includes('已送出')");
+    await sendAll(page);
     assert.equal((await red.exited).code, 0);
     const result = JSON.parse(red.stdout());
     const comment = result.files[0].comments[0];
@@ -102,19 +149,22 @@ test('C-40 真服務截圖：框四邊是紅色，編號圓點在框角', { skip
     assert.equal(dot.dot, true);
   } finally {
     await page.close();
-    await red.stop();
+    await red.cleanup();
   }
 });
 
 test('C-51 真服務：存檔被延後時，送出仍含全部意見', { skip: unavailable }, async () => {
   const red = await startRedpen(1);
   const page = await openUi(red.url);
+  // 第一則存檔先停住；放行之後到的暫停請求立刻放行
   const held = [];
+  let releasing = false;
   let firstPause;
   const pausedOnce = new Promise(resolve => { firstPause = resolve; });
   const off = browser.on(event => {
     if (event.sessionId !== page.sessionId || event.method !== 'Fetch.requestPaused') return;
-    held.push(event.params.requestId);
+    if (releasing) page.send('Fetch.continueRequest', { requestId: event.params.requestId });
+    else held.push(event.params.requestId);
     firstPause();
   });
   try {
@@ -125,39 +175,138 @@ test('C-51 真服務：存檔被延後時，送出仍含全部意見', { skip: u
     await pausedOnce;
     await page.press('Enter');
     await page.type('第二則');
-    await page.press('Enter', { modifiers: 2 });
+    await clickEl(page, '#send');
+    await page.waitFor("document.querySelector('[role=dialog]') !== null");
+    await clickText(page, '[role=dialog] button', '送出');
     assert.equal(await page.evaluate("document.querySelector('#status').textContent.includes('已送出')"), false);
+    releasing = true;
     for (const requestId of held.splice(0)) await page.send('Fetch.continueRequest', { requestId });
-    await page.waitFor("document.querySelector('#status').textContent.includes('已送出')");
+    await page.waitFor("document.querySelector('#status').textContent.includes('已送出')", 30000);
     await page.send('Fetch.disable');
     assert.equal((await red.exited).code, 0);
     assert.deepEqual(JSON.parse(red.stdout()).files[0].comments.map(c => c.comment), ['第一則', '第二則']);
   } finally {
     off();
     await page.close();
-    await red.stop();
+    await red.cleanup();
   }
 });
 
-test('C-51 真服務：23 張圖各一則，走一遍後送出', { skip: unavailable }, async () => {
+test('23 張圖：圈第 1、12、23 張、送出，JSON 與三張截圖對得上，結束碼 0；⌘Enter 不送', { skip: unavailable }, async () => {
   const red = await startRedpen(23);
   const page = await openUi(red.url);
+  const marked = [0, 11, 22];
   try {
     for (let i = 0; i < 23; i++) {
-      await page.press('Enter');
-      await page.type(`第${i + 1}張`);
-      await page.press('Enter');
-      await page.waitFor(`document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('第${i + 1}張')`);
+      if (marked.includes(i)) await typeComment(page, `第${i + 1}張`);
       if (i < 22) await page.press('ArrowRight');
     }
+    // 新規格：⌘Enter 不送，也不跳確認框
     await page.press('Enter', { modifiers: 2 });
-    await page.waitFor("document.querySelector('#status').textContent.includes('已送出')");
+    await page.evaluate('new Promise(resolve => setTimeout(resolve, 0))');
+    assert.equal(await page.evaluate("document.querySelector('#status').textContent.includes('已送出') || document.querySelector('[role=dialog]') !== null"), false, '⌘Enter 不該送出或開確認框');
+    await sendAll(page);
     assert.equal((await red.exited).code, 0);
     const result = JSON.parse(red.stdout());
     assert.equal(result.files.length, 23);
-    assert.deepEqual(result.files.map(f => f.comments.map(c => c.comment)), Array.from({ length: 23 }, (_, i) => [`第${i + 1}張`]));
+    result.files.forEach((file, i) => {
+      if (marked.includes(i)) {
+        assert.deepEqual(file.comments.map(c => c.comment), [`第${i + 1}張`]);
+        assert.equal(file.screenshots.length, 1);
+      } else {
+        assert.deepEqual(file.comments, []);
+        assert.deepEqual(file.screenshots, []);
+      }
+    });
+    // 三張截圖：JSON 宣告的尺寸與 PNG 一致，意見指到的截圖在 JSON 裡列著
+    for (const i of marked) {
+      const file = result.files[i];
+      const screenshot = file.screenshots[0];
+      const bytes = await readFile(path.join(red.out, screenshot.file));
+      assert.deepEqual(readPngSize(bytes), [screenshot.width, screenshot.height]);
+      assert.equal(file.comments[0].screenshot, screenshot.file);
+    }
+    const names = await readFile(path.join(red.out, 'feedback.json'), 'utf8');
+    assert.equal(names, red.stdout());
   } finally {
     await page.close();
-    await red.stop();
+    await red.cleanup();
+  }
+});
+
+test('重開：接回草稿、停在已送出那頁的下一頁；再送只帶新的', { skip: unavailable }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'redpen-e2e-reopen-'));
+  try {
+    const first = await startRedpen(4, { dir, out: path.join(dir, 'out-1') });
+    const page1 = await openUi(first.url);
+    try {
+      await typeComment(page1, '第一張');
+      await page1.press('ArrowRight');
+      await typeComment(page1, '第二張');
+      await sendAll(page1);
+      assert.equal((await first.exited).code, 0);
+      // C-81：送完的畫面說明
+      assert.match(await page1.evaluate("document.body.textContent"), /要接著圈，請 AI 用同樣的檔再開一次/);
+    } finally {
+      await page1.close();
+      await first.stop();
+    }
+    const second = await startRedpen(4, { dir, out: path.join(dir, 'out-2') });
+    const page2 = await openUi(second.url);
+    try {
+      // 最後一張有已送出意見的是第 2 張，下一頁是第 3 張
+      await page2.waitFor("document.querySelector('#page-number').textContent.startsWith('3 /')");
+      assert.equal(await page2.evaluate("document.querySelector('#restored').hidden"), false);
+      await typeComment(page2, '新的');
+      await sendAll(page2);
+      assert.equal((await second.exited).code, 0);
+      const result = JSON.parse(second.stdout());
+      const comments = result.files.flatMap(f => f.comments.map(c => c.comment));
+      assert.deepEqual(comments, ['新的'], '已送出過的不該再送');
+    } finally {
+      await page2.close();
+      await second.cleanup();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('C-79 按「送出」先出現確認；再看看（Esc）不送、意見都在；確認框開著時數字鍵不作用', { skip: unavailable }, async () => {
+  const red = await startRedpen(2);
+  const page = await openUi(red.url);
+  try {
+    await typeComment(page, '確認一');
+    await page.press('ArrowRight');
+    await typeComment(page, '確認二');
+    await clickEl(page, '#send');
+    await page.waitFor("document.querySelector('[role=dialog]') !== null");
+    assert.match(await page.evaluate("document.querySelector('[role=dialog]').textContent"), /送出 2 則意見？/);
+    assert.equal(await page.evaluate("document.activeElement?.textContent.trim()"), '再看看', '預設焦點在「再看看」');
+    await page.press('3');
+    await page.press('Escape');
+    await page.waitFor("document.querySelector('[role=dialog]') === null");
+    assert.equal(await page.evaluate("document.querySelector('#status').textContent.includes('已送出')"), false);
+    await sendAll(page);
+    assert.equal((await red.exited).code, 0);
+    // 數字鍵 3 在確認框開著時不作用：只有兩則意見
+    assert.deepEqual(JSON.parse(red.stdout()).files.flatMap(f => f.comments.map(c => c.comment)), ['確認一', '確認二']);
+  } finally {
+    await page.close();
+    await red.cleanup();
+  }
+});
+
+test('按「不送了」→ 碼 2、stdout 空', { skip: unavailable }, async () => {
+  const red = await startRedpen(1);
+  const page = await openUi(red.url);
+  try {
+    await clickEl(page, '#cancel');
+    const { code } = await red.exited;
+    assert.equal(code, 2, red.stderr());
+    assert.equal(red.stdout(), '');
+  } finally {
+    await page.close();
+    await red.cleanup();
   }
 });

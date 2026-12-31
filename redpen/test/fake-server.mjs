@@ -45,7 +45,15 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     pages: Array.from({ length: pages }, () => ({ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] })),
   }));
   // hold：PUT 草稿停在這個 promise 上；failures：接下來幾次草稿 PUT 回 500；fail：所有寫入回這個代碼
-  const state = { files, hold: null, failures: 0, fail: null, plan: null, shots: [], submitted: null, published: false, cancelled: false, sessionUsed: false };
+  const state = {
+    files, hold: null, failures: 0, fail: null, plan: null, shots: [], submitted: null, published: false, cancelled: false, sessionUsed: false,
+    aliveConnections: 0,
+    draftPuts: 0,
+    failCancel: false,
+    pageHold: null,
+    // 把存活連線全部斷掉（像瀏覽器回收了連線）
+    dropAlive: () => { for (const s of streams) s.destroy(); },
+  };
   const streams = new Set();
 
   const server = http.createServer(async (req, res) => {
@@ -69,11 +77,14 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.flushHeaders();
       streams.add(res);
+      state.aliveConnections++;
+      state.onAlive?.();
       res.on('close', () => streams.delete(res));
       return;
     }
     if (path === '/api/doc') return json(200, { files: state.files });
     if (path.startsWith('/api/page/')) {
+      if (state.pageHold) await state.pageHold;
       res.setHeader('Content-Type', 'image/png');
       return res.end(png);
     }
@@ -103,6 +114,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     if (path.startsWith('/api/draft/')) {
       if (state.hold) await state.hold;
       if (state.published) return fail('published');
+      state.draftPuts++;
       if (state.fail) return fail(state.fail);
       if (state.failures > 0) { state.failures--; return fail('internal'); }
       const f = state.files[Number(path.split('/').pop())];
@@ -136,6 +148,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
       return res.writeHead(204).end();
     }
     if (path === '/api/cancel') {
+      if (state.failCancel) return fail('internal');
       if (state.published) return fail('published');
       state.cancelled = true;
       return res.writeHead(204).end();

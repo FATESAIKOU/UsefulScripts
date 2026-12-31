@@ -167,3 +167,24 @@ main {
 #editor textarea:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--ink); }
 #phrases { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 6px; }
 #phrases button { text-align: left; padding: 3px 0; font-size: 13px; }
+
+#done { padding: 6px 16px; background: var(--wash); }
+#confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: #0006;
+}
+#confirm .box {
+  width: min(380px, 90vw);
+  padding: 18px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  box-shadow: 4px 4px 0 #0003;
+}
+#confirm p { margin-bottom: 10px; font-size: 15px; }
+#confirm .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+#confirm .actions button { border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; }
+#confirm #confirm-send { background: var(--red); color: #fff; border-color: var(--red); font-weight: 700; }

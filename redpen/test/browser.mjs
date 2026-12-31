@@ -44,14 +44,14 @@ export async function openPage(browser, url) {
   }
 
   // 等條件成立：每 10 毫秒看一次狀態，5 秒內沒成立就失敗
-  async function waitFor(expression) {
+  async function waitFor(expression, timeout = 5000) {
     return evaluate(`new Promise((resolve, reject) => {
       const start = Date.now();
       const timer = setInterval(() => {
         let ok = false;
         try { ok = Boolean(${expression}); } catch { ok = false; }
         if (ok) { clearInterval(timer); resolve(true); }
-        else if (Date.now() - start > 5000) { clearInterval(timer); reject(new Error('逾時：' + ${JSON.stringify(expression)})); }
+        else if (Date.now() - start > ${timeout}) { clearInterval(timer); reject(new Error('逾時：' + ${JSON.stringify(expression)})); }
       }, 10);
     })`);
   }

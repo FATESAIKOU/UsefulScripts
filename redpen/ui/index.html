@@ -30,15 +30,26 @@
       <button id="whole">整頁意見（Enter）</button>
     </div>
     <div id="restored" hidden>這些是上次寫的，請看框的位置</div>
+    <div id="done" hidden>要接著圈，請 AI 用同樣的檔再開一次，會接在上次送出的意見之後（改過的檔不會記得）</div>
     <canvas id="canvas"></canvas>
   </main>
   <aside id="notes">
     <h2>意見</h2>
     <div id="list"></div>
     <button id="resend">本檔全部再送</button>
-    <p class="keys">← → 換頁　點或拖框　⌘Z 撤銷　⌘Enter 送出</p>
+    <p class="keys">← → 換頁　點或拖框　⌘Z 撤銷</p>
     <button id="send">送出</button>
   </aside>
+  <div id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-text" hidden>
+    <div class="box">
+      <p id="confirm-text"></p>
+      <p id="confirm-rest" hidden></p>
+      <div class="actions">
+        <button id="confirm-back">再看看</button>
+        <button id="confirm-send">送出</button>
+      </div>
+    </div>
+  </div>
   <section id="editor" hidden aria-label="編輯意見">
     <div class="head">
       <strong id="target"></strong>

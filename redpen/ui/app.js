@@ -21,6 +21,13 @@ let editor = null;      // {target:{box,itemId,label}, index}；index 為 null �
 let drag = null;        // {start, end, x, y, previous}
 let flash = null;       // 清單跳過去時閃一下的框（頁座標）
 let notice = '';
+let added = [];          // 這次新加的意見（⌘Z 只撤這些）
+let shown = '';
+let confirming = false; // 送出確認框開著
+let sentDone = false;   // 已送出成功，畫面顯示接著圈的說明         // 畫布上現在畫的是哪一頁（file/page）
+const COMMENT_LIMIT = 2000;
+const pageKey = () => `${fileIndex}/${pageIndex}`;
+const overLimit = () => [...$('comment').value.trim()].length > COMMENT_LIMIT;
 let finishedText = '';
 let busy = false;
 let finished = false;
@@ -64,10 +71,12 @@ async function request(path, { method = 'GET', json, body, type } = {}) {
 function statusText() {
   if (finished) return finishedText;
   if (busy) return '送出中';
-  if (notice) return notice;
   const blocked = files.find(f => f.conflict);
   if (blocked) return CONFLICT[blocked.conflict];
   if (files.some(f => f.failing)) return '沒存到，重試中';
+  if (files.some(f => f.rejected)) return '有意見沒存進去（伺服器不接受），請改對後再存';
+  if (notice) return notice;
+  if (overLimit()) return `小框裡的字超過 ${COMMENT_LIMIT} 字（目前 ${[...$('comment').value.trim()].length} 字），請縮短；字沒有被動過`;
   if (typed()) return '小框裡的字還沒存：按 Enter 成一則';
   if (files.some(f => f.savedVersion !== f.version)) return '儲存中';
   return '已存';
@@ -75,6 +84,7 @@ function statusText() {
 
 function refresh() {
   $('status').textContent = statusText();
+  $('done').hidden = !sentDone;
   $('send').disabled = busy || finished || !(unsentAny() || typed());
   $('resend').hidden = !current().marks.some(m => m.sent);
   for (const control of document.querySelectorAll('button:not(#send)')) control.disabled = busy || finished;
@@ -91,10 +101,13 @@ function save(f) {
         f.rev = result.rev;
         f.savedVersion = version;
         f.failing = false;
+        f.rejected = false;
+        notice = '';
         clearTimeout(f.retry);
         f.retry = null;
       } catch (error) {
         if (CONFLICT[error.code]) f.conflict = error.code;
+        else if (error.code === 'bad_request') f.rejected = true;   // 不是網路問題，重送也不會過
         else {
           f.failing = true;
           f.retry = setTimeout(() => { f.retry = null; save(f); }, 1500);
@@ -109,6 +122,7 @@ function save(f) {
 
 function dirty(f) {
   f.version++;
+  f.rejected = false;
   save(f);
   refresh();
 }
@@ -200,6 +214,7 @@ function drawPage(tiles) {
   const ns = numbered.filter(m => m.page === pageIndex + 1).map(m => m.n);
   canvas.width = pg.width;
   canvas.height = pg.height;
+  shown = pageKey();
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
   drawShot(ctx, tiles, { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns }, numbered);
   for (const mark of f.marks) {
@@ -280,13 +295,19 @@ function noteRow(mark, i, number) {
   dot.textContent = number ? String(number) : '—';
   const where = button(`第 ${mark.page} 頁　${mark.label}${mark.sent ? '　已送出過' : ''}`, () => jumpTo(i), 'where');
   const del = button('刪', () => {
-    current().marks.splice(i, 1);
-    dirty(current());
+    if (!closeEditor(true)) return;
+    const f = current();
+    added = added.filter(m => m !== f.marks[i]);
+    f.marks.splice(i, 1);
+    dirty(f);
     render();
   }, 'del');
   const say = button(mark.comment, () => {
-    navigate(fileIndex, mark.page - 1);
-    openEditor(mark, i, mark.comment);
+    if (editor?.index === i) return $('comment').focus();
+    if (!closeEditor(true)) return;
+    const m = current().marks[i];
+    navigate(fileIndex, m.page - 1);
+    openEditor(m, i, m.comment);
   }, 'say');
   row.append(dot, where, del, say);
   if (mark.sent) {
@@ -343,25 +364,35 @@ function closeBox() {
   $('comment').value = '';
 }
 
+// 回傳 false 表示小框還留著（字超過上限），呼叫端不要換頁、不要刪東西
 function closeEditor(commit = false) {
-  if (!editor) return;
-  if (commit && typed()) return saveEditor($('comment').value, 'typed');
+  if (!editor) return true;
+  if (commit && typed()) {
+    if (overLimit()) return false;
+    saveEditor($('comment').value, 'typed');
+    return true;
+  }
   closeBox();
   render();
+  return true;
 }
 
 function saveEditor(text, input) {
   const comment = text.trim();
-  if (!comment || !editor) return;
+  if (!comment || !editor || [...comment].length > COMMENT_LIMIT) return;
   const f = current();
   const { target, index } = editor;
   const mark = { page: pageIndex + 1, box: target.box, itemId: target.itemId, label: target.label, comment, input };
-  if (index === null) f.marks.push(mark);
-  else {
+  if (index === null) {
+    f.marks.push(mark);
+    added.push(mark);
+  } else {
     const old = f.marks[index];
     const changed = old.comment !== comment || JSON.stringify(old.box) !== JSON.stringify(mark.box);
     if (old.sent && !changed) mark.sent = true;
     f.marks[index] = mark;
+    const k = added.indexOf(old);
+    if (k >= 0) added[k] = mark;
   }
   closeBox();
   dirty(f);
@@ -369,7 +400,7 @@ function saveEditor(text, input) {
 }
 
 function openWhole() {
-  closeEditor(true);
+  if (busy || finished || shown !== pageKey() || !closeEditor(true)) return;
   openEditor({ box: null, itemId: null, label: '整頁' });
 }
 
@@ -385,7 +416,7 @@ function point(e) {
 // ---- 導覽 ----
 
 function navigate(f, p) {
-  closeEditor(true);
+  if (!closeEditor(true)) return;
   fileIndex = f;
   pageIndex = p;
   stage.scrollTop = 0;
@@ -410,6 +441,7 @@ function step(n) {
 
 function jumpTo(i) {
   const mark = current().marks[i];
+  if (!closeEditor(true)) return;
   navigate(fileIndex, mark.page - 1);
   if (!mark.box) return;
   flash = mark.box;
@@ -420,12 +452,18 @@ function jumpTo(i) {
   setTimeout(() => { flash = null; paint(); }, 700);
 }
 
+// 撤銷只限這次新加、還在這個檔裡的意見（送過或接回的不動）
 function undo() {
   const f = current();
-  if (!f.marks.length) return;
-  f.marks.pop();
-  dirty(f);
-  render();
+  for (let k = added.length - 1; k >= 0; k--) {
+    const index = f.marks.indexOf(added[k]);
+    if (index < 0) continue;
+    f.marks.splice(index, 1);
+    added.splice(k, 1);
+    dirty(f);
+    render();
+    return;
+  }
 }
 
 // ---- 送出 ----
@@ -439,9 +477,40 @@ async function upload(planId, fi, shot, marks) {
   await request(`/api/shot/${encodeURIComponent(planId)}/${encodeURIComponent(shot.name)}`, { method: 'PUT', body: blob, type: 'image/png' });
 }
 
+// 第 a～b 張還沒有意見：最後一個有意見的頁（含送過的）之後的頁，頁碼用跨檔流水號
+function restText() {
+  const before = [];
+  let total = 0;
+  for (const f of files) { before.push(total); total += f.pages.length; }
+  let last = -1;
+  files.forEach((f, fi) => f.marks.forEach(m => { last = Math.max(last, before[fi] + m.page - 1); }));
+  const rest = total - 1 - last;
+  if (rest <= 0) return '';
+  const first = last + 2;
+  return first === total ? `第 ${total} 張還沒有意見` : `第 ${first}～${total} 張還沒有意見`;
+}
+
+function requestSubmit() {
+  if (busy || finished || confirming || !closeEditor(true)) return;
+  if (!unsentAny()) return;
+  const count = files.reduce((n, f) => n + f.marks.filter(m => !m.sent).length, 0);
+  const rest = restText();
+  $('confirm-text').textContent = `送出 ${count} 則意見？`;
+  $('confirm-rest').textContent = rest;
+  $('confirm-rest').hidden = !rest;
+  confirming = true;
+  $('confirm').hidden = false;
+  $('confirm-back').focus();
+}
+
+function closeConfirm() {
+  confirming = false;
+  $('confirm').hidden = true;
+  refresh();
+}
+
 async function submit() {
-  if (busy || finished) return;
-  closeEditor(true);
+  if (busy || finished || !closeEditor(true)) return;
   if (!unsentAny()) return;
   notice = '';
   busy = true;
@@ -455,6 +524,7 @@ async function submit() {
     await request('/api/submit', { method: 'POST', json: { planId: plan.planId } });
     for (const f of files) for (const mark of f.marks) mark.sent = true;
     finished = true;
+    sentDone = true;
     finishedText = '已送出，可以關掉';
   } catch (error) {
     notice = CONFLICT[error.code] || `沒送出：${error.message}`;
@@ -485,9 +555,10 @@ function connectAlive() {
 // ---- 事件 ----
 
 canvas.onpointerdown = e => {
-  if (busy || finished || e.button !== 0) return;
+  // 圖還沒畫好（或載入失敗）時不能圈，不然會圈在舊圖上
+  if (busy || finished || e.button !== 0 || shown !== pageKey()) return;
   const previous = editor?.target;
-  closeEditor(true);
+  if (!closeEditor(true)) return;
   drag = { start: point(e), x: e.clientX, y: e.clientY, previous };
   canvas.setPointerCapture(e.pointerId);
 };
@@ -530,7 +601,9 @@ $('resend').onclick = () => {
   dirty(current());
   render();
 };
-$('send').onclick = submit;
+$('send').onclick = requestSubmit;
+$('confirm-back').onclick = closeConfirm;
+$('confirm-send').onclick = () => { closeConfirm(); submit(); };
 $('cancel').onclick = async () => {
   try {
     await request('/api/cancel', { method: 'POST', json: {} });
@@ -542,7 +615,14 @@ $('cancel').onclick = async () => {
     refresh();
   }
 };
-$('phrases').replaceChildren(...PHRASES.map((phrase, i) => button(`${i + 1} ${phrase}`, () => saveEditor(phrase, 'phrase'))));
+$('phrases').replaceChildren(...PHRASES.map((phrase, i) => button(`${i + 1} ${phrase}`, () => {
+  if (!typed()) return saveEditor(phrase, 'phrase');
+  // 已經打了字：接在後面，不換掉
+  const box = $('comment');
+  box.value = `${box.value.trimEnd()}，${phrase}`;
+  box.focus();
+  refresh();
+})));
 
 $('comment').oninput = refresh;
 $('comment').onkeydown = e => {
@@ -550,7 +630,6 @@ $('comment').onkeydown = e => {
   const cmd = e.metaKey || e.ctrlKey;
   if (e.key === 'Enter' && cmd) {
     e.preventDefault();
-    submit();
   } else if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     saveEditor(e.target.value, 'typed');
@@ -562,20 +641,23 @@ $('comment').onkeydown = e => {
 
 addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229 || busy || finished) return;
+  // 確認框開著：只認 Esc（＝再看看），其他鍵不作用；按鈕的 Enter 由瀏覽器處理（預設焦點在「再看看」）
+  if (confirming) {
+    if (e.key === 'Escape') { e.preventDefault(); closeConfirm(); }
+    return;
+  }
   const typing = e.target.matches('textarea, input');
   const cmd = e.metaKey || e.ctrlKey;
-  if (cmd && e.key === 'Enter') {
-    e.preventDefault();
-    submit();
-  } else if (e.key === 'Escape' && editor) {
+  if (e.key === 'Escape' && editor) {
     e.preventDefault();
     closeEditor(false);
-  } else if (cmd && e.key.toLowerCase() === 'z') {
+  } else if (cmd && !e.shiftKey && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     // 小框開著時只關框，不撤銷
     if (editor) closeEditor(false);
     else undo();
-  } else if (typing) {
+  } else if (typing || cmd) {
+    // 送出沒有快捷鍵；其他 ⌘ 組合也不作用
     return;
   } else if (e.key === 'ArrowRight' || (e.key === 'ArrowDown' && ['pdf', 'pptx'].includes(current().kind))) {
     e.preventDefault();
@@ -601,6 +683,18 @@ addEventListener('pagehide', () => { alive?.abort(); alive = null; });
 addEventListener('pageshow', e => { if (e.persisted) connectAlive(); });
 addEventListener('resize', () => paint());
 
+// 接回的意見裡有送出過的：停在最後一個有意見的頁的下一頁（已是最後一頁就停在它）；否則第一頁
+function startPosition() {
+  if (!files.some(f => f.marks.some(m => m.sent))) return { fileIndex: 0, pageIndex: 0 };
+  const flat = files.flatMap((f, fi) => f.pages.map((_, pi) => ({ fi, pi })));
+  let last = 0;
+  flat.forEach((pos, g) => {
+    if (files[pos.fi].marks.some(m => m.page === pos.pi + 1)) last = g;
+  });
+  const next = flat[Math.min(last + 1, flat.length - 1)];
+  return { fileIndex: next.fi, pageIndex: next.pi };
+}
+
 async function start() {
   try {
     const code = new URLSearchParams(location.hash.slice(1)).get('c');
@@ -615,6 +709,7 @@ async function start() {
       ...f, index, version: 0, savedVersion: 0, saving: null, retry: null, failing: false, conflict: null,
     }));
     connectAlive();
+    ({ fileIndex, pageIndex } = startPosition());
     render();
   } catch (error) {
     notice = `打不開：${error.message}`;
