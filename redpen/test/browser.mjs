@@ -1,8 +1,25 @@
 import { launch } from '../lib/chrome.mjs';
 
+// 每一個等待都有時限：卡住時丟出看得懂的錯誤，不讓整組測試掛住
+const CDP_TIMEOUT = 20000;
+const LAUNCH_TIMEOUT = 30000;
+const CLOSE_TIMEOUT = 5000;
+
+export function withTimeout(promise, ms, label) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`逾時（${ms / 1000} 秒）：${label}`)), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
 // 測試用的無頭 Chrome：滑鼠、鍵盤、輸入法都走 CDP 的輸入事件，不直接呼叫頁面的函式。
 export function openBrowser() {
-  return launch(['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']);
+  return withTimeout(
+    launch(['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']),
+    LAUNCH_TIMEOUT,
+    'Chrome 啟動',
+  );
 }
 
 const KEYS = {
@@ -17,9 +34,10 @@ function keyInfo(key) {
 }
 
 export async function openPage(browser, url) {
-  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
-  const send = (method, params = {}) => browser.send(method, params, sessionId);
+  const rawSend = (method, params = {}, sessionId) => withTimeout(browser.send(method, params, sessionId), CDP_TIMEOUT, `CDP ${method}`);
+  const { targetId } = await rawSend('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await rawSend('Target.attachToTarget', { targetId, flatten: true });
+  const send = (method, params = {}) => rawSend(method, params, sessionId);
   const errors = [];
   browser.on(event => {
     if (event.sessionId === sessionId && event.method === 'Runtime.exceptionThrown') {
@@ -35,7 +53,7 @@ export async function openPage(browser, url) {
     });
   });
   await send('Page.navigate', { url });
-  await loaded;
+  await withTimeout(loaded, CDP_TIMEOUT, '頁面載入（load 事件）');
 
   async function evaluate(expression) {
     const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -115,7 +133,9 @@ export async function openPage(browser, url) {
 
   return {
     evaluate, waitFor, press, type, mouse, click, drag, canvasXY, pixel, errors,
-    async close() { await browser.send('Target.closeTarget', { targetId }).catch(() => {}); },
+    async close() {
+      await withTimeout(browser.send('Target.closeTarget', { targetId }), CLOSE_TIMEOUT, '關閉分頁').catch(() => {});
+    },
     send, sessionId,
   };
 }

@@ -35,6 +35,9 @@ export function grayPng(width, height, gray) {
 }
 const png = grayPng(100, 100, 200);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// 測試用的停點最多等這麼久；超過就放行，讓測試自己用錯誤結束，不掛住整組
+const HOLD_LIMIT = 20000;
+const held = promise => Promise.race([promise, new Promise(resolve => setTimeout(resolve, HOLD_LIMIT))]);
 const statusOf = { bad_request: 400, unauthorized: 401, forbidden: 403, not_found: 404, too_large: 413, internal: 500 };
 const assets = { '/': ['../ui/index.html', 'text/html'], '/app.js': ['../ui/app.js', 'text/javascript'], '/style.css': ['../ui/style.css', 'text/css'], '/core.js': ['../core/core.js', 'text/javascript'] };
 
@@ -84,7 +87,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     }
     if (path === '/api/doc') return json(200, { files: state.files });
     if (path.startsWith('/api/page/')) {
-      if (state.pageHold) await state.pageHold;
+      if (state.pageHold) await held(state.pageHold);
       res.setHeader('Content-Type', 'image/png');
       return res.end(png);
     }
@@ -112,7 +115,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     const writes = ['/api/draft/', '/api/plan', '/api/submit', '/api/cancel'];
     if (writes.some(prefix => path.startsWith(prefix)) && state.published && path !== '/api/submit') return fail('published');
     if (path.startsWith('/api/draft/')) {
-      if (state.hold) await state.hold;
+      if (state.hold) await held(state.hold);
       if (state.published) return fail('published');
       state.draftPuts++;
       if (state.fail) return fail(state.fail);
@@ -159,6 +162,11 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
   return {
     state,
     url: `http://127.0.0.1:${server.address().port}/#c=test-code`,
-    close: () => new Promise(resolve => { for (const s of streams) s.destroy(); server.close(resolve); }),
+    close: () => new Promise(resolve => {
+      for (const s of streams) s.destroy();
+      server.closeAllConnections();
+      server.close(() => resolve());
+      setTimeout(resolve, 5000).unref();
+    }),
   };
 }

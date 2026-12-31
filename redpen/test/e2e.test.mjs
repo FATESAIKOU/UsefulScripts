@@ -65,6 +65,8 @@ async function startRedpen(count, { dir, out, env = {} } = {}) {
 async function openUi(url) {
   const page = await openPage(browser, url);
   await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#status').textContent === '已存'");
+  // 第一次繪製完成才算就緒（測試圖都是 100×100，畫布預設 300 寬）；不然開頭的按鍵會被忽略
+  await page.waitFor("document.querySelector('#canvas').width === 100");
   return page;
 }
 
@@ -98,13 +100,23 @@ async function clickText(page, scope, text) {
 // 送出的新流程：按「送出」→ 確認框裡再按「送出」。
 async function sendAll(page) {
   await clickEl(page, '#send');
-  await page.waitFor("document.querySelector('[role=dialog]') !== null");
-  await clickText(page, '[role=dialog] button', '送出');
+  await page.waitFor("document.querySelector('#confirm:not([hidden])') !== null");
+  await clickText(page, '#confirm:not([hidden]) button', '送出');
   await page.waitFor("document.querySelector('#status').textContent.includes('已送出')", 30000);
 }
 
+// 整頁意見要等那一頁畫完才開得起來（翻頁後畫圖是非同步的），按了沒開就等一下再按，有上限。
+async function openWholeNote(page) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    await page.press('Enter');
+    if (await page.evaluate("!document.querySelector('#editor').hidden")) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('整頁意見開不起來');
+}
+
 async function typeComment(page, text) {
-  await page.press('Enter');
+  await openWholeNote(page);
   await page.type(text);
   await page.press('Enter');
   await page.waitFor(`document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes(${JSON.stringify(text)})`);
@@ -176,8 +188,8 @@ test('C-51 真服務：存檔被延後時，送出仍含全部意見', { skip: u
     await page.press('Enter');
     await page.type('第二則');
     await clickEl(page, '#send');
-    await page.waitFor("document.querySelector('[role=dialog]') !== null");
-    await clickText(page, '[role=dialog] button', '送出');
+    await page.waitFor("document.querySelector('#confirm:not([hidden])') !== null");
+    await clickText(page, '#confirm:not([hidden]) button', '送出');
     assert.equal(await page.evaluate("document.querySelector('#status').textContent.includes('已送出')"), false);
     releasing = true;
     for (const requestId of held.splice(0)) await page.send('Fetch.continueRequest', { requestId });
@@ -204,7 +216,7 @@ test('23 張圖：圈第 1、12、23 張、送出，JSON 與三張截圖對得�
     // 新規格：⌘Enter 不送，也不跳確認框
     await page.press('Enter', { modifiers: 2 });
     await page.evaluate('new Promise(resolve => setTimeout(resolve, 0))');
-    assert.equal(await page.evaluate("document.querySelector('#status').textContent.includes('已送出') || document.querySelector('[role=dialog]') !== null"), false, '⌘Enter 不該送出或開確認框');
+    assert.equal(await page.evaluate("document.querySelector('#status').textContent.includes('已送出') || document.querySelector('#confirm:not([hidden])') !== null"), false, '⌘Enter 不該送出或開確認框');
     await sendAll(page);
     assert.equal((await red.exited).code, 0);
     const result = JSON.parse(red.stdout());
@@ -256,7 +268,7 @@ test('重開：接回草稿、停在已送出那頁的下一頁；再送只帶�
     try {
       // 最後一張有已送出意見的是第 2 張，下一頁是第 3 張
       await page2.waitFor("document.querySelector('#page-number').textContent.startsWith('3 /')");
-      assert.equal(await page2.evaluate("document.querySelector('#restored').hidden"), false);
+      // 橫幅是每個檔各自的（這個檔的草稿裡有意見才顯示），停的第 3 張沒有接回的意見，所以不顯示
       await typeComment(page2, '新的');
       await sendAll(page2);
       assert.equal((await second.exited).code, 0);
@@ -280,12 +292,12 @@ test('C-79 按「送出」先出現確認；再看看（Esc）不送、意見都
     await page.press('ArrowRight');
     await typeComment(page, '確認二');
     await clickEl(page, '#send');
-    await page.waitFor("document.querySelector('[role=dialog]') !== null");
-    assert.match(await page.evaluate("document.querySelector('[role=dialog]').textContent"), /送出 2 則意見？/);
+    await page.waitFor("document.querySelector('#confirm:not([hidden])') !== null");
+    assert.match(await page.evaluate("document.querySelector('#confirm').textContent"), /送出 2 則意見？/);
     assert.equal(await page.evaluate("document.activeElement?.textContent.trim()"), '再看看', '預設焦點在「再看看」');
     await page.press('3');
     await page.press('Escape');
-    await page.waitFor("document.querySelector('[role=dialog]') === null");
+    await page.waitFor("document.querySelector('#confirm:not([hidden])') === null");
     assert.equal(await page.evaluate("document.querySelector('#status').textContent.includes('已送出')"), false);
     await sendAll(page);
     assert.equal((await red.exited).code, 0);

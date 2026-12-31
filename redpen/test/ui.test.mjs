@@ -2,10 +2,13 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fakeServer } from './fake-server.mjs';
-import { openBrowser, openPage } from './browser.mjs';
+import { openBrowser, openPage, withTimeout } from './browser.mjs';
+
+// 每一條測試的時限：卡住就在 60 秒內失敗，不掛住整組（整個檔不設時限）
+const t = (name, fn) => test(name, { timeout: 60000 }, fn);
 
 const browser = await openBrowser();
-after(() => browser.close());
+after(() => withTimeout(browser.close(), 15000, '關閉 Chrome').catch(error => console.error(error.message)));
 
 const RED = [217, 53, 31];
 const GRAY = [136, 136, 136];
@@ -15,11 +18,19 @@ const items = [
 ];
 
 // 每個測試一組假服務與一個新分頁；測完收掉
-async function scene({ setup, ...options } = {}) {
+async function scene({ setup, noWait = false, ...options } = {}) {
   const server = await fakeServer(options);
-  setup?.(server.state);
-  const page = await openPage(browser, server.url);
-  await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').style.width !== ''");
+  let page;
+  try {
+    setup?.(server.state);
+    page = await openPage(browser, server.url);
+    if (!noWait) await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').style.width !== ''");
+  } catch (error) {
+    // 開頁失敗也要收掉假服務，不留下行程
+    await page?.close();
+    await server.close();
+    throw error;
+  }
   return {
     ...server,
     page,
@@ -48,7 +59,7 @@ const savedWith = text => `document.querySelector('#status').textContent === '�
 
 // ---- C-31 純文字與 CSP ----
 
-test('C-31 回應帶 CSP 與 no-referrer', async () => {
+t('C-31 回應帶 CSP 與 no-referrer', async () => {
   const s = await scene();
   try {
     const response = await fetch(s.url.split('#')[0]);
@@ -58,7 +69,7 @@ test('C-31 回應帶 CSP 與 no-referrer', async () => {
   } finally { await s.done(); }
 });
 
-test('C-31 檔名、元素文字、意見裡的 <img onerror> 在畫面上是字', async () => {
+t('C-31 檔名、元素文字、意見裡的 <img onerror> 在畫面上是字', async () => {
   const evil = '<img src=x onerror=alert(1)>';
   const s = await scene({
     setup: state => {
@@ -75,7 +86,7 @@ test('C-31 檔名、元素文字、意見裡的 <img onerror> 在畫面上是字
   } finally { await s.done(); }
 });
 
-test('C-31 ui 原始碼沒有 innerHTML、insertAdjacentHTML、eval', async () => {
+t('C-31 ui 原始碼沒有 innerHTML、insertAdjacentHTML、eval', async () => {
   for (const file of ['index.html', 'app.js', 'style.css']) {
     assert.doesNotMatch(await readFile(new URL(`../ui/${file}`, import.meta.url), 'utf8'), /innerHTML|insertAdjacentHTML|\beval\s*\(/);
   }
@@ -83,7 +94,7 @@ test('C-31 ui 原始碼沒有 innerHTML、insertAdjacentHTML、eval', async () =
 
 // ---- C-40 截圖含紅框（UI 送出的截圖；真服務的 e2e 另有） ----
 
-test('C-40 假服務截圖含紅框與編號圓點', async () => {
+t('C-40 假服務截圖含紅框與編號圓點', async () => {
   const s = await scene();
   try {
     await s.page.drag([0.2, 0.2], [0.8, 0.8]);
@@ -125,7 +136,7 @@ test('C-40 假服務截圖含紅框與編號圓點', async () => {
 
 // ---- C-43 點、拖框、短語、擴大、Shift+Enter、Esc、送出鈕、不送了 ----
 
-test('C-43 點元素、打字、Enter 成一則', async () => {
+t('C-43 點元素、打字、Enter 成一則', async () => {
   const s = await scene({ setup: state => { state.files[0].pages[0].items = items; } });
   try {
     await s.page.click(0.5, 0.5);
@@ -137,7 +148,7 @@ test('C-43 點元素、打字、Enter 成一則', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 拖出框、打字、Enter 成一則', async () => {
+t('C-43 拖出框、打字、Enter 成一則', async () => {
   const s = await scene();
   try {
     await s.page.drag([0.2, 0.2], [0.8, 0.8]);
@@ -151,7 +162,7 @@ test('C-43 拖出框、打字、Enter 成一則', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 數字 1–6 與短語按鈕都成短語', async () => {
+t('C-43 數字 1–6 與短語按鈕都成短語', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -165,7 +176,7 @@ test('C-43 數字 1–6 與短語按鈕都成短語', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 再點同處往外擴一層', async () => {
+t('C-43 再點同處往外擴一層', async () => {
   const s = await scene({ setup: state => { state.files[0].pages[0].items = items; } });
   try {
     await s.page.click(0.5, 0.5);
@@ -175,7 +186,7 @@ test('C-43 再點同處往外擴一層', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 「選大一塊」按鈕往外擴一層', async () => {
+t('C-43 「選大一塊」按鈕往外擴一層', async () => {
   const s = await scene({ setup: state => { state.files[0].pages[0].items = items; } });
   try {
     await s.page.click(0.5, 0.5);
@@ -188,7 +199,7 @@ test('C-43 「選大一塊」按鈕往外擴一層', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 Shift+Enter 換行、不成一則', async () => {
+t('C-43 Shift+Enter 換行、不成一則', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -201,7 +212,7 @@ test('C-43 Shift+Enter 換行、不成一則', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 Esc 取消小框', async () => {
+t('C-43 Esc 取消小框', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -212,7 +223,7 @@ test('C-43 Esc 取消小框', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 沒有意見也沒字時送出鈕停用、⌘Enter 無作用', async () => {
+t('C-43 沒有意見也沒字時送出鈕停用、⌘Enter 無作用', async () => {
   const s = await scene();
   try {
     assert.equal(await s.page.evaluate("document.querySelector('#send').disabled"), true);
@@ -223,7 +234,7 @@ test('C-43 沒有意見也沒字時送出鈕停用、⌘Enter 無作用', async 
   } finally { await s.done(); }
 });
 
-test('C-43 小框有字時送出先成一則（再經確認才送）', async () => {
+t('C-43 小框有字時送出先成一則（再經確認才送）', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -234,7 +245,7 @@ test('C-43 小框有字時送出先成一則（再經確認才送）', async () 
   } finally { await s.done(); }
 });
 
-test('C-43 小框有字時按送出鈕先成一則再送出', async () => {
+t('C-43 小框有字時按送出鈕先成一則再送出', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -248,7 +259,7 @@ test('C-43 小框有字時按送出鈕先成一則再送出', async () => {
   } finally { await s.done(); }
 });
 
-test('C-43 不送了 → 取消送出並通知服務', async () => {
+t('C-43 不送了 → 取消送出並通知服務', async () => {
   const s = await scene();
   try {
     await s.page.evaluate("document.querySelector('#cancel').click()");
@@ -259,7 +270,7 @@ test('C-43 不送了 → 取消送出並通知服務', async () => {
 
 // ---- C-44 組字中的 Enter 不成一則 ----
 
-test('C-44 組字中 Enter（輸入法事件、keyCode 229）不存', async () => {
+t('C-44 組字中 Enter（輸入法事件、keyCode 229）不存', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -271,7 +282,7 @@ test('C-44 組字中 Enter（輸入法事件、keyCode 229）不存', async () =
   } finally { await s.done(); }
 });
 
-test('C-44 isComposing 的 Enter 不存', async () => {
+t('C-44 isComposing 的 Enter 不存', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -282,7 +293,7 @@ test('C-44 isComposing 的 Enter 不存', async () => {
   } finally { await s.done(); }
 });
 
-test('C-44 compositionend 之後 keyCode 229 的 Enter 不存', async () => {
+t('C-44 compositionend 之後 keyCode 229 的 Enter 不存', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -295,7 +306,7 @@ test('C-44 compositionend 之後 keyCode 229 的 Enter 不存', async () => {
 
 // ---- C-47 存檔狀態、失敗重試、接手、離開提醒 ----
 
-test('C-47 「已存」只在伺服器回 200 後出現', async () => {
+t('C-47 「已存」只在伺服器回 200 後出現', async () => {
   let release;
   const s = await scene({ setup: state => { state.hold = new Promise(resolve => { release = resolve; }); } });
   try {
@@ -308,7 +319,7 @@ test('C-47 「已存」只在伺服器回 200 後出現', async () => {
   } finally { await s.done(); }
 });
 
-test('C-47 PUT 失敗顯示沒存到、意見還在，恢復後補存', async () => {
+t('C-47 PUT 失敗顯示沒存到、意見還在，恢復後補存', async () => {
   const s = await scene({ setup: state => { state.failures = 1; } });
   try {
     await addWhole(s.page, '會補存');
@@ -319,7 +330,7 @@ test('C-47 PUT 失敗顯示沒存到、意見還在，恢復後補存', async ()
   } finally { await s.done(); }
 });
 
-test('C-47 收到 taken_over 顯示說明並保留未存文字', async () => {
+t('C-47 收到 taken_over 顯示說明並保留未存文字', async () => {
   const s = await scene({ setup: state => { state.fail = 'taken_over'; } });
   try {
     await addWhole(s.page, '保留意見');
@@ -328,7 +339,7 @@ test('C-47 收到 taken_over 顯示說明並保留未存文字', async () => {
   } finally { await s.done(); }
 });
 
-test('C-47 有未存的字時離開頁面會先問', async () => {
+t('C-47 有未存的字時離開頁面會先問', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -338,7 +349,7 @@ test('C-47 有未存的字時離開頁面會先問', async () => {
   } finally { await s.done(); }
 });
 
-test('C-47 不送了以後離開頁面不再提醒', async () => {
+t('C-47 不送了以後離開頁面不再提醒', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -352,7 +363,7 @@ test('C-47 不送了以後離開頁面不再提醒', async () => {
 
 // ---- C-51 延遲存檔時送出會等全部意見 ----
 
-test('C-51 延遲存檔時送出會等全部意見', async () => {
+t('C-51 延遲存檔時送出會等全部意見', async () => {
   let release;
   const s = await scene({ setup: state => { state.hold = new Promise(resolve => { release = resolve; }); } });
   try {
@@ -368,7 +379,7 @@ test('C-51 延遲存檔時送出會等全部意見', async () => {
   } finally { await s.done(); }
 });
 
-test('C-51 原本沒有意見、只有小框有字時 ⌘Enter 也會等存好再送', async () => {
+t('C-51 原本沒有意見、只有小框有字時 ⌘Enter 也會等存好再送', async () => {
   let release;
   const s = await scene({ setup: state => { state.hold = new Promise(resolve => { release = resolve; }); } });
   try {
@@ -393,8 +404,8 @@ const restoredSetup = state => {
   ];
 };
 
-test('C-53 接回草稿時有提示，送出過的標「已送出過」且是灰色虛線', async () => {
-  const s = await scene({ setup: restoredSetup });
+t('C-53 接回草稿時有提示，送出過的標「已送出過」且是灰色虛線', async () => {
+  const s = await scene({ count: 1, setup: restoredSetup });
   try {
     assert.match(await s.page.evaluate("document.querySelector('#restored').textContent"), /上次寫的，請看框的位置/);
     assert.equal(await s.page.evaluate("document.querySelector('#restored').hidden"), false);
@@ -404,7 +415,7 @@ test('C-53 接回草稿時有提示，送出過的標「已送出過」且是灰
   } finally { await s.done(); }
 });
 
-test('C-53 未送出的框是紅色', async () => {
+t('C-53 未送出的框是紅色', async () => {
   const s = await scene({ setup: state => { state.files[0].marks = [{ page: 1, box: [10, 10, 20, 20], itemId: null, label: '整頁', comment: '新的', input: 'typed' }]; } });
   try {
     await s.page.waitFor("document.querySelector('#list').textContent.includes('新的')");
@@ -412,8 +423,8 @@ test('C-53 未送出的框是紅色', async () => {
   } finally { await s.done(); }
 });
 
-test('C-53 可逐則「再送」', async () => {
-  const s = await scene({ setup: restoredSetup });
+t('C-53 可逐則「再送」', async () => {
+  const s = await scene({ count: 1, setup: restoredSetup });
   try {
     await s.page.evaluate("[...document.querySelectorAll('#list button')].find(b => b.textContent === '再送').click()");
     await s.page.waitFor("document.querySelectorAll('#list .note.sent').length === 1 && document.querySelector('#status').textContent === '已存'");
@@ -422,8 +433,8 @@ test('C-53 可逐則「再送」', async () => {
   } finally { await s.done(); }
 });
 
-test('C-53 可「本檔全部再送」', async () => {
-  const s = await scene({ setup: restoredSetup });
+t('C-53 可「本檔全部再送」', async () => {
+  const s = await scene({ count: 1, setup: restoredSetup });
   try {
     await s.page.evaluate("document.querySelector('#resend').click()");
     await s.page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelectorAll('#list .note.sent').length === 0");
@@ -431,8 +442,8 @@ test('C-53 可「本檔全部再送」', async () => {
   } finally { await s.done(); }
 });
 
-test('C-53 改它的字後「已送出過」標記消失', async () => {
-  const s = await scene({ setup: restoredSetup });
+t('C-53 改它的字後「已送出過」標記消失', async () => {
+  const s = await scene({ count: 1, setup: restoredSetup });
   try {
     await s.page.evaluate("[...document.querySelectorAll('#list button.say')][0].click()");
     await s.page.evaluate("document.querySelector('#comment').select()");
@@ -444,8 +455,8 @@ test('C-53 改它的字後「已送出過」標記消失', async () => {
   } finally { await s.done(); }
 });
 
-test('C-53 只有 itemId 被清（rebind）不消失', async () => {
-  const s = await scene({
+t('C-53 只有 itemId 被清（rebind）不消失', async () => {
+  const s = await scene({ count: 1,
     setup: state => {
       state.files[0].marks = [{ page: 1, box: [10, 10, 20, 20], itemId: null, label: '整頁', comment: '保留', input: 'typed', sent: true }];
     },
@@ -458,8 +469,8 @@ test('C-53 只有 itemId 被清（rebind）不消失', async () => {
 
 // ---- C-59 撤銷、刪、清單跳位、整頁、縮圖換頁 ----
 
-test('C-59 刪一則', async () => {
-  const s = await scene({ setup: restoredSetup });
+t('C-59 刪一則', async () => {
+  const s = await scene({ count: 1, setup: restoredSetup });
   try {
     await s.page.evaluate("[...document.querySelectorAll('#list button.del')][0].click()");
     await s.page.waitFor('document.querySelectorAll("#list .note").length === 1');
@@ -467,7 +478,7 @@ test('C-59 刪一則', async () => {
   } finally { await s.done(); }
 });
 
-test('C-59 點清單跳到該頁並閃一下', async () => {
+t('C-59 點清單跳到該頁並閃一下', async () => {
   const s = await scene({
     setup: state => {
       state.files[22].pages.push({ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] });
@@ -489,7 +500,7 @@ test('C-59 點清單跳到該頁並閃一下', async () => {
   } finally { await s.done(); }
 });
 
-test('C-59 ⌘Z 撤上一則', async () => {
+t('C-59 ⌘Z 撤上一則', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '甲');
@@ -504,7 +515,7 @@ test('C-59 ⌘Z 撤上一則', async () => {
   } finally { await s.done(); }
 });
 
-test('C-59 小框開著時 ⌘Z 只關框', async () => {
+t('C-59 小框開著時 ⌘Z 只關框', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '甲');
@@ -517,7 +528,7 @@ test('C-59 小框開著時 ⌘Z 只關框', async () => {
   } finally { await s.done(); }
 });
 
-test('C-59 整頁意見按鈕', async () => {
+t('C-59 整頁意見按鈕', async () => {
   const s = await scene();
   try {
     await s.page.evaluate("document.querySelector('#whole').click()");
@@ -529,7 +540,7 @@ test('C-59 整頁意見按鈕', async () => {
   } finally { await s.done(); }
 });
 
-test('C-59 Enter 鍵開整頁意見', async () => {
+t('C-59 Enter 鍵開整頁意見', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -538,7 +549,7 @@ test('C-59 Enter 鍵開整頁意見', async () => {
   } finally { await s.done(); }
 });
 
-test('C-59 點縮圖換頁', async () => {
+t('C-59 點縮圖換頁', async () => {
   const s = await scene({ count: 1, pages: 2 });
   try {
     await s.page.evaluate("document.querySelectorAll('#pages button')[1].click()");
@@ -547,7 +558,7 @@ test('C-59 點縮圖換頁', async () => {
   } finally { await s.done(); }
 });
 
-test('C-59 換頁或點別處時框裡的字自動成一則', async () => {
+t('C-59 換頁或點別處時框裡的字自動成一則', async () => {
   const s = await scene({ count: 1, pages: 2 });
   try {
     await s.page.press('Enter');
@@ -560,7 +571,7 @@ test('C-59 換頁或點別處時框裡的字自動成一則', async () => {
 
 // ---- C-72 方向鍵跨檔、檔案清單 ----
 
-test('C-72 23 檔以方向鍵跨檔', async () => {
+t('C-72 23 檔以方向鍵跨檔', async () => {
   const s = await scene();
   try {
     for (let i = 0; i < 22; i++) await s.page.press('ArrowRight');
@@ -570,7 +581,7 @@ test('C-72 23 檔以方向鍵跨檔', async () => {
   } finally { await s.done(); }
 });
 
-test('C-72 ← → 依序走過所有檔的所有頁，頭尾不繞回', async () => {
+t('C-72 ← → 依序走過所有檔的所有頁，頭尾不繞回', async () => {
   const s = await scene({ count: 3, pages: 2 });
   try {
     const seen = [];
@@ -592,7 +603,7 @@ test('C-72 ← → 依序走過所有檔的所有頁，頭尾不繞回', async (
   } finally { await s.done(); }
 });
 
-test('C-72 PDF 另有 ↑↓ 換頁；圖片不用', async () => {
+t('C-72 PDF 另有 ↑↓ 換頁；圖片不用', async () => {
   const pdf = await scene({ count: 2, kind: 'pdf' });
   try {
     await pdf.page.press('ArrowDown');
@@ -608,7 +619,7 @@ test('C-72 PDF 另有 ↑↓ 換頁；圖片不用', async () => {
   } finally { await image.done(); }
 });
 
-test('C-72 小框開著時方向鍵只移游標', async () => {
+t('C-72 小框開著時方向鍵只移游標', async () => {
   const s = await scene({ count: 2 });
   try {
     await s.page.press('Enter');
@@ -618,7 +629,7 @@ test('C-72 小框開著時方向鍵只移游標', async () => {
   } finally { await s.done(); }
 });
 
-test('C-72 檔案清單列出全部檔、有意見的顯示則數、目前檔標示並捲進可視範圍', async () => {
+t('C-72 檔案清單列出全部檔、有意見的顯示則數、目前檔標示並捲進可視範圍', async () => {
   const s = await scene({
     setup: state => {
       state.files[0].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '一則', input: 'typed' }];
@@ -640,7 +651,7 @@ test('C-72 檔案清單列出全部檔、有意見的顯示則數、目前檔標
 
 // ---- 排版：小框在框旁邊、不蓋到框、不超出視窗 ----
 
-test('小框放在圈的旁邊，不蓋到框、不超出視窗', async () => {
+t('小框放在圈的旁邊，不蓋到框、不超出視窗', async () => {
   const s = await scene();
   try {
     await s.page.drag([0.1, 0.1], [0.4, 0.4]);
@@ -660,7 +671,7 @@ test('小框放在圈的旁邊，不蓋到框、不超出視窗', async () => {
   } finally { await s.done(); }
 });
 
-test('拖框時框會跟著畫，放開前就看得到', async () => {
+t('拖框時框會跟著畫，放開前就看得到', async () => {
   const s = await scene();
   try {
     const [x0, y0] = await s.page.canvasXY(0.2, 0.2);
@@ -690,7 +701,7 @@ function waitAlive(state, n) {
   });
 }
 
-test('存活連線斷了會重連（約 1 秒後）', async () => {
+t('存活連線斷了會重連（約 1 秒後）', async () => {
   const s = await scene();
   try {
     await waitAlive(s.state, 1);
@@ -699,7 +710,7 @@ test('存活連線斷了會重連（約 1 秒後）', async () => {
   } finally { await s.done(); }
 });
 
-test('送出之後離開頁面不再提醒', async () => {
+t('送出之後離開頁面不再提醒', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -717,7 +728,7 @@ const threeNotes = state => {
   state.files[0].marks = ['第一則', '第二則', '第三則'].map((comment, i) => ({ page: 1, box: [10 + i * 20, 10, 10, 10], itemId: null, label: '整頁', comment, input: 'typed' }));
 };
 
-test('高1 開著小框改第 2 則時刪第 1 則：小框的字存到第 2 則，第 3 則不被蓋掉', async () => {
+t('高1 開著小框改第 2 則時刪第 1 則：小框的字存到第 2 則，第 3 則不被蓋掉', async () => {
   const s = await scene({ setup: threeNotes });
   try {
     await s.page.waitFor(savedWith('第三則'));
@@ -732,7 +743,7 @@ test('高1 開著小框改第 2 則時刪第 1 則：小框的字存到第 2 則
   } finally { await s.done(); }
 });
 
-test('高1 開著小框刪最後一則：不丟例外，之後的字存得進去', async () => {
+t('高1 開著小框刪最後一則：不丟例外，之後的字存得進去', async () => {
   const s = await scene({
     setup: state => {
       state.files[0].marks = ['甲', '乙'].map((comment, i) => ({ page: 1, box: [10 + i * 20, 10, 10, 10], itemId: null, label: '整頁', comment, input: 'typed' }));
@@ -752,7 +763,7 @@ test('高1 開著小框刪最後一則：不丟例外，之後的字存得進去
   } finally { await s.done(); }
 });
 
-test('中2 失敗後的舊提示不蓋掉「沒存到，重試中」', async () => {
+t('中2 失敗後的舊提示不蓋掉「沒存到，重試中」', async () => {
   const s = await scene({ setup: state => { state.failCancel = true; } });
   try {
     await s.page.evaluate("document.querySelector('#cancel').click()");
@@ -764,7 +775,7 @@ test('中2 失敗後的舊提示不蓋掉「沒存到，重試中」', async () 
   } finally { await s.done(); }
 });
 
-test('中3 意見超過 2000 字：輸入時就擋、說出字數，字不截掉、不送到服務', async () => {
+t('中3 意見超過 2000 字：輸入時就擋、說出字數，字不截掉、不送到服務', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -777,7 +788,7 @@ test('中3 意見超過 2000 字：輸入時就擋、說出字數，字不截掉
   } finally { await s.done(); }
 });
 
-test('中3 服務回 400 不無限重試，一次就停下並說清楚', async () => {
+t('中3 服務回 400 不無限重試，一次就停下並說清楚', async () => {
   const s = await scene({ setup: state => { state.fail = 'bad_request'; } });
   try {
     await addWhole(s.page, '被拒');
@@ -789,7 +800,7 @@ test('中3 服務回 400 不無限重試，一次就停下並說清楚', async (
   } finally { await s.done(); }
 });
 
-test('低a 改同一則時再點它，不用舊字開小框', async () => {
+t('低a 改同一則時再點它，不用舊字開小框', async () => {
   const s = await scene({ setup: threeNotes });
   try {
     await s.page.waitFor(savedWith('第三則'));
@@ -801,10 +812,11 @@ test('低a 改同一則時再點它，不用舊字開小框', async () => {
   } finally { await s.done(); }
 });
 
-test('低b 圖片還沒載完時不能圈', async () => {
+t('低b 圖片還沒載完時不能圈', async () => {
   let release;
-  const s = await scene({ setup: state => { state.pageHold = new Promise(resolve => { release = resolve; }); } });
+  const s = await scene({ noWait: true, setup: state => { state.pageHold = new Promise(resolve => { release = resolve; }); } });
   try {
+    await s.page.waitFor("document.querySelectorAll('#files button').length > 0");
     await s.page.drag([0.2, 0.2], [0.8, 0.8]);
     await new Promise(resolve => setTimeout(resolve, 300));
     assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true);
@@ -816,8 +828,8 @@ test('低b 圖片還沒載完時不能圈', async () => {
   } finally { await s.done(); }
 });
 
-test('低c ⇧⌘Z 不撤銷；⌘Z 只撤這次新加的，不動送過或接回的', async () => {
-  const s = await scene({ setup: restoredSetup });
+t('低c ⇧⌘Z 不撤銷；⌘Z 只撤這次新加的，不動送過或接回的', async () => {
+  const s = await scene({ count: 1, setup: restoredSetup });
   try {
     await s.page.press('z', { modifiers: 2 });
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -828,7 +840,7 @@ test('低c ⇧⌘Z 不撤銷；⌘Z 只撤這次新加的，不動送過或接�
   } finally { await s.done(); }
 });
 
-test('低d 打了字再按短語鈕，打的字不會被換掉', async () => {
+t('低d 打了字再按短語鈕，打的字不會被換掉', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -844,7 +856,7 @@ test('低d 打了字再按短語鈕，打的字不會被換掉', async () => {
 const confirmOpen = "document.querySelector('#confirm') && document.querySelector('#confirm').hidden === false";
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('C-78 ⌘Enter 與 Ctrl+Enter 不送出（小框沒開）', async () => {
+t('C-78 ⌘Enter 與 Ctrl+Enter 不送出（小框沒開）', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '不送');
@@ -857,7 +869,7 @@ test('C-78 ⌘Enter 與 Ctrl+Enter 不送出（小框沒開）', async () => {
   } finally { await s.done(); }
 });
 
-test('C-78 小框開著時 ⌘Enter 也不送出，字也不成一則', async () => {
+t('C-78 小框開著時 ⌘Enter 也不送出，字也不成一則', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -870,14 +882,14 @@ test('C-78 小框開著時 ⌘Enter 也不送出，字也不成一則', async ()
   } finally { await s.done(); }
 });
 
-test('C-78 畫面上沒有 ⌘Enter 送出的提示', async () => {
+t('C-78 畫面上沒有 ⌘Enter 送出的提示', async () => {
   const s = await scene();
   try {
     assert.equal(await s.page.evaluate("document.body.textContent.includes('⌘Enter')"), false);
   } finally { await s.done(); }
 });
 
-test('C-79 按送出只出現確認「送出 N 則意見？」，焦點在「再看看」', async () => {
+t('C-79 按送出只出現確認「送出 N 則意見？」，焦點在「再看看」', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '甲');
@@ -891,7 +903,7 @@ test('C-79 按送出只出現確認「送出 N 則意見？」，焦點在「再
   } finally { await s.done(); }
 });
 
-test('C-79 Esc 同「再看看」，意見都在、不送', async () => {
+t('C-79 Esc 同「再看看」，意見都在、不送', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '留著');
@@ -905,7 +917,7 @@ test('C-79 Esc 同「再看看」，意見都在、不送', async () => {
   } finally { await s.done(); }
 });
 
-test('C-79 雙擊送出鈕不會送', async () => {
+t('C-79 雙擊送出鈕不會送', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '雙擊');
@@ -921,7 +933,7 @@ test('C-79 雙擊送出鈕不會送', async () => {
   } finally { await s.done(); }
 });
 
-test('C-79 按住 Enter 不會一路送出', async () => {
+t('C-79 按住 Enter 不會一路送出', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '按住');
@@ -935,7 +947,7 @@ test('C-79 按住 Enter 不會一路送出', async () => {
   } finally { await s.done(); }
 });
 
-test('C-79 確認開著時其他快捷鍵不作用', async () => {
+t('C-79 確認開著時其他快捷鍵不作用', async () => {
   const s = await scene({ count: 2 });
   try {
     await addWhole(s.page, '不動');
@@ -951,7 +963,7 @@ test('C-79 確認開著時其他快捷鍵不作用', async () => {
   } finally { await s.done(); }
 });
 
-test('C-79 只有確認框的「送出」會送', async () => {
+t('C-79 只有確認框的「送出」會送', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '確認後送');
@@ -964,7 +976,7 @@ test('C-79 只有確認框的「送出」會送', async () => {
   } finally { await s.done(); }
 });
 
-test('C-79 後面還有沒圈過的頁：第 16～23 張還沒有意見', async () => {
+t('C-79 後面還有沒圈過的頁：第 16～23 張還沒有意見', async () => {
   const s = await scene({ setup: state => { state.files[14].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '第15張', input: 'typed' }]; } });
   try {
     await s.page.waitFor("document.querySelector('#files').textContent.includes('1 則意見')");
@@ -974,7 +986,7 @@ test('C-79 後面還有沒圈過的頁：第 16～23 張還沒有意見', async 
   } finally { await s.done(); }
 });
 
-test('C-79 只剩一張寫「第 a 張」', async () => {
+t('C-79 只剩一張寫「第 a 張」', async () => {
   const s = await scene({ setup: state => { state.files[21].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '第22張', input: 'typed' }]; } });
   try {
     await s.page.evaluate("document.querySelectorAll('#files button')[21].click()");
@@ -985,7 +997,7 @@ test('C-79 只剩一張寫「第 a 張」', async () => {
   } finally { await s.done(); }
 });
 
-test('C-79 小框裡有字時按送出：先存成一則，N 含它', async () => {
+t('C-79 小框裡有字時按送出：先存成一則，N 含它', async () => {
   const s = await scene();
   try {
     await s.page.press('Enter');
@@ -999,7 +1011,7 @@ test('C-79 小框裡有字時按送出：先存成一則，N 含它', async () =
   } finally { await s.done(); }
 });
 
-test('C-80 接回已送出過的意見：停在最後一個有意見的頁的下一頁', async () => {
+t('C-80 接回已送出過的意見：停在最後一個有意見的頁的下一頁', async () => {
   const s = await scene({
     count: 23,
     setup: state => {
@@ -1014,7 +1026,7 @@ test('C-80 接回已送出過的意見：停在最後一個有意見的頁的下
   } finally { await s.done(); }
 });
 
-test('C-80 已是最後一頁就停在最後一頁', async () => {
+t('C-80 已是最後一頁就停在最後一頁', async () => {
   const s = await scene({
     count: 1,
     pages: 2,
@@ -1025,7 +1037,7 @@ test('C-80 已是最後一頁就停在最後一頁', async () => {
   } finally { await s.done(); }
 });
 
-test('C-80 沒有送出過的意見：照原樣從第一頁開始', async () => {
+t('C-80 沒有送出過的意見：照原樣從第一頁開始', async () => {
   const s = await scene({
     count: 23,
     setup: state => { state.files[9].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '未送', input: 'typed' }]; state.files[9].restored = true; },
@@ -1035,7 +1047,7 @@ test('C-80 沒有送出過的意見：照原樣從第一頁開始', async () => 
   } finally { await s.done(); }
 });
 
-test('C-81 送完的畫面說明：要接著圈，請 AI 用同樣的檔再開一次', async () => {
+t('C-81 送完的畫面說明：要接著圈，請 AI 用同樣的檔再開一次', async () => {
   const s = await scene();
   try {
     await addWhole(s.page, '送完');
