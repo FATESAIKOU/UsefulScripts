@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmod, link, lstat, mkdir, open, readdir, readFile, rename, rmdir, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, readFile, rename, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
-const MARK = /^<!-- redpen-skill v=(\S+) sha256=([0-9a-f]{64}) -->$/;
+const MARK = /^<!-- redpen-skill v=([0-9A-Za-z.+-]+) sha256=([0-9a-f]{64}) -->$/;
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const lstatOrNull = async file => {
@@ -54,9 +54,8 @@ async function ensureDirs(dirs, created) {
   }
 }
 
-// 寫入失敗時收掉這次建的空資料夾：先補上寫權限（umask 可能拿掉了），再由內往外刪。
+// 寫入失敗時收掉這次建的空資料夾，由內往外刪。
 async function removeDirs(dirs) {
-  for (const dir of dirs) await chmod(dir, 0o700).catch(() => {});
   for (const dir of [...dirs].reverse()) await rmdir(dir).catch(() => {});
 }
 
@@ -109,8 +108,12 @@ async function handle(action, loc, expected, version) {
     if (state.kind === 'modified') return skip('跳過：被改過');
     if (state.kind === 'other') return skip('跳過：不是 redpen 裝的');
     await unlink(loc.file);
+    // 資料夾裡還有別的東西：留著，照實說；刪不掉（權限）：SKILL.md 已經移除，仍算失敗。
     try { await rmdir(loc.dir); }
-    catch (error) { if (error.code !== 'ENOTEMPTY') throw error; }
+    catch (error) {
+      if (error.code === 'ENOTEMPTY') return { results: [{ path: loc.file, message: '已移除（資料夾留著，裡面還有別的東西）' }], code: 0 };
+      return { results: [{ path: loc.file, message: `失敗：${error.code ?? 'UNKNOWN'}（SKILL.md 已移除，資料夾留著）` }], code: 1 };
+    }
     return { results: [{ path: loc.file, message: '已移除' }], code: 0 };
   } catch (error) {
     await removeDirs(created);

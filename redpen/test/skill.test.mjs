@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSkill } from '../lib/skill.mjs';
@@ -393,6 +394,112 @@ test('C-110 資料夾已存在 → 權限不變、不列', () => withSandbox(sb 
   assert.equal(lstatSync(existing).mode & 0o777, 0o755);
   assert.equal(result.stdout.includes(`${existing}: 已建立資料夾`), false);
   assert.equal(result.stdout.match(/已建立資料夾$/gm).length, 5);
+}));
+
+// 測試專用的前載：固定暫存檔名（randomBytes）、或讓 link() 前一刻別人的檔冒出來（競態）。只在測試子行程裡生效。
+function preload(sb, { fixedRandom = false, raceLink = false } = {}) {
+  const file = path.join(sb.root, `preload-${fixedRandom ? 'r' : ''}${raceLink ? 'l' : ''}.mjs`);
+  writeFileSync(file, [
+    "import crypto from 'node:crypto';",
+    "import fsp from 'node:fs/promises';",
+    "import fs from 'node:fs';",
+    "import { syncBuiltinESMExports } from 'node:module';",
+    fixedRandom ? 'crypto.randomBytes = n => Buffer.alloc(n, 0xab);' : '',
+    raceLink ? "const realLink = fsp.link; fsp.link = async (from, to) => { fs.writeFileSync(to, 'theirs'); return realLink(from, to); };" : '',
+    'syncBuiltinESMExports();',
+  ].join('\n'));
+  return pathToFileURL(file).href;
+}
+const cliPre = (args, env, importUrl) => spawnSync(process.execPath, ['--import', importUrl, redpen, ...args], { env, encoding: 'utf8', timeout: 20000 });
+
+test('C-75 redpen/ 有別的東西、沒有 SKILL.md → 跳過：不是 redpen 裝的、1，不裝進別人的資料夾', () => withSandbox(sb => {
+  const dir = path.join(sb.home, '.claude', 'skills', 'redpen');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'notes.txt'), '別人的');
+  const result = cli(['skill', 'install'], sb.env);
+  assert.equal(result.status, 1);
+  assert.equal(msgOf(result, claudeSkill(sb.home)), '跳過：不是 redpen 裝的');
+  assert.equal(existsSync(claudeSkill(sb.home)), false);
+  assert.equal(readFileSync(path.join(dir, 'notes.txt'), 'utf8'), '別人的');
+}));
+
+test('C-75 SKILL.md 是連結，指到一份內容完全有效的 redpen 檔 → 不算 redpen 裝的，連結指到的不動', () => withSandbox(async sb => {
+  assert.equal(cli(['skill', 'install'], sb.env).status, 0);
+  const real = claudeSkill(sb.home);
+  const copy = path.join(sb.root, 'copy.md');
+  writeFileSync(copy, readFileSync(real));
+  rmSync(real);
+  symlinkSync(copy, real);
+  const before = readFileSync(copy);
+  const result = cli(['skill', 'install'], sb.env);
+  assert.equal(result.status, 1);
+  assert.equal(msgOf(result, real), '跳過：不是 redpen 裝的');
+  assert.deepEqual(readFileSync(copy), before);
+  assert.equal(msgOf(cli(['skill', 'status'], sb.env), real), '不是 redpen 裝的');
+}));
+
+test('C-73 新裝時別人的檔剛好冒出來 → 失敗：EEXIST、不蓋（link 不改成 rename）', () => withSandbox(sb => {
+  const result = cliPre(['skill', 'install'], sb.env, preload(sb, { raceLink: true }));
+  assert.equal(result.status, 1);
+  assert.equal(msgOf(result, claudeSkill(sb.home)), '失敗：EEXIST');
+  assert.equal(readFileSync(claudeSkill(sb.home), 'utf8'), 'theirs');
+}));
+
+test('C-108 暫存檔獨佔建立（wx）：同名的檔已存在 → 失敗：EEXIST，別人的暫存檔不動', { skip }, () => withSandbox(sb => {
+  const skills = path.join(sb.home, '.claude', 'skills');
+  mkdirSync(skills, { recursive: true });
+  writeFileSync(path.join(skills, '.redpen-tmp-abababababab'), 'mine');
+  const result = cliPre(['skill', 'install'], sb.env, preload(sb, { fixedRandom: true }));
+  assert.equal(result.status, 1);
+  assert.equal(msgOf(result, claudeSkill(sb.home)), '失敗：EEXIST');
+  assert.equal(readFileSync(path.join(skills, '.redpen-tmp-abababababab'), 'utf8'), 'mine');
+}));
+
+test('C-108 成功後 skills/ 裡不留暫存檔（新裝與更新各一次）', () => withSandbox(async sb => {
+  assert.equal(cli(['skill', 'install'], sb.env).status, 0);
+  const leftovers = () => [claudeSkill(sb.home), agentSkill(sb.home)].map(f => readdirSync(path.dirname(path.dirname(f))).filter(n => n.startsWith('.redpen-tmp-')));
+  assert.deepEqual(leftovers(), [[], []]);
+  assert.equal(cli(['skill', 'remove'], sb.env).status, 0);
+  await direct(sb, 'install', '0.0.9');
+  assert.equal(cli(['skill', 'install'], sb.env).status, 0);
+  assert.deepEqual(leftovers(), [[], []]);
+}));
+
+test('C-76 remove 只刪 SKILL.md；資料夾裡別的檔不動，回報說留著', () => withSandbox(sb => {
+  assert.equal(cli(['skill', 'install'], sb.env).status, 0);
+  const dir = path.join(sb.home, '.claude', 'skills', 'redpen');
+  writeFileSync(path.join(dir, 'notes.txt'), '別人的');
+  const result = cli(['skill', 'remove'], sb.env);
+  assert.equal(result.status, 0);
+  assert.equal(msgOf(result, claudeSkill(sb.home)), '已移除（資料夾留著，裡面還有別的東西）');
+  assert.equal(readFileSync(path.join(dir, 'notes.txt'), 'utf8'), '別人的');
+  assert.equal(existsSync(claudeSkill(sb.home)), false);
+}));
+
+test('C-76 remove 時 SKILL.md 刪了、資料夾刪不掉（skills/ 唯讀）→ 失敗：EACCES 並說明已移除、資料夾留著，1', { skip }, () => withSandbox(sb => {
+  assert.equal(cli(['skill', 'install'], sb.env).status, 0);
+  const skills = path.join(sb.home, '.claude', 'skills');
+  chmodSync(skills, 0o500);
+  try {
+    const result = cli(['skill', 'remove'], sb.env);
+    assert.equal(result.status, 1);
+    assert.equal(msgOf(result, claudeSkill(sb.home)), '失敗：EACCES（SKILL.md 已移除，資料夾留著）');
+    assert.equal(existsSync(claudeSkill(sb.home)), false);
+    assert.ok(existsSync(path.join(skills, 'redpen')));
+  } finally { chmodSync(skills, 0o700); }
+}));
+
+test('C-76 版本字串含控制字元 → 不算 redpen 裝的；status 不把 ESC 印到終端', () => withSandbox(sb => {
+  assert.equal(cli(['skill', 'install'], sb.env).status, 0);
+  const file = claudeSkill(sb.home);
+  const bytes = readFileSync(file).toString('latin1');
+  const head = bytes.slice(0, bytes.lastIndexOf('<!-- redpen-skill v='));
+  const digest = createHash('sha256').update(Buffer.from(head, 'latin1')).digest('hex');
+  writeFileSync(file, Buffer.from(`${head}<!-- redpen-skill v=0.1.0\u001b[31m sha256=${digest} -->\n`, 'latin1'));
+  const result = cli(['skill', 'status'], sb.env);
+  assert.equal(result.status, 0);
+  assert.equal(msgOf(result, file), '不是 redpen 裝的');
+  assert.doesNotMatch(result.stdout, /\u001b/);
 }));
 
 // C-45：照 DESIGN 第 9 節檢查 feedback.json 的欄位名、型別、值域；dir 給了就另查截圖檔在不在。
