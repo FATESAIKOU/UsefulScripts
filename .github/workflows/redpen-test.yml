@@ -1,0 +1,55 @@
+name: redpen-test
+on:
+  pull_request:
+    paths:
+      - "redpen/**"
+      - "!redpen/DESIGN.md" # 只改文件的 PR 不跑；AI-USAGE.md 有測試讀它，要跑
+      - "!redpen/README.md"
+permissions:
+  contents: read
+concurrency:
+  group: redpen-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      # node --test 找不到測試也會成功，所以先擋
+      - name: 有測試可跑
+        run: test -f redpen/test/core.test.mjs
+      # 工具檢查看程式在不在：還沒用到該工具的 PR 不受影響
+      - name: Chrome 在、沙箱開得了
+        if: hashFiles('redpen/lib/chrome.mjs') != ''
+        # runner 映像清單列有 Google Chrome。Ubuntu 24.04 用 AppArmor 限制非特權 user namespace，
+        # 下載版 Chrome 有開不了沙箱的回報；系統安裝的有 AppArmor profile，預期開得了，
+        # 但沒有在 runner 上實跑過。開不了就停在這一步，不要默默關掉沙箱；
+        # 確認是 runner 限制後，才在測試步驟加 REDPEN_NO_SANDBOX: "1"。
+        run: |
+          google-chrome --version
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          timeout 60 google-chrome --headless=new --disable-gpu --dump-dom about:blank > /dev/null
+      # 第 5 張單（PDF／PPTX）加入 lib/render/pdf.mjs 起自動執行
+      - name: 安裝並檢查轉檔工具
+        if: hashFiles('redpen/lib/render/pdf.mjs') != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils libreoffice-impress
+          command -v pdftoppm
+          command -v pdftotext
+          command -v soffice
+      - name: 測試
+        shell: bash # 指定 bash 才有 pipefail
+        working-directory: redpen
+        env:
+          REDPEN_REQUIRE_ALL: "1" # 缺工具時測試要紅，不准略過
+        run: |
+          node --test --test-reporter=tap test/*.test.mjs | tee "$RUNNER_TEMP/tap.txt"
+          grep -qE '^# pass [1-9]' "$RUNNER_TEMP/tap.txt"
