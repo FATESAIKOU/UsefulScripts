@@ -32,9 +32,10 @@ export async function setupUi(prefix) {
   const dirs = [];
   after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
 
-  async function start(files) {
-    const dir = await mkdtemp(path.join(tmpdir(), prefix));
-    dirs.push(dir);
+  // reuse 給了就用那個資料夾（重開＝同一份草稿，不另建、不另清）
+  async function start(files, reuse) {
+    const dir = reuse ?? await mkdtemp(path.join(tmpdir(), prefix));
+    if (!reuse) dirs.push(dir);
     const paths = [];
     for (const f of files) { const p = path.join(dir, f.name); await writeFile(p, f.bytes); paths.push(p); }
     const child = spawn(process.execPath, [entry, '--no-open', '--out', path.join(dir, 'out'), ...paths], {
@@ -48,7 +49,7 @@ export async function setupUi(prefix) {
       child.once('close', () => reject(new Error(`服務提前結束：${stderr}`)));
     });
     const exited = new Promise(resolve => child.once('close', code => resolve(code)));
-    return { url, child, exited, stderr: () => stderr, async stop() { if (child.exitCode === null) child.kill('SIGTERM'); await exited; } };
+    return { url, dir, child, exited, stderr: () => stderr, async stop() { if (child.exitCode === null) child.kill('SIGTERM'); await exited; } };
   }
 
   async function openUi(url) {

@@ -107,8 +107,8 @@ test('C-121 多塊頁上下捲之後，還沒 close 的解碼圖不超過有點�
       await page.evaluate(`document.getElementById('stage').scrollTop = Math.round(document.getElementById('stage').scrollHeight * ${at})`);
       await page.waitFor(`[...document.querySelectorAll('#sheet canvas')].some(x => { const r = x.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && x.width > 0; })`);
       await page.waitFor(ALL_VISIBLE_DRAWN);
-      // 解碼好的圖要到下一個畫格才畫（scheduleDraw 排在 rAF）；兩個畫格之後才數，不然會把「解碼好、還沒畫」的算進去
-      await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+      // 剛解碼好、還沒畫的鄰塊會讓數字暫時多一張：等條件成立（漏放的話一直超過，等到逾時就紅）
+      await page.waitFor("(() => { const drawn = [...document.querySelectorAll('#sheet canvas')].filter(c => c.width > 0).length; return __live.size <= drawn + 1; })()");
       const { live, drawn } = await page.evaluate("({ live: __live.size, drawn: [...document.querySelectorAll('#sheet canvas')].filter(c => c.width > 0).length })");
       assert.ok(live <= drawn + 1, `捲到 ${at} 之後還沒 close 的解碼圖 ${live} 張，有點陣的畫布 ${drawn} 張（上限加一）`);
     }
