@@ -670,7 +670,7 @@ $('comment').onkeydown = e => {
 addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229 || busy || finished) return;
   // 按住 Enter 的重複鍵不算新的一下（不然關掉確認框後會開出整頁意見）
-  if (e.key === 'Enter' && e.repeat && !e.shiftKey) { e.preventDefault(); return; }
+  if (e.key === 'Enter' && e.repeat && !(e.shiftKey && e.target === $('comment'))) { e.preventDefault(); return; }
   // 確認框開著：只認 Esc（＝再看看），其他鍵不作用；按鈕的 Enter 由瀏覽器處理（預設焦點在「再看看」）
   if (confirming) {
     if (e.key === 'Escape') { e.preventDefault(); closeConfirm(); }

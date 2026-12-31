@@ -1230,3 +1230,20 @@ t('#96-10 整頁 Enter 等圖時就換頁：圖畫好後不會在新頁自己開
     assert.match(await s.page.evaluate("document.querySelector('#title').textContent"), /slide-02/);
   } finally { await s.done(); }
 });
+
+t('#96-11 確認框開著時按住 Shift+Enter，確認框不會開開關關', async () => {
+  const s = await scene();
+  try {
+    await addWhole(s.page, '不開關');
+    await s.page.waitFor(savedWith('不開關'));
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await s.page.waitFor(confirmOpen);
+    // 每一個重複鍵之後都要看得到確認框開著（四次正好開關抵銷，只看最後會假綠）
+    for (let i = 0; i < 4; i++) {
+      await s.page.press('Enter', { modifiers: 8, repeat: true });
+      await pause(50);
+      assert.equal(await s.page.evaluate(confirmOpen), true, `第 ${i + 1} 個 Shift+Enter 重複鍵後，確認框不應關掉`);
+    }
+    assert.equal(s.state.plan, null);
+  } finally { await s.done(); }
+});
