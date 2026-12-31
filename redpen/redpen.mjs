@@ -77,6 +77,8 @@ async function main() {
       if (finished) return 2;
       files.push({ ...rendered, snap, type: supported.get(ext) });
     }
+    await browser.close();
+    browser = undefined;
     if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
     const stateDir = process.env.REDPEN_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'redpen', 'drafts');
     for (const file of files) {

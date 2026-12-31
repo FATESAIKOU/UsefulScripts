@@ -28,14 +28,14 @@ export async function launch(extra = []) {
   let buffer = '';
   let diagnostic = '';
   let failure;
-  proc.stderr.on('data', chunk => { diagnostic += chunk; });
+  proc.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-2000); });
   const fail = error => {
     failure ||= error;
     for (const entry of pending.values()) entry.reject(failure);
     pending.clear();
   };
   proc.on('error', error => fail(new Error(`Chrome 無法啟動；請安裝 Google Chrome 或設定 CHROME: ${error.message}`)));
-  const exited = new Promise(resolve => proc.on('close', () => {
+  const exited = new Promise(resolve => proc.on('exit', () => {
     fail(new Error(`Chrome 已結束: ${diagnostic.slice(-1000)}`));
     resolve();
   }));
@@ -74,6 +74,8 @@ export async function launch(extra = []) {
     const timer = setTimeout(() => proc.kill('SIGKILL'), 3000);
     await exited;
     clearTimeout(timer);
+    for (const stream of proc.stdio) stream?.destroy();
+    proc.unref();
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   try { await send('Browser.getVersion'); } catch (error) { await close(); throw error; }
