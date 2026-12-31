@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>圈選意見</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <b>圈選意見</b>
+    <span id="status" role="status">載入中</span>
+    <button id="cancel">不送了</button>
+  </header>
+  <nav id="side">
+    <div id="files" aria-label="檔案"></div>
+    <div id="thumbs">
+      <div class="pager">
+        <button id="previous" aria-label="上一頁">←</button>
+        <span id="page-number"></span>
+        <button id="next" aria-label="下一頁">→</button>
+      </div>
+      <div id="pages" aria-label="頁面"></div>
+    </div>
+  </nav>
+  <main id="stage">
+    <div class="bar">
+      <strong id="title"></strong>
+      <button id="whole">整頁意見（Enter）</button>
+    </div>
+    <div id="restored" hidden>這些是上次寫的，請看框的位置</div>
+    <canvas id="canvas"></canvas>
+  </main>
+  <aside id="notes">
+    <h2>意見</h2>
+    <div id="list"></div>
+    <button id="resend">本檔全部再送</button>
+    <p class="keys">← → 換頁　點或拖框　⌘Z 撤銷　⌘Enter 送出</p>
+    <button id="send">送出</button>
+  </aside>
+  <section id="editor" hidden aria-label="編輯意見">
+    <div class="head">
+      <strong id="target"></strong>
+      <button id="parent">選大一塊</button>
+      <button id="close">取消（Esc）</button>
+    </div>
+    <textarea id="comment" rows="3" placeholder="打字按 Enter；空白時按 1–6 用短語"></textarea>
+    <div id="phrases"></div>
+  </section>
+</body>
+</html>
