@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { escapeControls } from './safe.mjs';
 
 const CLOSE_GRACE_MS = 3000;
 const KILL_WAIT_MS = 1000;
@@ -85,7 +86,10 @@ export async function launch(extra = []) {
     clearTimeout(giveUp);
     // 孫行程可能還握著管子，不等它；我方這一端收掉。
     for (const stream of proc.stdio) stream?.destroy();
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(error => {
+      // 刪不掉就講出位置，讓使用者自己清；不吞掉。
+      console.error(`redpen: 刪不掉 Chrome 暫存設定檔（${escapeControls(profile)}）：${escapeControls(error.code || error.message)}`);
+    });
   }
   try { await send('Browser.getVersion'); } catch (error) { await close(); throw error; }
   return { proc, send, on: listener => { listeners.add(listener); return () => listeners.delete(listener); }, close, exited, profile };

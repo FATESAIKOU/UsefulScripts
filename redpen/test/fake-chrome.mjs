@@ -29,6 +29,8 @@ input.on('data', chunk => {
       case 'Target.closeTarget': reply(message.id, { success: true }); break;
       case 'Runtime.evaluate':
         // 模擬 Ctrl-C：整個行程群組收到訊號，Chrome 也一起死（錯誤可能比訊號先到）。
+        // 收到 SIGINT 但 Chrome 不退出、回錯誤：模擬收尾時 Chrome 還沒關完
+        if (process.env.FAKE_SIGINT_KEEP) { process.kill(process.ppid, 'SIGINT'); send({ id: message.id, error: { message: 'interrupted' } }); break; }
         if (process.env.FAKE_SIGINT_PARENT) { process.kill(process.ppid, 'SIGINT'); process.exit(1); }
         reply(message.id, { result: { value: { width: 1, height: 1 } } }); break;
       case 'Browser.close':

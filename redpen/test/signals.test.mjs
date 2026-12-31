@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,4 +161,57 @@ test('C-5 量完圖、關瀏覽器時收到訊號 → 直接以 2 結束，不�
     assert.doesNotMatch(state.stderr, /#c=/, '不該開伺服器');
     assert.equal(existsSync(path.join(dir, 'state')), false, '不該接手（寫）草稿');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('C-8 收尾中第二次訊號：Chrome 還沒關完，暫存設定檔也刪掉，碼不變', async () => {
+  const { dir, file, env } = sandbox();
+  const argvFile = path.join(dir, 'argv.json');
+  const state = start(['--no-open', file], { ...env, REDPEN_TEST_HOLD: 'teardown', FAKE_SIGINT_KEEP: '1', FAKE_IGNORE_CLOSE: '1', FAKE_ARGV_FILE: argvFile });
+  try {
+    // 第一次訊號已經讓轉檔中止；停在收尾時再送第二次
+    await waitFor(state, 'redpen: hold teardown');
+    state.child.kill('SIGINT');
+    const { code } = await exitWithin(state.child);
+    assert.equal(code, 2, state.stderr);
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
+    const profile = argv.find(arg => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
+    assert.equal(existsSync(profile), false, 'Chrome 暫存設定檔要刪掉');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('C-5 送出後 stdout 讀端不讀（寫不完）時，Ctrl-C 要結束：碼 1，並指出 feedback.json', async () => {
+  const { dir, file, env } = sandbox();
+  const out = path.join(dir, 'out');
+  mkdirSync(out, { mode: 0o700 });
+  // 這裡不讀 stdout：超過管線緩衝就會卡在寫入
+  const child = spawn(process.execPath, [redpen, '--no-open', '--out', out, file], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const state = { child, stderr: '' };
+  child.stderr.setEncoding('utf8').on('data', chunk => { state.stderr += chunk; });
+  try {
+    await waitFor(state, '#c=');
+    const { base, token } = await session(state);
+    // 每則接近 2000 字上限（含編號），40 則讓 JSON 超過管線緩衝
+    const marks = Array.from({ length: 40 }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `${'字'.repeat(1990)}${i}`, input: 'typed' }));
+    const doc = JSON.parse((await api(base, token, '/api/doc')).text);
+    const saved = await api(base, token, '/api/draft/0', { method: 'PUT', body: { baseRev: doc.files[0].rev, marks } });
+    assert.equal(saved.status, 200, saved.text);
+    const plan = JSON.parse((await api(base, token, '/api/plan', { method: 'POST', body: { revs: [JSON.parse(saved.text).rev] } })).text);
+    for (const shot of plan.files[0].shots) {
+      const up = await api(base, token, `/api/shot/${plan.planId}/${shot.name}`, { method: 'PUT', raw: png });
+      assert.equal(up.status, 204, up.text);
+    }
+    const submit = await api(base, token, '/api/submit', { method: 'POST', body: { planId: plan.planId } });
+    assert.equal(submit.status, 204, submit.text);
+    // 等發布（feedback.json 出現）且寫不完的 stdout 已經卡住
+    const feedback = path.join(out, 'feedback.json');
+    while (!existsSync(feedback) || statSync(feedback).size < 100000) await new Promise(resolve => setTimeout(resolve, 20));
+    child.kill('SIGINT');
+    const { code } = await exitWithin(child);
+    assert.equal(code, 1, state.stderr);
+    assert.match(state.stderr, /stdout 寫不完，結果在 .*feedback\.json/);
+    JSON.parse(readFileSync(feedback, 'utf8'));
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
