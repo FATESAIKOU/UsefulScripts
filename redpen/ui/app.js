@@ -22,9 +22,9 @@ let drag = null;        // {start, end, x, y, previous}
 let flash = null;       // 清單跳過去時閃一下的框（頁座標）
 let notice = '';
 let added = [];          // 這次新加的意見（⌘Z 只撤這些）
-let shown = '';
-let confirming = false; // 送出確認框開著
-let sentDone = false;   // 已送出成功，畫面顯示接著圈的說明         // 畫布上現在畫的是哪一頁（file/page）
+let shown = '';          // 畫布上現在畫的是哪一頁（file/page）
+let confirming = false;  // 送出確認框開著
+let sentDone = false;    // 已送出成功，畫面顯示接著圈的說明
 const COMMENT_LIMIT = 2000;
 const pageKey = () => `${fileIndex}/${pageIndex}`;
 const overLimit = () => [...$('comment').value.trim()].length > COMMENT_LIMIT;
@@ -490,6 +490,11 @@ function restText() {
   return first === total ? `第 ${total} 張還沒有意見` : `第 ${first}～${total} 張還沒有意見`;
 }
 
+// 確認框開著時背景設為 inert：Tab 走不到後面的畫面
+function setBackgroundInert(on) {
+  for (const el of document.querySelectorAll('body > *:not(#confirm)')) el.inert = on;
+}
+
 function requestSubmit() {
   if (busy || finished || confirming || !closeEditor(true)) return;
   if (!unsentAny()) return;
@@ -499,13 +504,16 @@ function requestSubmit() {
   $('confirm-rest').textContent = rest;
   $('confirm-rest').hidden = !rest;
   confirming = true;
+  setBackgroundInert(true);
   $('confirm').hidden = false;
   $('confirm-back').focus();
 }
 
 function closeConfirm() {
   confirming = false;
+  setBackgroundInert(false);
   $('confirm').hidden = true;
+  $('send').focus();
   refresh();
 }
 
@@ -627,6 +635,7 @@ $('phrases').replaceChildren(...PHRASES.map((phrase, i) => button(`${i + 1} ${ph
 $('comment').oninput = refresh;
 $('comment').onkeydown = e => {
   if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
   const cmd = e.metaKey || e.ctrlKey;
   if (e.key === 'Enter' && cmd) {
     e.preventDefault();
@@ -641,6 +650,8 @@ $('comment').onkeydown = e => {
 
 addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229 || busy || finished) return;
+  // 按住 Enter 的重複鍵不算新的一下（不然關掉確認框後會開出整頁意見）
+  if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
   // 確認框開著：只認 Esc（＝再看看），其他鍵不作用；按鈕的 Enter 由瀏覽器處理（預設焦點在「再看看」）
   if (confirming) {
     if (e.key === 'Escape') { e.preventDefault(); closeConfirm(); }

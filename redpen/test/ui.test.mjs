@@ -1058,3 +1058,33 @@ t('C-81 送完的畫面說明：要接著圈，請 AI 用同樣的檔再開一�
     assert.match(await s.page.evaluate("document.querySelector('#done').textContent"), /要接著圈，請 AI 用同樣的檔再開一次/);
   } finally { await s.done(); }
 });
+
+t('C-79 按住 Enter 的重複鍵不開出整頁意見；關掉確認框後焦點回到送出鈕', async () => {
+  const s = await scene();
+  try {
+    await addWhole(s.page, '重複鍵');
+    await s.page.waitFor(savedWith('重複鍵'));
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await s.page.waitFor(confirmOpen);
+    await s.page.press('Enter');
+    await s.page.waitFor(`${confirmOpen} === false`);
+    assert.equal(await s.page.evaluate("document.activeElement.id"), 'send');
+    for (let i = 0; i < 3; i++) await s.page.press('Enter', { repeat: true });
+    await pause(200);
+    assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true);
+    assert.equal(s.state.plan, null);
+  } finally { await s.done(); }
+});
+
+t('C-79 確認框開著時 Tab 走不到背景的按鈕', async () => {
+  const s = await scene();
+  try {
+    await addWhole(s.page, '不跳出');
+    await s.page.waitFor(savedWith('不跳出'));
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await s.page.waitFor(confirmOpen);
+    for (let i = 0; i < 4; i++) await s.page.press('Tab');
+    assert.notEqual(await s.page.evaluate("document.activeElement.closest('#confirm')"), null);
+    assert.equal(await s.page.evaluate("document.querySelector('#side').inert"), true);
+  } finally { await s.done(); }
+});

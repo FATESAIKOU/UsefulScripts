@@ -52,6 +52,12 @@ export async function openPage(browser, url) {
       if (event.sessionId === sessionId && event.method === 'Page.loadEventFired') { off(); resolve(); }
     });
   });
+  // 離開提醒（beforeunload）會跳出對話框：自動接受，不然會擋住關分頁與之後的操作
+  browser.on(event => {
+    if (event.sessionId === sessionId && event.method === 'Page.javascriptDialogOpening') {
+      rawSend('Page.handleJavaScriptDialog', { accept: true }, sessionId).catch(() => {});
+    }
+  });
   await send('Page.navigate', { url });
   await withTimeout(loaded, CDP_TIMEOUT, '頁面載入（load 事件）');
 
@@ -74,14 +80,15 @@ export async function openPage(browser, url) {
     })`);
   }
 
-  async function press(key, { modifiers = 0, keyCode } = {}) {
+  async function press(key, { modifiers = 0, keyCode, repeat = false } = {}) {
     const info = keyInfo(key);
     const base = {
       key, code: info.code, windowsVirtualKeyCode: keyCode ?? info.windowsVirtualKeyCode, modifiers,
     };
     const text = key === 'Enter' ? '\r' : (modifiers ? undefined : info.text);
-    await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...base, text, unmodifiedText: text });
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    // repeat：按住不放產生的重複鍵（keydown 的 repeat 旗標為 true）
+    await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...base, text, unmodifiedText: text, autoRepeat: repeat });
+    if (!repeat) await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
 
   async function type(text) {
