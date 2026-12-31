@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { deflateSync } from 'node:zlib';
 import { mkdirSync, mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -48,6 +49,31 @@ function makePdf(pages, { encrypt = false, cropbox = false, badXref = false, fon
   return Buffer.from(out, 'latin1');
 }
 
+// 組裝 PDF：objs 第 i 項是物件 i+1 的內容（字串，每個字元一個位元組）。
+function assemble(objs) {
+  let out = '%PDF-1.4\n';
+  const offsets = objs.map((body, i) => { const at = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) out += `${String(at).padStart(10, '0')} 00000 n \n`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+// 一頁，裡面是一張內嵌的灰階大圖（Flate 壓縮；大部分白、中間一塊黑）。
+function makeImagePdf(imgW, imgH) {
+  const raw = Buffer.alloc(imgW * imgH, 255);
+  for (let y = Math.floor(imgH / 4); y < Math.floor(imgH / 2); y++) raw.fill(0, y * imgW + Math.floor(imgW / 4), y * imgW + Math.floor(imgW / 2));
+  const image = deflateSync(raw).toString('latin1');
+  const content = 'q 612 0 0 792 0 0 cm /Im1 Do Q';
+  return assemble([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    `<< /Type /XObject /Subtype /Image /Width ${imgW} /Height ${imgH} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${image.length} >>\nstream\n${image}\nendstream`,
+  ]);
+}
+
 // —— 工具與輔助 ——
 const have = name => spawnSync('sh', ['-c', `command -v ${name}`]).status === 0;
 // 缺工具：CI（REDPEN_REQUIRE_ALL=1）紅，本機略過。回傳 false 表示已略過。
@@ -77,7 +103,38 @@ function childrenOf(pid) {
   }
   return out;
 }
-// 有記時間、峰值記憶體（/proc 的 VmHWM）、同時看到的子行程數；逾時就 SIGKILL。
+// 有 /usr/bin/time 用它的 %M（子行程最高 RSS）；沒有就抽樣 /proc 的 VmHWM。抽不到樣本 → peakKb 為 null，報告寫「沒量到」。
+function timedRun(cmd, args, { timeout = 120000 } = {}) {
+  const useTime = existsSync('/usr/bin/time');
+  const timeFile = path.join(tmpdir(), `probe-time-${process.pid}-${Math.random().toString(36).slice(2)}.txt`);
+  return new Promise(resolve => {
+    const started = Date.now();
+    const child = useTime
+      ? spawn('/usr/bin/time', ['-f', '%M %e', '-o', timeFile, cmd, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let samples = 0;
+    let polled = 0;
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const poll = useTime ? null : setInterval(() => { samples++; polled = Math.max(polled, vmHwm(child.pid)); }, 20);
+    const killer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.on('exit', (code, signal) => {
+      if (poll) clearInterval(poll);
+      clearTimeout(killer);
+      let peakKb = null;
+      let method = '沒量到';
+      if (useTime) {
+        try { peakKb = Number(readFileSync(timeFile, 'utf8').trim().split(/\s+/)[0]); method = '/usr/bin/time %M'; } catch {}
+        try { rmSync(timeFile, { force: true }); } catch {}
+      } else if (samples > 0 && polled > 0) { peakKb = polled; method = '/proc 抽樣'; }
+      resolve({ code, signal, stdout, stderr, elapsedMs: Date.now() - started, peakKb, method, timedOut: signal === 'SIGKILL' });
+    });
+  });
+}
+// 同時看到的子行程數（抽樣）；只記錄，太快結束的行程可能漏掉。
+
 function measure(cmd, args, { timeout = TOOL_MS } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
@@ -165,8 +222,8 @@ test('#87 探針 2 加密、截斷、壞交叉表：pdftotext 的結束碼與輸
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#87 探針 3 pdftoppm 的部分輸出：exit 0 但 PNG 缺頁？（多種壞法）', { timeout: 300000 }, t => {
-  if (!ready(t, ['pdftoppm'])) return;
+test('#87 探針 3 壞檔：pdftotext 的 <page> 數與 pdftoppm 的 PNG 張數（兩個結束碼一起印）', { timeout: 300000 }, t => {
+  if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
   const dir = dirOf();
   try {
     const N = 5;
@@ -185,16 +242,20 @@ test('#87 探針 3 pdftoppm 的部分輸出：exit 0 但 PNG 缺頁？（多種�
       尾端截掉95: good.subarray(0, Math.floor(good.length * 0.95)),
       尾端截掉99: good.subarray(0, Math.floor(good.length * 0.99)),
     };
-    const seen = [];
+    const rows = [];
     Object.entries(variants).forEach(([name, data], k) => {
       const file = write(dir, `v${k}.pdf`, data);
-      const r = run('pdftoppm', ['-r', '36', '-png', file, path.join(dir, `v${k}-`)]);
-      const pngs = pngIn(dir, `v${k}-`);
-      const partial = r.code === 0 && pngs.length < N;
-      if (partial) seen.push(name);
-      diag(t, `3 ${name}`, { code: r.code, signal: r.signal, pngs: pngs.length, expected: N, exit0Partial: partial, stderr: r.stderr.split('\n').slice(0, 2) });
+      const html = run('pdftotext', ['-bbox-layout', file, '-']);
+      const pdftotextPages = (html.stdout.match(/<page /g) ?? []).length;
+      const ppm = run('pdftoppm', ['-r', '36', '-png', file, path.join(dir, `v${k}-`)]);
+      const pngs = pngIn(dir, `v${k}-`).length;
+      // 兩個都 exit 0、張數一致、但和真正頁數不同：這種最危險（成功條件會通過）。
+      const sameWrong = html.code === 0 && ppm.code === 0 && pdftotextPages === pngs && pngs !== N;
+      rows.push({ name, sameWrong, pdftotextPages, pngs });
+      diag(t, `3 ${name}`, { trueN: N, pdftotext: { code: html.code, pages: pdftotextPages }, pdftoppm: { code: ppm.code, signal: ppm.signal, pngs }, sameWrong });
     });
-    diag(t, '3 符不符設計假設（exit 0 但缺頁，靠編號比對擋）', seen.length ? `符：觀察到 exit 0 缺頁的變體 ${seen.join('、')}` : '未觀察到：所有變體不是 exit≠0 就是 PNG 數完整');
+    const list = rows.filter(r => r.sameWrong).map(r => `${r.name}（<page> ${r.pdftotextPages}、PNG ${r.pngs}、真實 ${N}）`);
+    diag(t, '3 摘要：兩個都 exit 0、張數一致、但和真正頁數不同', list.length ? list : '無');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -311,19 +372,30 @@ test('#87 探針 6 -cropbox 下兩工具的頁寬高（有、無 CropBox）', { 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#87 探針 7 極大頁面與 100 頁的時間、記憶體（合計 120 秒內）', { timeout: 600000 }, async t => {
+test('#87 探針 7 設計的產品指令：時間與最高記憶體（100 頁、極大頁、內嵌大圖）', { timeout: 900000 }, async t => {
   if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
   const dir = dirOf();
+  const mem = r => (r.peakKb === null ? '沒量到' : `${r.peakKb} kB（${r.method}）`);
   try {
+    // 產品旗標：pdftotext -bbox-layout -cropbox -l 101；pdftoppm -png -scale-to 2000 -cropbox
     const hundred = write(dir, 'hundred.pdf', makePdf(Array.from({ length: 100 }, (_, i) => ({ w: 612, h: 792, text: { x: 72, y: 700, str: `Page ${i + 1}` } }))));
-    const text = await measure('pdftotext', ['-bbox-layout', hundred, path.join(dir, 'hundred.html')], { timeout: 120000 });
-    const images = await measure('pdftoppm', ['-r', '150', '-png', hundred, path.join(dir, 'h')], { timeout: 120000 });
-    diag(t, '7 100 頁 pdftotext', { code: text.code, elapsedMs: text.elapsedMs, peakKb: text.peakKb });
-    diag(t, '7 100 頁 pdftoppm -r 150', { code: images.code, elapsedMs: images.elapsedMs, peakKb: images.peakKb, pngs: pngIn(dir, 'h').length });
-    diag(t, '7 100 頁合計秒數（設計假設：120 秒內）', Math.round((text.elapsedMs + images.elapsedMs) / 1000));
+    const t100 = await timedRun('pdftotext', ['-bbox-layout', '-cropbox', '-l', '101', hundred, path.join(dir, 'hundred.html')]);
+    const i100 = await timedRun('pdftoppm', ['-png', '-scale-to', '2000', '-cropbox', hundred, path.join(dir, 'h')]);
+    diag(t, '7 100 頁 pdftotext', { code: t100.code, elapsedMs: t100.elapsedMs, peak: mem(t100) });
+    diag(t, '7 100 頁 pdftoppm -scale-to 2000', { code: i100.code, elapsedMs: i100.elapsedMs, peak: mem(i100), pngs: pngIn(dir, 'h').length });
+    diag(t, '7 100 頁合計秒數（設計假設：120 秒內）', Math.round((t100.elapsedMs + i100.elapsedMs) / 1000));
+
     const giant = write(dir, 'giant.pdf', makePdf([{ w: 14400, h: 14400, text: { x: 100, y: 100, str: 'Giant' } }]));
-    const big = await measure('pdftoppm', ['-r', '72', '-png', giant, path.join(dir, 'g')], { timeout: 120000 });
-    diag(t, '7 極大頁 14400×14400 pdftoppm -r 72', { code: big.code, signal: big.signal, timedOut: big.timedOut, elapsedMs: big.elapsedMs, peakKb: big.peakKb, stderr: big.stderr.split('\n')[0] });
+    const gt = await timedRun('pdftotext', ['-bbox-layout', '-cropbox', '-l', '101', giant, path.join(dir, 'giant.html')]);
+    const gi = await timedRun('pdftoppm', ['-png', '-scale-to', '2000', '-cropbox', giant, path.join(dir, 'g')]);
+    diag(t, '7 極大頁 14400×14400 pdftotext', { code: gt.code, elapsedMs: gt.elapsedMs, peak: mem(gt) });
+    diag(t, '7 極大頁 14400×14400 pdftoppm -scale-to 2000', { code: gi.code, signal: gi.signal, timedOut: gi.timedOut, elapsedMs: gi.elapsedMs, peak: mem(gi), stderr: gi.stderr.split('\n')[0] });
+
+    const image = write(dir, 'image.pdf', makeImagePdf(8000, 6000));
+    const it = await timedRun('pdftotext', ['-bbox-layout', '-cropbox', '-l', '101', image, path.join(dir, 'image.html')]);
+    const ii = await timedRun('pdftoppm', ['-png', '-scale-to', '2000', '-cropbox', image, path.join(dir, 'i')]);
+    diag(t, '7 內嵌大圖 8000×6000 pdftotext', { code: it.code, elapsedMs: it.elapsedMs, peak: mem(it) });
+    diag(t, '7 內嵌大圖 8000×6000 pdftoppm -scale-to 2000', { code: ii.code, signal: ii.signal, timedOut: ii.timedOut, elapsedMs: ii.elapsedMs, peak: mem(ii), pngs: pngIn(dir, 'i').length });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
