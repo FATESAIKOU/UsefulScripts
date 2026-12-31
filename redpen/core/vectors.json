@@ -1,0 +1,6 @@
+[
+ {"name":"bounds","fn":"boundsOf","args":[[[3,4],[1,9]]],"out":{"x":1,"y":4,"w":2,"h":5}},
+ {"name":"empty target","fn":"nameOf","args":[null],"out":"這個位置"},
+ {"name":"numbering","fn":"numberMarks","args":[[{"page":1,"box":null,"itemId":null,"label":"整頁","comment":"好","input":"typed"}]],"out":[{"page":1,"box":null,"itemId":null,"label":"整頁","comment":"好","input":"typed","n":1}]},
+ {"name":"small page","fn":"planShots","args":[{"width":1,"height":1,"items":[]},[{"n":1,"box":null}]],"out":[{"y0":0,"w":1,"h":1,"scale":1,"width":1,"height":1,"ns":[1]}]}
+]
