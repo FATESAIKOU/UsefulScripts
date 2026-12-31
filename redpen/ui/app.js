@@ -25,6 +25,7 @@ let added = [];          // 這次新加的意見（⌘Z 只撤這些）
 let shown = '';          // 畫布上現在畫的是哪一頁（file/page）
 let confirming = false;  // 送出確認框開著
 let sentDone = false;    // 已送出成功，畫面顯示接著圈的說明
+let wholePending = '';   // 整頁意見的 Enter 按在圖還沒畫完時記下的頁（file/page）；換頁、開小框、開確認框就作廢
 const COMMENT_LIMIT = 2000;
 const pageKey = () => `${fileIndex}/${pageIndex}`;
 const overLimit = () => [...$('comment').value.trim()].length > COMMENT_LIMIT;
@@ -215,6 +216,11 @@ function drawPage(tiles) {
   canvas.width = pg.width;
   canvas.height = pg.height;
   shown = pageKey();
+  if (wholePending) {
+    const want = wholePending;
+    wholePending = '';
+    if (want === pageKey() && !editor && !confirming) queueMicrotask(openWhole);
+  }
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
   drawShot(ctx, tiles, { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns }, numbered);
   for (const mark of f.marks) {
@@ -288,12 +294,17 @@ function pageButton(i) {
   return el;
 }
 
+// 跨檔的頁碼：這個檔前面所有頁加上這一頁的序號（清單與確認框用）
+function pagesBefore(fi = fileIndex) {
+  return files.slice(0, fi).reduce((n, f) => n + f.pages.length, 0);
+}
+
 function noteRow(mark, i, number) {
   const row = document.createElement('div');
   row.className = mark.sent ? 'note sent' : 'note';
   const dot = document.createElement('i');
   dot.textContent = number ? String(number) : '—';
-  const where = button(`第 ${mark.page} 頁　${mark.label}${mark.sent ? '　已送出過' : ''}`, () => jumpTo(i), 'where');
+  const where = button(`第 ${pagesBefore() + mark.page} 頁　${mark.label}${mark.sent ? '　已送出過' : ''}`, () => jumpTo(i), 'where');
   const del = button('刪', () => {
     if (!closeEditor(true)) return;
     const f = current();
@@ -344,6 +355,7 @@ function render() {
 // ---- 小框 ----
 
 function openEditor(target, index = null, text = '') {
+  wholePending = '';
   if (busy || finished) return;
   editor = { target: { box: target.box, itemId: target.itemId, label: target.label }, index };
   $('target').textContent = target.label;
@@ -400,7 +412,10 @@ function saveEditor(text, input) {
 }
 
 function openWhole() {
-  if (busy || finished || shown !== pageKey() || !closeEditor(true)) return;
+  if (busy || finished) return;
+  // 圖還沒畫完：記下來，畫好後補開，不默默丟掉這一下
+  if (shown !== pageKey()) { wholePending = pageKey(); return; }
+  if (!closeEditor(true)) return;
   openEditor({ box: null, itemId: null, label: '整頁' });
 }
 
@@ -416,6 +431,7 @@ function point(e) {
 // ---- 導覽 ----
 
 function navigate(f, p) {
+  wholePending = '';
   if (!closeEditor(true)) return;
   fileIndex = f;
   pageIndex = p;
@@ -496,6 +512,7 @@ function setBackgroundInert(on) {
 }
 
 function requestSubmit() {
+  wholePending = '';
   if (busy || finished || confirming || !closeEditor(true)) return;
   if (!unsentAny()) return;
   const count = files.reduce((n, f) => n + f.marks.filter(m => !m.sent).length, 0);
@@ -611,6 +628,8 @@ $('resend').onclick = () => {
 };
 $('send').onclick = requestSubmit;
 $('confirm-back').onclick = closeConfirm;
+// 點到遮罩不搶焦點：焦點留在確認框裡（連按兩下時第二下不會把焦點丟到背景）
+$('confirm').addEventListener('mousedown', e => { if (e.target === e.currentTarget) e.preventDefault(); });
 $('confirm-send').onclick = () => { closeConfirm(); submit(); };
 $('cancel').onclick = async () => {
   try {
@@ -635,7 +654,7 @@ $('phrases').replaceChildren(...PHRASES.map((phrase, i) => button(`${i + 1} ${ph
 $('comment').oninput = refresh;
 $('comment').onkeydown = e => {
   if (e.isComposing || e.keyCode === 229) return;
-  if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
+  if (e.key === 'Enter' && e.repeat && !e.shiftKey) { e.preventDefault(); return; }
   const cmd = e.metaKey || e.ctrlKey;
   if (e.key === 'Enter' && cmd) {
     e.preventDefault();
@@ -651,7 +670,7 @@ $('comment').onkeydown = e => {
 addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229 || busy || finished) return;
   // 按住 Enter 的重複鍵不算新的一下（不然關掉確認框後會開出整頁意見）
-  if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
+  if (e.key === 'Enter' && e.repeat && !(e.shiftKey && e.target === $('comment'))) { e.preventDefault(); return; }
   // 確認框開著：只認 Esc（＝再看看），其他鍵不作用；按鈕的 Enter 由瀏覽器處理（預設焦點在「再看看」）
   if (confirming) {
     if (e.key === 'Escape') { e.preventDefault(); closeConfirm(); }

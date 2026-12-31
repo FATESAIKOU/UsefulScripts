@@ -54,6 +54,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     draftPuts: 0,
     failCancel: false,
     pageHold: null,
+    pageFail: false,
     // 把存活連線全部斷掉（像瀏覽器回收了連線）
     dropAlive: () => { for (const s of streams) s.destroy(); },
   };
@@ -87,6 +88,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     }
     if (path === '/api/doc') return json(200, { files: state.files });
     if (path.startsWith('/api/page/')) {
+      if (state.pageFail) { res.statusCode = 500; return res.end(); }
       if (state.pageHold) await held(state.pageHold);
       res.setHeader('Content-Type', 'image/png');
       return res.end(png);
