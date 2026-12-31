@@ -63,12 +63,12 @@ test('C-16 HTML 色塊 fixture：元素框內像素是該色，含頁面圖上 y
   const page = result.pages[0];
   const low = page.items.find(i => i.id === '#low');
   const high = page.items.find(i => i.id === '#high');
-  assert.ok(high.box[1] > 16384, `高處的框要在 y>16384（實際 ${high.box[1]}）`);
-  const points = [[low.box[0] + 10, low.box[1] + 10], [high.box[0] + 10, high.box[1] + 10]];
-  const lowTile = tileOf(page.tiles, low.box[1] + 10);
-  const highTile = tileOf(page.tiles, high.box[1] + 10);
-  const a = await pixelsOf(lowTile.png, [[low.box[0] + 10, low.box[1] + 10 - lowTile.y]]);
-  const b = await pixelsOf(highTile.png, [[high.box[0] + 10, high.box[1] + 10 - highTile.y]]);
+  assert.ok(high.box.y > 16384, `高處的框要在 y>16384（實際 ${high.box.y}）`);
+  const points = [[low.box.x + 10, low.box.y + 10], [high.box.x + 10, high.box.y + 10]];
+  const lowTile = tileOf(page.tiles, low.box.y + 10);
+  const highTile = tileOf(page.tiles, high.box.y + 10);
+  const a = await pixelsOf(lowTile.png, [[low.box.x + 10, low.box.y + 10 - lowTile.y]]);
+  const b = await pixelsOf(highTile.png, [[high.box.x + 10, high.box.y + 10 - highTile.y]]);
   assert.deepEqual(a.px[0], [0, 255, 0]);
   assert.deepEqual(b.px[0], [0, 0, 255]);
   assert.equal(points.length, 2);
@@ -85,10 +85,10 @@ test('C-17 9000 CSS px 高的 HTML → pages 1、三塊，底部標記在最後�
   assert.equal(page.tiles.length, 3, `實際 ${page.tiles.length} 塊`);
   assert.equal(page.height, 18000);
   const bottom = page.items.find(i => i.id === '#bottom');
-  assert.equal(tileOf(page.tiles, bottom.box[1]), page.tiles[2]);
+  assert.equal(tileOf(page.tiles, bottom.box.y), page.tiles[2]);
   const cross = page.items.filter(i => i.id === '#cross');
   assert.equal(cross.length, 1, '跨兩塊的元素只有一個');
-  assert.equal(cross[0].box[3], 400, '框高是兩塊的總和（200 CSS px × 2）');
+  assert.equal(cross[0].box.h, 400, '框高是兩塊的總和（200 CSS px × 2）');
 });
 
 test('C-18 IntersectionObserver 捲到才顯示的區塊、30 秒 CSS 淡入的區塊在圖上看得到', async () => {
@@ -103,9 +103,9 @@ test('C-18 IntersectionObserver 捲到才顯示的區塊、30 秒 CSS 淡入的�
   const page = result.pages[0];
   const lazy = page.items.find(i => i.id === '#lazy');
   const fade = page.items.find(i => i.id === '#fade');
-  const [lp] = (await pixelsOf(tileOf(page.tiles, lazy.box[1] + 4).png, [[4, 4 + lazy.box[1] - tileOf(page.tiles, lazy.box[1] + 4).y]])).px;
-  const fadeTile = tileOf(page.tiles, fade.box[1] + 4);
-  const [fp] = (await pixelsOf(fadeTile.png, [[4, 4 + fade.box[1] - fadeTile.y]])).px;
+  const [lp] = (await pixelsOf(tileOf(page.tiles, lazy.box.y + 4).png, [[4, 4 + lazy.box.y - tileOf(page.tiles, lazy.box.y + 4).y]])).px;
+  const fadeTile = tileOf(page.tiles, fade.box.y + 4);
+  const [fp] = (await pixelsOf(fadeTile.png, [[4, 4 + fade.box.y - fadeTile.y]])).px;
   assert.deepEqual(lp, [0, 170, 0], '捲到才顯示的區塊要在圖上');
   assert.deepEqual(fp, [170, 0, 0], '30 秒淡入的區塊要是最後的樣子');
 });
