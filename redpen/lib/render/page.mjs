@@ -69,7 +69,7 @@ const COLLECT = `(mode => {
   const one = Element.prototype.querySelector;
   const cap = s => { const t = (s ?? '').trim(); return t === '' ? null : [...t].slice(0, ${NAME_MAX}).join(''); };
   const box = el => { const r = rectOf.call(el); const x = r.left + scrollX, y = r.top + scrollY;
-    return [Math.floor(x * 2), Math.floor(y * 2), Math.ceil((x + r.width) * 2) - Math.floor(x * 2), Math.ceil((y + r.height) * 2) - Math.floor(y * 2)]; };
+    return { x: Math.floor(x * 2), y: Math.floor(y * 2), w: Math.ceil((x + r.width) * 2) - Math.floor(x * 2), h: Math.ceil((y + r.height) * 2) - Math.floor(y * 2) }; };
   if (mode === 'text') {
     const els = [...qsa.call(document, '.line')];
     globalThis.__redpenEls = els;
@@ -121,10 +121,16 @@ function checkSize(size) {
   }
   return size;
 }
+// 框是 {x,y,w,h}（DESIGN 第 7 節 Box），不多不少，數字要有限
+const BOX_KEYS = ['h', 'w', 'x', 'y'];
+function isBox(b) {
+  return b !== null && typeof b === 'object' && !Array.isArray(b) && Object.keys(b).sort().join() === BOX_KEYS.join()
+    && BOX_KEYS.every(k => Number.isFinite(b[k]));
+}
 function checkItems(items) {
   if (!Array.isArray(items)) throw new Error('拍圖時量不到元素');
   for (const item of items) {
-    const ok = typeof item.id === 'string' && Array.isArray(item.box) && item.box.length === 4 && item.box.every(Number.isFinite)
+    const ok = typeof item.id === 'string' && isBox(item.box)
       && (item.text === null || (typeof item.text === 'string' && [...item.text].length <= NAME_MAX));
     if (!ok) throw new Error('拍圖時元素的資料不合規則');
   }

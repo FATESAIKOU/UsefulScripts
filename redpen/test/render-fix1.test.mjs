@@ -110,7 +110,7 @@ function fakeBrowser({ captureDelays = [], closed = [] }) {
   const evaluateValue = expression => {
     if (expression.includes('scrollTo')) return undefined;
     if (expression.includes('scrollWidth')) return { width: 1000, height: 10000 };
-    if (expression.includes('CSS.escape')) return [{ id: '#x', box: [0, 0, 10, 10], parent: null, text: 'x', line: null }];
+    if (expression.includes('CSS.escape')) return [{ id: '#x', box: { x: 0, y: 0, w: 10, h: 10 }, parent: null, text: 'x', line: null }];
     return [[0, 0]];
   };
   return {
