@@ -45,6 +45,33 @@ function pngDimensions(data) {
   return [data.readUInt32BE(16), data.readUInt32BE(20)];
 }
 
+// 一個檔的送出計畫：編號、切圖、截圖檔名（圈選與 render 共用）。
+export function planFile(pages, marks, fileIndex) {
+  const numbered = numberMarks(marks);
+  const shots = pages.flatMap((page, pi) => planShots(page, numbered.filter(m => m.page === pi + 1)).map((shot, si) => ({ ...shot, page: pi + 1, name: `f${String(fileIndex + 1).padStart(2, '0')}-p${String(pi + 1).padStart(3, '0')}-${String(si + 1).padStart(2, '0')}.png` })));
+  return { marks: numbered, shots };
+}
+
+// 組 JSON、寫截圖與暫存 JSON、發布；失敗時刪掉這次寫的檔。beforePublish 在改名前同步呼叫。
+export function writeResult(output, files, planned, images, beforePublish = () => {}) {
+  const feedback = buildFeedback({ dir: output.dir, files: files.map((file, i) => ({ path: file.snap.path, sha256: file.snap.sha256, changed: snapshotChanged(file.snap), kind: file.kind, warnings: file.warnings, pages: file.pages, marks: planned[i].marks, shots: planned[i].shots })) });
+  const json = `${JSON.stringify(feedback)}\n`;
+  const before = new Set(output.files);
+  try {
+    for (const [name, data] of images) writeOutput(output, name, data);
+    writeOutput(output, 'feedback.json.tmp', json);
+    beforePublish();
+    publishOutput(output);
+  } catch (error) {
+    for (const name of output.files) {
+      if (before.has(name)) continue;
+      try { assertOutput(output); unlinkSync(path.join(output.dir, name)); output.files.delete(name); } catch {}
+    }
+    throw error;
+  }
+  return json;
+}
+
 export function createResult(files, output, { onPublished = () => {}, onCancel = () => {} } = {}) {
   let plan;
   let published = false;
@@ -71,9 +98,7 @@ export function createResult(files, output, { onPublished = () => {}, onCancel =
       if (files.some((f, i) => f.draft.rev !== input.revs[i])) conflict('stale_page');
       const planned = files.map((file, fi) => {
         const indexes = file.draft.marks.map((m, i) => m.sent ? -1 : i).filter(i => i >= 0);
-        const marks = numberMarks(indexes.map(i => file.draft.marks[i]));
-        const shots = file.pages.flatMap((page, pi) => planShots(page, marks.filter(m => m.page === pi + 1)).map((shot, si) => ({ ...shot, page: pi + 1, name: `f${String(fi + 1).padStart(2, '0')}-p${String(pi + 1).padStart(3, '0')}-${String(si + 1).padStart(2, '0')}.png` })));
-        return { marks, shots, indexes };
+        return { ...planFile(file.pages, indexes.map(i => file.draft.marks[i]), fi), indexes };
       });
       plan = { planId: randomBytes(24).toString('base64url'), files: planned, images: new Map() };
       return { planId: plan.planId, files: planned.map(({ marks, shots }) => ({ marks, shots })) };
@@ -98,22 +123,7 @@ export function createResult(files, output, { onPublished = () => {}, onCancel =
       current();
       if (!plan || input.planId !== plan.planId) conflict('stale_plan');
       if (plan.files.some(f => f.shots.some(s => !plan.images.has(s.name)))) conflict('missing_shot');
-      const feedback = buildFeedback({ dir: output.dir, files: files.map((file, i) => ({ path: file.snap.path, sha256: file.snap.sha256, changed: snapshotChanged(file.snap), kind: file.kind, warnings: file.warnings, pages: file.pages, marks: plan.files[i].marks, shots: plan.files[i].shots })) });
-      const json = `${JSON.stringify(feedback)}\n`;
-      const before = new Set(output.files);
-      try {
-        for (const [name, data] of plan.images) { writeOutput(output, name, data); }
-        writeOutput(output, 'feedback.json.tmp', json);
-        current();
-        holdSync('checked');
-        publishOutput(output);
-      } catch (error) {
-        for (const name of output.files) {
-          if (before.has(name)) continue;
-          try { assertOutput(output); unlinkSync(path.join(output.dir, name)); output.files.delete(name); } catch {}
-        }
-        throw error;
-      }
+      const json = writeResult(output, files, plan.files, plan.images, () => { current(); holdSync('checked'); });
       published = true;
       files.forEach((file, i) => {
         if (!plan.files[i].indexes.length) return;
