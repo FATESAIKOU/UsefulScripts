@@ -57,6 +57,8 @@ async function main() {
   const signal = () => {
     if (!tearingDown) return stop(2);
     browser?.proc.kill('SIGKILL');
+    // 不清的話 --out 會留下 .redpen，下次同一個資料夾會因為非空被拒。已發布的結果 cleanupOutput 不會動。
+    try { if (output) cleanupOutput(output); } catch {}
     process.exit(teardownCode);
   };
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, signal);
@@ -158,6 +160,7 @@ async function main() {
     return 1;
   } finally {
     tearingDown = true;
+    await hold('teardown');
     if (server) await server.close();
     if (browser) await browser.close();
     if (output) cleanupOutput(output);

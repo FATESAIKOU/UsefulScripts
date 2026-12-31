@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,6 +108,51 @@ test('轉檔中收到 Ctrl-C（Chrome 同時被殺）→ 2，不是 1', async ()
     assert.equal(code, 2, stderr);
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('收尾中收到第二次訊號：結束碼不變、--out 沒有 .redpen、同一個 --out 能再用', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-second-'));
+  const file = path.join(dir, 'a.png');
+  writeFileSync(file, png);
+  const out = path.join(dir, 'out');
+  mkdirSync(out, { mode: 0o700 });
+  const env = { ...process.env, CHROME: fakeChrome(dir), REDPEN_STATE_DIR: path.join(dir, 'state') };
+  const run = (extraEnv) => {
+    const child = spawn(process.execPath, [redpen, '--no-open', '--out', out, file], { env: { ...env, ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    return { child, stderr: () => stderr };
+  };
+  const waitFor = async (state, text) => {
+    while (!state.stderr().includes(text)) {
+      if (state.child.exitCode !== null) assert.fail(`exited early: ${state.stderr()}`);
+      await sleep(20);
+    }
+  };
+  const first = run({ REDPEN_TEST_HOLD: 'teardown' });
+  try {
+    await waitFor(first, '#c=');
+    first.child.kill('SIGTERM');
+    await waitFor(first, 'redpen: hold teardown');
+    first.child.kill('SIGTERM');
+    const [code] = await once(first.child, 'exit');
+    assert.equal(code, 2, first.stderr());
+    assert.equal(readdirSync(out).includes('.redpen'), false, '收尾中的第二次訊號後不該留下 .redpen');
+  } finally {
+    if (first.child.exitCode === null) first.child.kill('SIGKILL');
+  }
+  const again = run({});
+  try {
+    await waitFor(again, '#c=');
+    again.child.kill('SIGTERM');
+    const [code] = await once(again.child, 'exit');
+    assert.equal(code, 2, again.stderr());
+    assert.doesNotMatch(again.stderr(), /不是空的/, '同一個 --out 應該能再用');
+  } finally {
+    if (again.child.exitCode === null) again.child.kill('SIGKILL');
     rmSync(dir, { recursive: true, force: true });
   }
 });
