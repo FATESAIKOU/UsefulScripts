@@ -17,7 +17,7 @@ import { escapeControls } from './lib/safe.mjs';
 import { parseReply, readReply } from './lib/reply.mjs';
 import { runSkill } from './lib/skill.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const usage = '用法: redpen [--no-open] [--out <資料夾>] [--] <圖片...>';
 const renderUsage = '用法: redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片...>';
 const skillUsage = '用法: redpen skill install | remove | status';
@@ -28,6 +28,7 @@ const help = [
   '  redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片> [<圖片> …]',
   '  redpen skill install | remove | status',
   '  redpen --help | --version',
+  '支援：圖片（PNG、JPEG、WebP、GIF）、網頁（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown，只收 UTF-8）。render 只收圖片。',
   '',
   'skill 把使用說明裝成 Claude Code、Codex、Antigravity 的 skill（寫家目錄）。',
   '  install 建立缺的資料夾（權限 0700），每建一個就印一行「已建立資料夾」。',
@@ -165,7 +166,7 @@ async function main() {
     const snaps = options.inputs.map(input => {
       try {
         const ext = path.extname(input).toLowerCase();
-        if (!exts.has(ext)) throw new Error('目前只支援 PNG、JPEG、WebP、GIF 圖片');
+        if (!exts.has(ext)) throw new Error(options.render ? '目前只支援 PNG、JPEG、WebP、GIF 圖片' : '目前只支援 PNG、JPEG、WebP、GIF、HTML（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown）');
         if (!statSync(input, { throwIfNoEntry: false })?.isFile()) throw new Error('不是一般檔案或不存在');
         const snap = snapshot(input);
         if (seen.has(snap.realpath)) throw new Error('重複檔案');
