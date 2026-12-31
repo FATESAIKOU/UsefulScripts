@@ -36,6 +36,7 @@ redpen/
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
   ui/             index.html、app.js、style.css
+  package.json    只有 `"type": "module"`
   test/  README.md  AI-USAGE.md  DESIGN.md
 ```
 
@@ -162,35 +163,106 @@ redpen --help | --version
 | `GET /api/page/<f>/<p>/<t>` | — | 該塊 PNG 或原圖 |
 | `GET /api/alive` | — | 不結束的串流 |
 | `PUT /api/draft/<f>` | `{baseRev, marks:[Mark]}`（整份取代） | `{rev}`；409 `stale_page`／`taken_over`／`published` |
-| `POST /api/plan` | `{revs:[…]}` | `{planId, files:[{marks, shots:[{name, page, y0, h, scale, width, height, ns}]}]}`，`marks` 只含沒送出過的；409 |
+| `POST /api/plan` | `{revs:[…]}` | `{planId, files:[{marks:[Numbered], shots:[ShotFile]}]}`，`files` 與 `/api/doc` 同順序，`marks` 只含沒送出過的；409 |
 | `PUT /api/shot/<planId>/<name>` | PNG（≤20MB） | 204；舊 planId、已發布 409 |
 | `POST /api/submit` | `{planId}` | 204（發布後同一 planId 再送也是 204）；409 `stale_plan`／`missing_shot`／`taken_over`／`published` |
 | `POST /api/cancel` | `{}` | 204；409 `published` |
 
-`Mark = {page, box:[x,y,w,h]|null, itemId:string|null, label, comment, input:"typed"|"phrase", sent?:boolean}`，座標是那一頁圖的像素（整頁，不是分塊的）；`box: null` 是整頁。瀏覽器只送 mark 和像素，**JSON 由 Node 組**。
+`Mark`、`Numbered`、`ShotFile`、`Item` 是第 7 節的型別。`page` 從 1 起，`label` 1–40 字，座標是那一頁圖的像素（整頁，不是分塊的）；`box: null` 是整頁。瀏覽器只送 mark 和像素，**JSON 由 Node 組**。
 
 ## 7. 共用塊 `core`
 
 純函式。不做手勢、版面、存檔、傳輸、拍圖、讀時鐘或亂數，不碰 DOM 全域。`core.d.ts` ≤300 行。欄位意義改變才升 `CORE_VERSION`。
 
+`core.d.ts`：
+
 ```ts
-type Box  = {x:number; y:number; w:number; h:number}
-type Item = {id:string; box:Box; parent:string|null; text:string|null; line:number|null}
-type Page = {width:number; height:number; items:Item[]}
-type Tile = {image:CanvasImageSource; y:number; height:number}
-CORE_VERSION: 1
-PHRASES: readonly string[]                     // 六個短語
-hitTest(page, x, y, tol=0): Item|null          // 容許距離內面積最小者；同面積取清單較後者
-parentOf(page, item): Item|null                // 「選大一塊」
-nameOf(item|null): string                      // 「前 12 字…」／第 N 行／這一塊／這個位置
-markFromItem(page, item|null, x, y, unit=1)    // unit＝一個螢幕 px 等於幾個圖 px
-markFromArea(page, box)
-boundsOf(points): Box
-rebind(page, marks): Mark[]                    // 只可能把 itemId 清成 null
-planShots(page, marks): Shot[]
-drawShot(ctx, tiles, shot, marks): void
-buildFeedback({dir, files}): Feedback
+export type Box      = {x:number; y:number; w:number; h:number}
+export type Rect     = [x:number, y:number, w:number, h:number]
+export type Item     = {id:string; box:Box; parent:string|null; text:string|null; line:number|null}
+export type Page     = {width:number; height:number; items:Item[]}
+export type Tile     = {image:CanvasImageSource; y:number; height:number}
+export type Kind     = "html"|"pdf"|"pptx"|"image"|"text"
+export type Input    = "typed"|"phrase"
+export type Target   = {box:Rect; itemId:string|null; label:string}
+export type Mark     = {page:number; box:Rect|null; itemId:string|null; label:string; comment:string; input:Input; sent?:boolean}
+export type Numbered = Mark & {n:number}
+export type Shot     = {y0:number; w:number; h:number; scale:number; width:number; height:number; ns:number[]}
+export type ShotFile = Shot & {name:string; page:number}
+export type Ctx = {
+  fillStyle:unknown; font:string; textAlign:string; textBaseline:string
+  drawImage(image:CanvasImageSource, dx:number, dy:number, dw:number, dh:number):void
+  fillRect(x:number, y:number, w:number, h:number):void
+  beginPath():void
+  arc(x:number, y:number, r:number, start:number, end:number):void
+  fill():void
+  fillText(text:string, x:number, y:number):void
+}
+export type FeedbackInput = {dir:string; files:{
+  path:string; sha256:string; changed:boolean; kind:Kind; warnings:string[]
+  pages:Page[]; marks:Numbered[]; shots:ShotFile[] }[]}
+export type Screenshot = {file:string; page:number; width:number; height:number; region:Rect}
+export type FeedbackComment = {
+  n:number; page:number; screenshot:string; box_px:Rect|null; element:string|null; line:number|null
+  pointed_at:string; element_text:string|null; comment:string; input:Input }
+export type Feedback = {schema:1; dir:string; files:{
+  path:string; sha256:string; changed:boolean; kind:Kind; pages:number; warnings:string[]
+  screenshots:Screenshot[]; comments:FeedbackComment[] }[]}
+
+export const CORE_VERSION: 1
+export const PHRASES: readonly string[]
+export function hitTest(page:Page, x:number, y:number, tol?:number): Item|null
+export function parentOf(page:Page, item:Item): Item|null
+export function nameOf(item:Item|null): string
+export function markFromItem(page:Page, item:Item|null, x:number, y:number, unit?:number): Target
+export function markFromArea(page:Page, box:Box): Target
+export function boundsOf(points:[number,number][]): Box
+export function rebind(page:Page, marks:Mark[]): Mark[]
+export function numberMarks(marks:Mark[]): Numbered[]
+export function planShots(page:Page, marks:Numbered[]): Shot[]
+export function drawShot(ctx:Ctx, tiles:Tile[], shot:Shot, marks:Numbered[]): void
+export function buildFeedback(input:FeedbackInput): Feedback
 ```
+
+**共通**：座標是該頁圖的像素，`page` 從 1 起。不改傳入的東西。不看 `sent`、不驗輸入（兩者是 `result` 的事）。字數與截斷以 Unicode 碼點計。下文「夾進頁內」：`left = min(max(x, 0), W−1)`、`right = max(min(x+w, W), left+1)`，上下同理。
+
+**指到什麼**
+
+- `PHRASES`：依序 `字太小`、`看不懂`、`刪掉`、`位置怪`、`數字不對`、`太長`（數字鍵 1–6）。
+- `hitTest`：點到元素框的距離（框內是 0）≤ `tol`（預設 0）的元素裡，`w×h` 最小者；同面積取清單較後者。
+- `parentOf`：`id` 等於 `item.parent` 的元素（「選大一塊」），沒有就 null。
+- `nameOf`：null → `這個位置`；`text` 去掉換行與頭尾空白後非空 → `「` 前 12 字（超過再加 `…`）`」`；否則 `line` 非 null → `第 N 行`；否則 `這一塊`。
+- `markFromItem`：`unit`（預設 1）＝一個螢幕 px 等於幾個圖 px。有元素 → 元素框四邊各加 `6×unit`；null → 以 (x, y) 為中心、邊長 `60×unit` 的方框。都夾進頁內。`label = nameOf(item)`。
+- `markFromArea`：回傳的 `box` 是拖的框夾進頁內。被別的元素當 `parent` 的叫群組，其餘叫葉元素。元素依序取：整個落在拖框內的最大群組；沒有就取中心在拖框內的最大葉元素；再沒有就 `hitTest(拖框中心)`；同面積取清單較前者。`label = nameOf(元素)`；沒取到群組、且中心在框內的葉元素 ≥2 時後面接 `等 N 個`（N＝那些葉元素的數目）。
+- 整頁意見由畫面直接組 `{box:null, itemId:null, label:"整頁"}`。
+- `boundsOf`：至少一個點。
+- `rebind`：`marks` 只給這一頁的。`itemId` 非 null 時，元素還在、元素框中心在 `mark.box` 內、且 `label` 等於 `nameOf(元素)`（或它後接 `等 N 個`）才保留；否則只把 `itemId` 設成 null。
+
+**編號與切圖**
+
+- `numberMarks`：`n` ＝陣列位置＋1。呼叫端給「這個檔本次要送的意見」（已濾掉 `sent`），依寫下順序。`result` 在 `plan` 時叫一次，同一份結果給 `planShots`、回給畫面、再給 `buildFeedback`。
+- `planShots`：`marks` 只給這一頁的；空的 → `[]`。切法見第 9 節；確切寫法：`s = min(1, 1600/W)`、`hmax = max(1600, W)`；框的上下緣取 `top = floor(y)`、`bottom = ceil(y+h)`（夾在 0…H、至少差 1），開窗時的 `b.y`、`b.h` 與「整個落在窗內」（`top ≥ y0` 且 `bottom ≤ y0+h`）都用它；依 `top`、再依 `n` 排序。`w = W`。回傳順序是開窗順序，整頁縮圖（`scale = min(1, 1600/max(W, H))`）排最後；`ns` 由小到大。
+
+**框在截圖上的位置**（`box_px` 與畫紅框用同一段）：`kx = width/w`、`ky = height/h`；`left = min(max(floor(x×kx), 0), width−1)`、`right = max(min(ceil((x+框寬)×kx), width), left+1)`；上下用 `(y−y0)×ky` 與 `height` 同樣做。`box_px = [left, top, right−left, bottom−top]`。
+
+**`drawShot`**：呼叫端先把畫布設成 `shot.width × shot.height`。`tiles` 是該頁的分塊；`marks` 可以是整個檔的，只畫 `n` 在 `shot.ns` 裡的。
+
+1. 與 `[y0, y0+h)` 相交的分塊：`top = round((t.y−y0)×ky)`、`bottom = round((t.y+t.height−y0)×ky)`，`drawImage(t.image, 0, top, shot.width, bottom−top)`。
+2. `u = max(1, shot.width/640)`、圓點半徑 `r = 10u`、線寬 `lw = max(1, round(2.5u))`、紅色 `#d9351f`。
+3. 先畫全部紅框（整頁意見沒有）：在 `box_px` 內側用四個 `fillRect`，厚 `min(lw, 框寬, 框高)`。
+4. 再依 `n` 由小到大畫圓點。起點：有框 → 左上角往左、往上各 `0.6r`；整頁 → `(r, height−r−4u)`。起點兩軸各自收進圖內：`size < 2r ? size/2 : min(max(v, r), size−r)`。
+5. 與已畫的圓點中心距 < `2r` 就換位：右移 `2r`；超過 `width−r` 就回到 `x = r` 並下移 `2r`；超過 `height−r` 就回到 `y = r`。最多試 `(floor(width/2r)+1) × (floor(height/2r)+1)` 次，還撞就用起點。寬或高小於 `2r` 時不換位。（一邊 ≥ `6r`、另一邊 ≥ `2r` 時，兩顆一定不重疊。）
+6. 每顆：`fillStyle` 設回 `#d9351f`（上一顆寫字時改成了白色），`beginPath`、`arc(cx, cy, r, 0, 2π)`、`fill`；改白色，`font = "700 {12u}px sans-serif"`、`center`、`middle`，`fillText(String(n), cx, cy)`。
+
+**`buildFeedback`**
+
+- 每個檔都列出（沒意見的 `marks`、`shots` 是空的）。`pages = pages.length`；`path`、`sha256`、`changed`、`kind`、`warnings`、`dir` 照抄。
+- `screenshots`：每個 `shots` → `{file:name, page, width, height, region:[0, y0, w, h]}`。
+- `comments` 依 `marks` 順序。`screenshot` ＝同 `page` 且 `ns` 含 `n` 那張的 `name`；`box_px` 照上面算，`box` 是 null 就 null。「元素」＝該頁 `id` 等於 `itemId` 者（找不到當沒有）：`element` 是 `html` 檔元素的 `id`，`line` 是 `text` 檔元素的 `line`，`element_text` 是元素的 `text`（null 或空字串 → null；超過 500 字 → 前 500 字＋`…`）。`pointed_at = label`；`comment` 去頭尾空白；`input` 照抄。
+
+**截圖檔名**：`core` 不取名。`result` 在 `plan` 時把每個 `Shot` 加上 `page` 與 `name` 成 `ShotFile`：`f<檔序>-p<頁>-<k>.png`，都從 1 起、依序至少補零到 2、3、2 位；`k` 是它在該頁 `planShots` 回傳裡的順位（例 `f01-p001-01.png`）。
+
+**`vectors.json`**：`[{name, fn, args, out}]`，`fn` 是匯出的函式名，`out` 以深度相等比對；`drawShot` 不放（用假的 `ctx` 測）。
 
 HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.escape(id)`，否則 `body > …:nth-of-type()` 路徑。只列最上層文件的元素；iframe、shadow DOM 整個算一個。PDF 用 `b<序>`，文字檔用 `L<行號>`。
 

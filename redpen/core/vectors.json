@@ -1,0 +1,1050 @@
+[
+  {
+    "name": "命中小者",
+    "fn": "hitTest",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "small",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "small",
+            "line": null
+          },
+          {
+            "id": "big",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 70,
+              "h": 70
+            },
+            "parent": null,
+            "text": "big",
+            "line": null
+          }
+        ]
+      },
+      15,
+      15
+    ],
+    "out": {
+      "id": "small",
+      "box": {
+        "x": 10,
+        "y": 10,
+        "w": 10,
+        "h": 10
+      },
+      "parent": null,
+      "text": "small",
+      "line": null
+    }
+  },
+  {
+    "name": "同面積後者",
+    "fn": "hitTest",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "small",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "small",
+            "line": null
+          },
+          {
+            "id": "tie",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "tie",
+            "line": null
+          }
+        ]
+      },
+      15,
+      15
+    ],
+    "out": {
+      "id": "tie",
+      "box": {
+        "x": 10,
+        "y": 10,
+        "w": 10,
+        "h": 10
+      },
+      "parent": null,
+      "text": "tie",
+      "line": null
+    }
+  },
+  {
+    "name": "容差為直線距離",
+    "fn": "hitTest",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "small",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "small",
+            "line": null
+          }
+        ]
+      },
+      9,
+      9,
+      1
+    ],
+    "out": null
+  },
+  {
+    "name": "父元素",
+    "fn": "parentOf",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "big",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 70,
+              "h": 70
+            },
+            "parent": null,
+            "text": "big",
+            "line": null
+          },
+          {
+            "id": "small",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "small",
+            "line": null
+          }
+        ]
+      },
+      {
+        "id": "small",
+        "box": {
+          "x": 10,
+          "y": 10,
+          "w": 10,
+          "h": 10
+        },
+        "parent": "big",
+        "text": "small",
+        "line": null
+      }
+    ],
+    "out": {
+      "id": "big",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "w": 70,
+        "h": 70
+      },
+      "parent": null,
+      "text": "big",
+      "line": null
+    }
+  },
+  {
+    "name": "十三碼",
+    "fn": "nameOf",
+    "args": [
+      {
+        "id": "a",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1
+        },
+        "parent": null,
+        "text": "abcdefghijklm",
+        "line": null
+      }
+    ],
+    "out": "「abcdefghijkl…」"
+  },
+  {
+    "name": "表情碼點",
+    "fn": "nameOf",
+    "args": [
+      {
+        "id": "a",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1
+        },
+        "parent": null,
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "line": null
+      }
+    ],
+    "out": "「😀😀😀😀😀😀😀😀😀😀😀😀…」"
+  },
+  {
+    "name": "換行",
+    "fn": "nameOf",
+    "args": [
+      {
+        "id": "a",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1
+        },
+        "parent": null,
+        "text": " A\r\n  B ",
+        "line": null
+      }
+    ],
+    "out": "「AB」"
+  },
+  {
+    "name": "行號",
+    "fn": "nameOf",
+    "args": [
+      {
+        "id": "a",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1
+        },
+        "parent": null,
+        "text": "",
+        "line": 3
+      }
+    ],
+    "out": "第 3 行"
+  },
+  {
+    "name": "元素外擴單位與邊界",
+    "fn": "markFromItem",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": []
+      },
+      {
+        "id": "a",
+        "box": {
+          "x": 2,
+          "y": 3,
+          "w": 95,
+          "h": 96
+        },
+        "parent": null,
+        "text": "a",
+        "line": null
+      },
+      0,
+      0,
+      2
+    ],
+    "out": {
+      "box": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "itemId": "a",
+      "label": "「a」"
+    }
+  },
+  {
+    "name": "空白位置",
+    "fn": "markFromItem",
+    "args": [
+      {
+        "width": 200,
+        "height": 200,
+        "items": []
+      },
+      null,
+      100,
+      100,
+      2
+    ],
+    "out": {
+      "box": [
+        40,
+        40,
+        120,
+        120
+      ],
+      "itemId": null,
+      "label": "這個位置"
+    }
+  },
+  {
+    "name": "完整群組",
+    "fn": "markFromArea",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "group",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 50,
+              "h": 50
+            },
+            "parent": null,
+            "text": "群組",
+            "line": null
+          },
+          {
+            "id": "a",
+            "box": {
+              "x": 20,
+              "y": 20,
+              "w": 4,
+              "h": 4
+            },
+            "parent": "group",
+            "text": "甲",
+            "line": null
+          },
+          {
+            "id": "b",
+            "box": {
+              "x": 30,
+              "y": 30,
+              "w": 5,
+              "h": 5
+            },
+            "parent": "group",
+            "text": "乙",
+            "line": null
+          }
+        ]
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "w": 70,
+        "h": 70
+      }
+    ],
+    "out": {
+      "box": [
+        0,
+        0,
+        70,
+        70
+      ],
+      "itemId": "group",
+      "label": "「群組」"
+    }
+  },
+  {
+    "name": "多葉",
+    "fn": "markFromArea",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "a",
+            "box": {
+              "x": 20,
+              "y": 20,
+              "w": 4,
+              "h": 4
+            },
+            "parent": "group",
+            "text": "甲",
+            "line": null
+          },
+          {
+            "id": "b",
+            "box": {
+              "x": 30,
+              "y": 30,
+              "w": 5,
+              "h": 5
+            },
+            "parent": "group",
+            "text": "乙",
+            "line": null
+          }
+        ]
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "w": 50,
+        "h": 50
+      }
+    ],
+    "out": {
+      "box": [
+        0,
+        0,
+        50,
+        50
+      ],
+      "itemId": "b",
+      "label": "「乙」等 2 個"
+    }
+  },
+  {
+    "name": "群組部分落入",
+    "fn": "markFromArea",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "group",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 50,
+              "h": 50
+            },
+            "parent": null,
+            "text": "群組",
+            "line": null
+          },
+          {
+            "id": "a",
+            "box": {
+              "x": 20,
+              "y": 20,
+              "w": 4,
+              "h": 4
+            },
+            "parent": "group",
+            "text": "甲",
+            "line": null
+          },
+          {
+            "id": "b",
+            "box": {
+              "x": 30,
+              "y": 30,
+              "w": 5,
+              "h": 5
+            },
+            "parent": "group",
+            "text": "乙",
+            "line": null
+          }
+        ]
+      },
+      {
+        "x": 0,
+        "y": 0,
+        "w": 45,
+        "h": 45
+      }
+    ],
+    "out": {
+      "box": [
+        0,
+        0,
+        45,
+        45
+      ],
+      "itemId": "b",
+      "label": "「乙」等 2 個"
+    }
+  },
+  {
+    "name": "葉以中心判斷",
+    "fn": "markFromArea",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "a",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 30,
+              "h": 30
+            },
+            "parent": null,
+            "text": "a",
+            "line": null
+          },
+          {
+            "id": "b",
+            "box": {
+              "x": 18,
+              "y": 18,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "b",
+            "line": null
+          }
+        ]
+      },
+      {
+        "x": 10,
+        "y": 10,
+        "w": 20,
+        "h": 20
+      }
+    ],
+    "out": {
+      "box": [
+        10,
+        10,
+        20,
+        20
+      ],
+      "itemId": "a",
+      "label": "「a」等 2 個"
+    }
+  },
+  {
+    "name": "無葉後備",
+    "fn": "markFromArea",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "a",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 80,
+              "h": 80
+            },
+            "parent": null,
+            "text": "a",
+            "line": null
+          }
+        ]
+      },
+      {
+        "x": 30,
+        "y": 30,
+        "w": 1,
+        "h": 1
+      }
+    ],
+    "out": {
+      "box": [
+        30,
+        30,
+        1,
+        1
+      ],
+      "itemId": "a",
+      "label": "「a」"
+    }
+  },
+  {
+    "name": "接回中心名稱與特殊符號",
+    "fn": "rebind",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "a",
+            "box": {
+              "x": 10,
+              "y": 10,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "a.b",
+            "line": null
+          }
+        ]
+      },
+      [
+        {
+          "page": 1,
+          "box": [
+            0,
+            0,
+            30,
+            30
+          ],
+          "itemId": "a",
+          "label": "「a.b」等 2 個",
+          "comment": " 意見 ",
+          "input": "typed",
+          "sent": true
+        },
+        {
+          "page": 1,
+          "box": [
+            40,
+            40,
+            2,
+            2
+          ],
+          "itemId": "a",
+          "label": "「a.b」",
+          "comment": " 意見 ",
+          "input": "typed"
+        },
+        {
+          "page": 1,
+          "box": [
+            0,
+            0,
+            30,
+            30
+          ],
+          "itemId": "a",
+          "label": "「axb」等 2 個",
+          "comment": " 意見 ",
+          "input": "typed"
+        }
+      ]
+    ],
+    "out": [
+      {
+        "page": 1,
+        "box": [
+          0,
+          0,
+          30,
+          30
+        ],
+        "itemId": "a",
+        "label": "「a.b」等 2 個",
+        "comment": " 意見 ",
+        "input": "typed",
+        "sent": true
+      },
+      {
+        "page": 1,
+        "box": [
+          40,
+          40,
+          2,
+          2
+        ],
+        "itemId": null,
+        "label": "「a.b」",
+        "comment": " 意見 ",
+        "input": "typed"
+      },
+      {
+        "page": 1,
+        "box": [
+          0,
+          0,
+          30,
+          30
+        ],
+        "itemId": null,
+        "label": "「axb」等 2 個",
+        "comment": " 意見 ",
+        "input": "typed"
+      }
+    ]
+  },
+  {
+    "name": "長頁開窗",
+    "fn": "planShots",
+    "args": [
+      {
+        "width": 500,
+        "height": 6000,
+        "items": []
+      },
+      [
+        {
+          "page": 1,
+          "box": [
+            0,
+            3500,
+            10,
+            10
+          ],
+          "itemId": null,
+          "label": "標記",
+          "comment": " 意見 ",
+          "input": "typed",
+          "n": 1
+        },
+        {
+          "page": 1,
+          "box": [
+            0,
+            100.4,
+            5,
+            20.1
+          ],
+          "itemId": null,
+          "label": "標記",
+          "comment": " 意見 ",
+          "input": "typed",
+          "n": 2
+        },
+        {
+          "page": 1,
+          "box": [
+            0,
+            200.1,
+            5,
+            10
+          ],
+          "itemId": null,
+          "label": "標記",
+          "comment": " 意見 ",
+          "input": "typed",
+          "n": 3
+        },
+        {
+          "page": 1,
+          "box": null,
+          "itemId": null,
+          "label": "標記",
+          "comment": " 意見 ",
+          "input": "typed",
+          "n": 4
+        }
+      ]
+    ],
+    "out": [
+      {
+        "y0": 0,
+        "w": 500,
+        "h": 1600,
+        "scale": 1,
+        "width": 500,
+        "height": 1600,
+        "ns": [
+          2,
+          3
+        ]
+      },
+      {
+        "y0": 3300,
+        "w": 500,
+        "h": 1600,
+        "scale": 1,
+        "width": 500,
+        "height": 1600,
+        "ns": [
+          1
+        ]
+      },
+      {
+        "y0": 0,
+        "w": 500,
+        "h": 6000,
+        "scale": 0.26666666666666666,
+        "width": 133,
+        "height": 1600,
+        "ns": [
+          4
+        ]
+      }
+    ]
+  },
+  {
+    "name": "框選範圍",
+    "fn": "boundsOf",
+    "args": [
+      [
+        [
+          3,
+          4
+        ],
+        [
+          1,
+          9
+        ]
+      ]
+    ],
+    "out": {
+      "x": 1,
+      "y": 4,
+      "w": 2,
+      "h": 5
+    }
+  },
+  {
+    "name": "編號",
+    "fn": "numberMarks",
+    "args": [
+      [
+        {
+          "page": 1,
+          "box": null,
+          "itemId": null,
+          "label": "標記",
+          "comment": " 意見 ",
+          "input": "typed"
+        }
+      ]
+    ],
+    "out": [
+      {
+        "page": 1,
+        "box": null,
+        "itemId": null,
+        "label": "標記",
+        "comment": " 意見 ",
+        "input": "typed",
+        "n": 1
+      }
+    ]
+  },
+  {
+    "name": "兩頁完整輸出",
+    "fn": "buildFeedback",
+    "args": [
+      {
+        "dir": "/out",
+        "files": [
+          {
+            "path": "/sample",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "changed": true,
+            "kind": "html",
+            "warnings": [
+              "layout_moved"
+            ],
+            "pages": [
+              {
+                "width": 100,
+                "height": 100,
+                "items": [
+                  {
+                    "id": "a",
+                    "box": {
+                      "x": 1,
+                      "y": 1,
+                      "w": 5,
+                      "h": 5
+                    },
+                    "parent": null,
+                    "text": "短字",
+                    "line": null
+                  }
+                ]
+              },
+              {
+                "width": 100,
+                "height": 5000,
+                "items": [
+                  {
+                    "id": "b",
+                    "box": {
+                      "x": 5,
+                      "y": 2400,
+                      "w": 10,
+                      "h": 20
+                    },
+                    "parent": null,
+                    "text": "",
+                    "line": null
+                  }
+                ]
+              }
+            ],
+            "marks": [
+              {
+                "page": 1,
+                "box": [
+                  1,
+                  1,
+                  5,
+                  5
+                ],
+                "itemId": "a",
+                "label": "第一",
+                "comment": " 意見 ",
+                "input": "phrase",
+                "n": 1
+              },
+              {
+                "page": 2,
+                "box": [
+                  5,
+                  2400,
+                  10,
+                  20
+                ],
+                "itemId": "b",
+                "label": "第二",
+                "comment": " 意見 ",
+                "input": "typed",
+                "n": 2
+              }
+            ],
+            "shots": [
+              {
+                "name": "one",
+                "page": 1,
+                "y0": 0,
+                "w": 100,
+                "h": 100,
+                "scale": 1,
+                "width": 100,
+                "height": 100,
+                "ns": [
+                  1
+                ]
+              },
+              {
+                "name": "two",
+                "page": 2,
+                "y0": 2200,
+                "w": 100,
+                "h": 1600,
+                "scale": 1,
+                "width": 100,
+                "height": 1600,
+                "ns": [
+                  2
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "out": {
+      "schema": 1,
+      "dir": "/out",
+      "files": [
+        {
+          "path": "/sample",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "changed": true,
+          "kind": "html",
+          "pages": 2,
+          "warnings": [
+            "layout_moved"
+          ],
+          "screenshots": [
+            {
+              "file": "one",
+              "page": 1,
+              "width": 100,
+              "height": 100,
+              "region": [
+                0,
+                0,
+                100,
+                100
+              ]
+            },
+            {
+              "file": "two",
+              "page": 2,
+              "width": 100,
+              "height": 1600,
+              "region": [
+                0,
+                2200,
+                100,
+                1600
+              ]
+            }
+          ],
+          "comments": [
+            {
+              "n": 1,
+              "page": 1,
+              "screenshot": "one",
+              "box_px": [
+                1,
+                1,
+                5,
+                5
+              ],
+              "element": "a",
+              "line": null,
+              "pointed_at": "第一",
+              "element_text": "短字",
+              "comment": "意見",
+              "input": "phrase"
+            },
+            {
+              "n": 2,
+              "page": 2,
+              "screenshot": "two",
+              "box_px": [
+                5,
+                200,
+                10,
+                20
+              ],
+              "element": "b",
+              "line": null,
+              "pointed_at": "第二",
+              "element_text": null,
+              "comment": "意見",
+              "input": "typed"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]
