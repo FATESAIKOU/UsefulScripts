@@ -105,18 +105,10 @@ async function sendAll(page) {
   await page.waitFor("document.querySelector('#status').textContent.includes('已送出')", 30000);
 }
 
-// 整頁意見要等那一頁畫完才開得起來（翻頁後畫圖是非同步的），按了沒開就等一下再按，有上限。
-async function openWholeNote(page) {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    await page.press('Enter');
-    if (await page.evaluate("!document.querySelector('#editor').hidden")) return;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw new Error('整頁意見開不起來');
-}
-
 async function typeComment(page, text) {
-  await openWholeNote(page);
+  await page.press('Enter');
+  // 等小框真的打開才打字（圖慢時按下去的字會掉）
+  await page.waitFor("document.querySelector('#editor').hidden === false");
   await page.type(text);
   await page.press('Enter');
   await page.waitFor(`document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes(${JSON.stringify(text)})`);

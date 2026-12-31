@@ -1088,3 +1088,145 @@ t('C-79 確認框開著時 Tab 走不到背景的按鈕', async () => {
     assert.equal(await s.page.evaluate("document.querySelector('#side').inert"), true);
   } finally { await s.done(); }
 });
+
+// ---- #96：#85 審查補的測試 ----
+
+t('#96-1 點開送過的意見、沒改就換頁：仍是送過，不會因此重送成未送出', async () => {
+  const s = await scene({ count: 1, pages: 3, setup: state => { state.files[0].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '送過', input: 'typed', sent: true }]; } });
+  try {
+    await s.page.waitFor("document.querySelector('#list .say')");
+    await s.page.evaluate("document.querySelector('#list .say').click()");
+    await s.page.waitFor("document.querySelector('#editor').hidden === false");
+    await s.page.evaluate("document.querySelector('#next').click()");
+    await s.page.waitFor("document.querySelector('#page-number').textContent === '2 / 3'");
+    await s.page.waitFor("document.querySelector('#status').textContent === '已存'");
+    assert.equal(s.state.files[0].marks[0].sent, true);
+    assert.equal(s.state.plan, null);
+  } finally { await s.done(); }
+});
+
+t('#96-2 確認框的則數不含送過的：一則送過、一則新的，寫 1 則', async () => {
+  const s = await scene({ setup: state => { state.files[0].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '送過', input: 'typed', sent: true }]; } });
+  try {
+    await addWhole(s.page, '新的');
+    await s.page.waitFor(savedWith('新的'));
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+    assert.equal(await s.page.evaluate("document.querySelector('#confirm-text').textContent"), '送出 1 則意見？');
+  } finally { await s.done(); }
+});
+
+t('#96-3 全部都送過時，「送出」不能按', async () => {
+  const s = await scene({ count: 1, setup: state => { state.files[0].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '送過', input: 'typed', sent: true }]; } });
+  try {
+    await s.page.waitFor("document.querySelector('#list .say')");
+    assert.equal(await s.page.evaluate("document.querySelector('#send').disabled"), true);
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await pause(200);
+    assert.equal(await s.page.evaluate(confirmOpen), false);
+  } finally { await s.done(); }
+});
+
+t('#96-4 按住 Enter 的重複鍵不會讓確認框開開關關', async () => {
+  const s = await scene();
+  try {
+    await addWhole(s.page, '開關');
+    await s.page.waitFor(savedWith('開關'));
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await s.page.waitFor(confirmOpen);
+    await s.page.press('Enter');
+    await s.page.waitFor(`${confirmOpen} === false`);
+    for (let i = 0; i < 5; i++) await s.page.press('Enter', { repeat: true });
+    await pause(200);
+    assert.equal(await s.page.evaluate(confirmOpen), false);
+    assert.equal(s.state.plan, null);
+  } finally { await s.done(); }
+});
+
+t('#96-5 圖還沒畫完時按 Enter，圖畫好後整頁意見仍會開（不默默丟掉）', async () => {
+  let release;
+  const s = await scene({ noWait: true, setup: state => { state.pageHold = new Promise(resolve => { release = resolve; }); } });
+  try {
+    await s.page.waitFor("document.querySelectorAll('#files button').length > 0");
+    await s.page.press('Enter');
+    await pause(100);
+    s.state.pageHold = null;
+    release();
+    await s.page.waitFor("document.querySelector('#editor').hidden === false");
+    assert.equal(await s.page.evaluate("document.querySelector('#target').textContent"), '整頁');
+  } finally { await s.done(); }
+});
+
+t('#96-6 按住 Shift+Enter 可以連續換行，不存成意見', async () => {
+  const s = await scene();
+  try {
+    await s.page.press('Enter');
+    await s.page.type('甲');
+    await s.page.press('Enter', { modifiers: 8, repeat: true });
+    await s.page.press('Enter', { modifiers: 8, repeat: true });
+    await s.page.press('Enter', { modifiers: 8, repeat: true });
+    await s.page.type('乙');
+    assert.equal(await s.page.evaluate("document.querySelector('#comment').value"), '甲\n\n\n乙');
+    assert.equal(s.state.files[0].marks.length, 0);
+  } finally { await s.done(); }
+});
+
+t('#96-7 圖片載入失敗：顯示說明、不能圈、清單仍可用', async () => {
+  const s = await scene({ noWait: true, setup: state => { state.pageFail = true; state.files[0].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '舊', input: 'typed' }]; } });
+  try {
+    await s.page.waitFor("document.querySelector('#status').textContent.includes('圖片載入失敗')");
+    await s.page.drag([0.2, 0.2], [0.8, 0.8]);
+    await pause(200);
+    assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true);
+    assert.match(await s.page.evaluate("document.querySelector('#files').textContent"), /1 則意見/);
+  } finally { await s.done(); }
+});
+
+t('#96-8 清單的頁碼是跨檔的第幾頁', async () => {
+  const s = await scene({
+    count: 2,
+    pages: 2,
+    setup: state => { state.files[1].marks = [{ page: 1, box: null, itemId: null, label: '整頁', comment: '第二檔', input: 'typed' }]; },
+  });
+  try {
+    await s.page.evaluate("document.querySelectorAll('#files button')[1].click()");
+    await s.page.waitFor("document.querySelector('#list .where')");
+    assert.match(await s.page.evaluate("document.querySelector('#list .where').textContent"), /^第 3 頁/);
+  } finally { await s.done(); }
+});
+
+t('#96-9 連按兩下送出：沒有文字反白，焦點在確認框的「再看看」', async () => {
+  const s = await scene();
+  try {
+    await addWhole(s.page, '連點');
+    await s.page.waitFor(savedWith('連點'));
+    const [x, y] = await s.page.evaluate(`(() => { const r = document.querySelector('#send').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    for (const clickCount of [1, 2]) {
+      await s.page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount });
+      await s.page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount });
+    }
+    await s.page.waitFor(confirmOpen);
+    assert.equal(await s.page.evaluate("window.getSelection().toString()"), '');
+    // 按鈕文字本身不可反白（雙擊的第一下不會選字）
+    assert.equal(await s.page.evaluate("getComputedStyle(document.querySelector('#send')).userSelect"), 'none');
+    assert.equal(await s.page.evaluate("document.activeElement.id"), 'confirm-back');
+    assert.equal(s.state.plan, null);
+  } finally { await s.done(); }
+});
+
+t('#96-10 整頁 Enter 等圖時就換頁：圖畫好後不會在新頁自己開小框', async () => {
+  let release;
+  const s = await scene({ noWait: true, count: 2, setup: state => { state.pageHold = new Promise(resolve => { release = resolve; }); } });
+  try {
+    await s.page.waitFor("document.querySelectorAll('#files button').length > 0");
+    await s.page.press('Enter');
+    await s.page.press('ArrowRight');
+    await pause(100);
+    s.state.pageHold = null;
+    release();
+    await s.page.waitFor("document.querySelector('#canvas').style.width !== ''");
+    await pause(300);
+    assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true);
+    assert.match(await s.page.evaluate("document.querySelector('#title').textContent"), /slide-02/);
+  } finally { await s.done(); }
+});
