@@ -490,7 +490,10 @@ function noteRow(mark, i, number) {
     render();
   }, 'del');
   const say = button(mark.comment, () => {
-    if (editor?.index === i) return $('comment').focus();
+    if (editor?.index === i) {
+      if (editor.target.box) scrollToBox(editor.target.box);   // 小框已開著：有框就把框捲回可視範圍，打到一半的字不動；整頁沒有框
+      return $('comment').focus();
+    }
     if (!closeEditor(true)) return;
     const m = current().marks[i];
     navigate(fileIndex, m.page - 1);
