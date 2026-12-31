@@ -124,7 +124,7 @@ test('C-27 攔截層單獨：外部 img 與 fetch 在主文件裡被攔下（不
   const d = dir();
   const file = path.join(d, 'plain.html');
   writeFileSync(file, `<!doctype html><meta charset="utf-8"><img src="http://127.0.0.1:${c.tcpPort}/img"><script>fetch('http://127.0.0.1:${c.tcpPort}/fetch', { mode: 'no-cors' }).catch(() => {});</script><p>x</p>`);
-  const browser = await launch([LAN_OFF]);
+  const browser = await launch(UNPROTECTED);
   try {
     const result = await render(browser, snapshot(file), '.html');
     await new Promise(resolve => setTimeout(resolve, 500));

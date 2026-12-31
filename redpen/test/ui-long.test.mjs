@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { openBrowser, openPage } from './browser.mjs';
 import { grayPng } from './fake-server.mjs';
 
+// 可視範圍（用 #stage 的框）裡至少一塊、而且每一塊都畫好（visibleReady 的條件；只等一塊不夠，鄰塊晚畫好就收不到點擊）
+const ALL_VISIBLE_DRAWN = "(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const vis = [...document.querySelectorAll('#sheet canvas')].filter(c => { const r = c.getBoundingClientRect(); return r.bottom > sr.top && r.top < sr.bottom; }); return vis.length > 0 && vis.every(c => c.dataset.drawn !== undefined); })()";
+
 const entry = process.env.REDPEN_ENTRY || fileURLToPath(new URL('../redpen.mjs', import.meta.url));
 const browser = await openBrowser();
 after(() => browser.close());
@@ -82,7 +85,7 @@ test('C-95 超過 65535 像素的長頁：每塊一張畫布、高等於該塊�
     const at = async (fx, fy) => page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const cs = [...document.querySelectorAll('#sheet canvas')]; const c = cs[cs.length - 2]; c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); const lo = Math.max(r.top, sr.top) + 5, hi = Math.min(r.bottom, sr.bottom) - 5; return [r.left + r.width * ${fx}, Math.min(Math.max(r.top + r.height * ${fy}, lo), hi)]; })()`);
     const drag = async (from, to) => {
       const [x0, y0] = await at(...from);
-      await page.waitFor(`document.querySelectorAll('#sheet canvas')[${tiles.length - 2}].dataset.drawn === '0/0'`);
+      await page.waitFor(ALL_VISIBLE_DRAWN);
       const [x1, y1] = await at(...to);
       await page.mouse('mouseMoved', x0, y0, 0);
       await page.mouse('mousePressed', x0, y0);
@@ -98,7 +101,7 @@ test('C-95 超過 65535 像素的長頁：每塊一張畫布、高等於該塊�
     // 跨兩塊的框：從第 1 張的下緣拖到第 2 張的上緣
     // 同一次捲動之後量兩張的位置（分開量會因為第二次捲動，讓第一次量的座標過時）
     const [fl, fw, fb, st] = await page.evaluate(`(() => { const cs = [...document.querySelectorAll('#sheet canvas')]; const st = document.getElementById('stage'); const sr = st.getBoundingClientRect(); const b1 = cs[1].getBoundingClientRect(); st.scrollTop += b1.top - sr.top - st.clientHeight / 2; const a = cs[0].getBoundingClientRect(), b = cs[1].getBoundingClientRect(); return [a.left, a.width, a.bottom, b.top]; })()`);
-    await page.waitFor("document.querySelectorAll('#sheet canvas')[0].dataset.drawn === '0/0' && document.querySelectorAll('#sheet canvas')[1].dataset.drawn === '0/0'");
+    await page.waitFor(ALL_VISIBLE_DRAWN);
     const first = { left: fl, width: fw, bottom: fb };
     const second = { top: st };
     const sx0 = first.left + first.width * 0.2, sy0 = first.bottom - 10;
@@ -122,28 +125,6 @@ test('C-95 超過 65535 像素的長頁：每塊一張畫布、高等於該塊�
 });
 
 
-test('C-116 長頁的各塊畫布緊接（沒有縫、左右對齊、同寬）、有十字游標與 touch-action:none；寬度接近視窗寬、舞台可以捲動', async () => {
-  const html = '<!doctype html><meta charset="utf-8"><body style="margin:0"><div style="height:39990px"></div><p id="bottom">底部文字</p></body>';
-  const service = await start([{ name: 'tall.html', bytes: Buffer.from(html) }]);
-  const page = await openUi(service.url);
-  try {
-    const doc = await page.evaluate("fetch('/api/doc', { headers: { 'x-redpen-token': sessionStorage.getItem('redpen-token') } }).then(r => r.json())");
-    const n = doc.files[0].pages[0].tiles.length;
-    await page.waitFor(`document.querySelectorAll('#sheet canvas').length === ${n} && document.querySelectorAll('#sheet canvas[data-drawn]').length > 0`);
-    const rects = await page.evaluate(`(() => [...document.querySelectorAll('#sheet canvas')].map(c => { const r = c.getBoundingClientRect(); const s = getComputedStyle(c); return { left: r.left, top: r.top, bottom: r.bottom, width: r.width, cursor: s.cursor, touch: s.touchAction }; }))()`);
-    const stage = await page.evaluate("(() => { const s = document.getElementById('stage'); return { width: s.clientWidth, height: s.clientHeight, scrollHeight: s.scrollHeight }; })()");
-    for (let i = 0; i < rects.length; i++) {
-      assert.equal(rects[i].cursor, 'crosshair', `第 ${i + 1} 張要有十字游標`);
-      assert.equal(rects[i].touch, 'none', `第 ${i + 1} 張要 touch-action:none`);
-      assert.ok(Math.abs(rects[i].left - rects[0].left) < 0.5, `第 ${i + 1} 張要和第 1 張左右對齊`);
-      assert.ok(Math.abs(rects[i].width - rects[0].width) < 0.5, `第 ${i + 1} 張要同寬`);
-      if (i > 0) assert.ok(Math.abs(rects[i].top - rects[i - 1].bottom) < 0.5, `第 ${i} 張和第 ${i + 1} 張之間不能有縫（實際 ${rects[i].top - rects[i - 1].bottom}）`);
-    }
-    assert.ok(rects[0].width > (stage.width - 48) * 0.8, `長頁按寬度縮：寬要接近視窗寬（實際 ${rects[0].width}，視窗 ${stage.width}）`);
-    assert.ok(stage.scrollHeight > stage.height, '長頁要能上下捲動');
-  } finally { await page.close(); await service.stop(); }
-});
-
 // 解碼圖計數：追蹤「還沒 close 的」解碼圖（Set）。上下捲之後，活著的圖不超過畫布有點陣的數量加一（DESIGN：保留範圍，容許多一塊）（C-121）
 const LIVE_JS = `(() => {
   if (window.__live) return;
@@ -164,7 +145,7 @@ test('C-121 多塊頁上下捲之後，還沒 close 的解碼圖不超過有點�
     for (const at of [0.5, 1, 0.3, 0.7, 0.2, 0]) {
       await page.evaluate(`document.getElementById('stage').scrollTop = Math.round(document.getElementById('stage').scrollHeight * ${at})`);
       await page.waitFor(`[...document.querySelectorAll('#sheet canvas')].some(x => { const r = x.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && x.width > 0; })`);
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await page.waitFor(ALL_VISIBLE_DRAWN);
       const { live, drawn } = await page.evaluate("({ live: __live.size, drawn: [...document.querySelectorAll('#sheet canvas')].filter(c => c.width > 0).length })");
       assert.ok(live <= drawn + 1, `捲到 ${at} 之後還沒 close 的解碼圖 ${live} 張，有點陣的畫布 ${drawn} 張（上限加一）`);
     }
@@ -173,10 +154,31 @@ test('C-121 多塊頁上下捲之後，還沒 close 的解碼圖不超過有點�
     await page.evaluate("document.querySelectorAll('#files button')[1].click()");
     await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#sheet canvas').width > 0");
     await page.evaluate("document.querySelectorAll('#files button')[0].click()");
-    await page.waitFor("document.querySelector('#sheet canvas[data-drawn]') !== null");
-    await new Promise(resolve => setTimeout(resolve, 150));
+    await page.waitFor(ALL_VISIBLE_DRAWN);
+    await page.waitFor(ALL_VISIBLE_DRAWN);
     const { live, drawn } = await page.evaluate("({ live: __live.size, drawn: [...document.querySelectorAll('#sheet canvas')].filter(c => c.width > 0).length })");
     assert.ok(live <= drawn + 2, `換頁回來之後還沒 close 的解碼圖 ${live} 張，有點陣的畫布 ${drawn} 張（上限加一，再加快取的一般頁一張）`);
+  } finally { await page.close(); await service.stop(); }
+});
+
+test('C-121 快取上限：三張 5000×5000 的一般頁依序看過，還沒 close 的解碼圖 ≤ 2（超過 CACHE_PX 就放最久沒看的）', async () => {
+  // 第一張是小圖：開頁時就畫好，早於計數的掛鉤，不算進計數（計數只看掛鉤之後建的 5000×5000 解碼圖）
+  const service = await start([
+    { name: 'first.png', bytes: grayPng(100, 100, 255) },
+    { name: 'big1.png', bytes: grayPng(5000, 5000, 200) },
+    { name: 'big2.png', bytes: grayPng(5000, 5000, 120) },
+    { name: 'big3.png', bytes: grayPng(5000, 5000, 60) },
+  ]);
+  const page = await openUi(service.url);
+  try {
+    await page.evaluate(LIVE_JS);
+    for (let i = 1; i <= 3; i++) {
+      await page.evaluate(`document.querySelectorAll('#files button')[${i}].click()`);
+      await page.waitFor(`document.getElementById('canvas').dataset.drawn === '${i}/0'`);
+      await page.waitFor("document.querySelector('#status').textContent === '已存'");
+    }
+    const { live, px } = await page.evaluate("({ live: __live.size, px: [...__live].reduce((s, b) => s + b.width * b.height, 0) })");
+    assert.ok(live <= 2, `看過三張之後還沒 close 的解碼圖 ${live} 張（上限 2；合計 ${px} 像素）`);
   } finally { await page.close(); await service.stop(); }
 });
 
@@ -184,32 +186,47 @@ test('C-122 可視範圍還有沒畫好的塊時按下並拖曳 → 不成框、
   const html = '<!doctype html><meta charset="utf-8"><body style="margin:0"><div style="height:39990px"></div><p id="bottom">底部文字</p></body>';
   const service = await start([{ name: 'hold.html', bytes: Buffer.from(html) }]);
   const page = await openUi(service.url);
+  // 可視範圍（用 #stage 的框，不是 innerHeight）裡的畫布：索引與是否畫好
+  const VISIBLE = `[...document.querySelectorAll('#sheet canvas')].map((c, i) => ({ i, c, r: c.getBoundingClientRect() })).filter(x => x.r.bottom > document.getElementById('stage').getBoundingClientRect().top && x.r.top < document.getElementById('stage').getBoundingClientRect().bottom)`;
   try {
-    // 讓之後的解碼停住，直到我們放行
+    // 每一塊的圖各自放行：先全部停住
     await page.evaluate(`(() => {
-      const cib = window.createImageBitmap;
-      let release;
-      window.__hold = new Promise(r => { release = r; });
-      window.__release = () => release();
-      window.createImageBitmap = (...a) => window.__hold.then(() => cib(...a));
+      const f = window.fetch;
+      window.__open = {};
+      window.__gate = {};
+      for (let i = 0; i < 11; i++) window.__gate['0/0/' + i] = new Promise(r => { window.__open['0/0/' + i] = r; });
+      window.fetch = (u, o) => { const m = String(u).match(/\\/api\\/page\\/(0\\/0\\/\\d+)$/); const g = m && window.__gate[m[1]]; return g ? g.then(() => f(u, o)) : f(u, o); };
     })()`);
     // 捲軸跳到遠處並立刻按下（捲動的重畫還沒排完）
     await page.evaluate("document.getElementById('stage').scrollTop = Math.round(document.getElementById('stage').scrollHeight * 0.5)");
-    // 等到有畫布落在可視範圍裡（版面排完）才取座標
-    await page.waitFor("[...document.querySelectorAll('#sheet canvas')].some(x => { const r = x.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })");
-    const at = await page.evaluate(`(() => { const c = [...document.querySelectorAll('#sheet canvas')].find(x => { const r = x.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }); const r = c.getBoundingClientRect(); return [r.left + r.width * 0.3, Math.max(r.top, document.getElementById('stage').getBoundingClientRect().top) + 40]; })()`);
+    await page.waitFor(`(${VISIBLE}).length > 0`);
+    // 還沒有任何一塊畫好：按下不成框
+    const at = await page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const x = (${VISIBLE})[0]; return [x.r.left + x.r.width * 0.3, Math.max(x.r.top, sr.top) + 40]; })()`);
     await page.mouse('mouseMoved', at[0], at[1], 0);
     await page.mouse('mousePressed', at[0], at[1]);
     await page.mouse('mouseMoved', at[0] + 40, at[1] + 80);
     await page.mouse('mouseReleased', at[0] + 40, at[1] + 80);
-    const hidden = await page.evaluate("document.querySelector('#editor').hidden");
-    assert.equal(hidden, true, '還沒畫好不該開小框');
+    assert.equal(await page.evaluate("document.querySelector('#editor').hidden"), true, '還沒畫好不該開小框');
     const noMarks = await page.evaluate("fetch('/api/doc', { headers: { 'x-redpen-token': sessionStorage.getItem('redpen-token') } }).then(r => r.json()).then(d => d.files[0].marks.length)");
     assert.equal(noMarks, 0);
-    // 放行之後，同樣的拖曳成一個框
-    await page.evaluate('window.__release()');
-    await page.waitFor("[...document.querySelectorAll('#sheet canvas[data-drawn]')].some(x => { const r = x.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })");
-    const at2 = await page.evaluate(`(() => { const c = [...document.querySelectorAll('#sheet canvas[data-drawn]')].find(x => { const r = x.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }); const r = c.getBoundingClientRect(); return [r.left + r.width * 0.3, Math.max(r.top, document.getElementById('stage').getBoundingClientRect().top) + 40]; })()`);
+    // 先放行可視範圍裡除了最後一塊以外的：等它們都畫好
+    const keys = await page.evaluate(`(${VISIBLE}).map(x => '0/0/' + x.i)`);
+    assert.ok(keys.length >= 2, `可視範圍要至少兩塊（實際 ${keys.length}）`);
+    const late = keys[keys.length - 1];
+    for (const k of keys.slice(0, -1)) await page.evaluate(`window.__open[${JSON.stringify(k)}]()`);
+    await page.waitFor(`(() => { const vis = (${VISIBLE}); return vis.length > 1 && vis.slice(0, -1).every(x => x.c.dataset.drawn === '0/0'); })()`);
+    // 鄰塊還沒畫好（晚一點放行）：這時候按下拖曳也不成框
+    const at1 = await page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const x = (${VISIBLE})[0]; return [x.r.left + x.r.width * 0.3, Math.max(x.r.top, sr.top) + 40]; })()`);
+    await page.mouse('mouseMoved', at1[0], at1[1], 0);
+    await page.mouse('mousePressed', at1[0], at1[1]);
+    await page.mouse('mouseMoved', at1[0] + 40, at1[1] + 80);
+    await page.mouse('mouseReleased', at1[0] + 40, at1[1] + 80);
+    assert.equal(await page.evaluate("document.querySelector('#editor').hidden"), true, '鄰塊還沒畫好，不該開小框');
+    // 放行鄰塊；等可視範圍的每一塊都畫好，再拖曳，成一個框
+    const ready = page.waitFor(`(() => { const vis = (${VISIBLE}); return vis.length > 0 && vis.every(x => x.c.dataset.drawn === '0/0'); })()`);
+    await page.evaluate(`window.__open[${JSON.stringify(late)}]()`);
+    await ready;
+    const at2 = await page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const x = (${VISIBLE})[0]; return [x.r.left + x.r.width * 0.3, Math.max(x.r.top, sr.top) + 40]; })()`);
     await page.mouse('mouseMoved', at2[0], at2[1], 0);
     await page.mouse('mousePressed', at2[0], at2[1]);
     await page.mouse('mouseMoved', at2[0] + 40, at2[1] + 80);
@@ -248,7 +265,7 @@ test('C-122 被點的塊已畫好、同時可視的鄰塊還沒畫好 → 按下
     assert.equal(before, 0, '不該成框');
     // 放行，鄰塊畫好之後同樣的拖曳成一個框
     await page.evaluate('window.__release()');
-    await page.waitFor("document.querySelectorAll('#sheet canvas')[2].dataset.drawn === '0/0'");
+    await page.waitFor(ALL_VISIBLE_DRAWN);
     await drag();
     await page.waitFor("!document.querySelector('#editor').hidden");
   } finally { await page.close(); await service.stop(); }

@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { openBrowser, openPage } from './browser.mjs';
 import { grayPng, fakeServer } from './fake-server.mjs';
 
+// 可視範圍（用 #stage 的框）裡至少一塊、而且每一塊都畫好（visibleReady 的條件；只等一塊不夠，鄰塊晚畫好就收不到點擊）
+const ALL_VISIBLE_DRAWN = "(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const vis = [...document.querySelectorAll('#sheet canvas')].filter(c => { const r = c.getBoundingClientRect(); return r.bottom > sr.top && r.top < sr.bottom; }); return vis.length > 0 && vis.every(c => c.dataset.drawn !== undefined); })()";
+
 const entry = process.env.REDPEN_ENTRY || fileURLToPath(new URL('../redpen.mjs', import.meta.url));
 const browser = await openBrowser();
 after(() => browser.close());
@@ -38,7 +41,7 @@ async function start(files) {
 async function openUi(url) {
   const page = await openPage(browser, url);
   await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#status').textContent === '已存'");
-  await page.waitFor("document.querySelector('#sheet canvas[data-drawn]') !== null");
+  await page.waitFor(ALL_VISIBLE_DRAWN);
   return page;
 }
 
@@ -100,6 +103,7 @@ test('C-118 三塊以上的頁：相鄰兩塊前一張下緣＝後一張上緣�
     const doc = await page.evaluate(DOC);
     const n = doc.files[0].pages[0].tiles.length;
     assert.ok(n >= 3, `要有三塊以上（實際 ${n}）`);
+    await page.waitFor(ALL_VISIBLE_DRAWN);
     const rects = await page.evaluate(`[...document.querySelectorAll('#sheet canvas')].map(c => { const r = c.getBoundingClientRect(); const s = getComputedStyle(c); return { top: r.top, bottom: r.bottom, left: r.left, width: r.width, cursor: s.cursor, touch: s.touchAction }; })`);
     assert.equal(rects.length, n);
     rects.forEach((r, i) => {
@@ -108,6 +112,10 @@ test('C-118 三塊以上的頁：相鄰兩塊前一張下緣＝後一張上緣�
       assert.ok(Math.abs(r.left - rects[0].left) <= 1 && Math.abs(r.width - rects[0].width) <= 1, `第 ${i + 1} 張左緣與寬要同第 1 張`);
       if (i > 0) assert.ok(Math.abs(r.top - rects[i - 1].bottom) <= 1, `第 ${i} 張與第 ${i + 1} 張要相接`);
     });
+    // 長頁（html）按寬縮：寬＝min(頁寬, 視窗寬−48)，而且可以上下捲
+    const st = await page.evaluate("(() => { const s = document.getElementById('stage'); return { wv: s.clientWidth - 48, sh: s.scrollHeight, ch: s.clientHeight }; })()");
+    assert.ok(Math.abs(rects[0].width - Math.min(2560, st.wv)) <= 1, `長頁寬 ${rects[0].width}，應為 min(2560, ${st.wv})`);
+    assert.ok(st.sh > st.ch, '長頁要能上下捲動');
   } finally { await page.close(); await service.stop(); }
 });
 
@@ -124,7 +132,8 @@ test('C-119 在長頁上按下、指標不動、捲超過 5px、放開 → 成�
     // 指標不動，只捲動 150 畫面像素
     await page.evaluate("document.getElementById('stage').scrollTop += 150");
     await page.waitFor("document.getElementById('stage').scrollTop >= 150");
-    await new Promise(resolve => setTimeout(resolve, 100));
+    // 捲動之後的重畫做完（不用 sleep）
+    await page.waitFor(ALL_VISIBLE_DRAWN);
     await page.mouse('mouseReleased', at[0], at[1]);
     await page.waitFor("!document.querySelector('#editor').hidden");
     await page.type('捲動框');
@@ -136,6 +145,29 @@ test('C-119 在長頁上按下、指標不動、捲超過 5px、放開 → 成�
     const s = cw / 2560;
     const want = 150 / s;
     assert.ok(Math.abs(saved.box[3] - want) <= 2 / s + 1, `框高 ${saved.box[3]}，應約為 ${want.toFixed(1)}（±${(2 / s + 1).toFixed(1)}）`);
+  } finally { await page.close(); await service.stop(); }
+});
+
+test('C-119 追加：拖框中只捲動、還沒放開，畫面上的框底邊就跟著指標在頁面上的位置變（不是停在按下時的位置）', async () => {
+  const html = '<!doctype html><meta charset="utf-8"><body style="margin:0"><div style="height:39990px"></div><p>底</p></body>';
+  const service = await start([{ name: 'hold.html', bytes: Buffer.from(html) }]);
+  const page = await openUi(service.url);
+  try {
+    const at = await page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); return [r.left + r.width * 0.3, Math.max(r.top, sr.top) + 40]; })()`);
+    // 頁面座標：縮放比、框左邊的欄（畫布像素）、按下時指標的頁面高度
+    const geo = await page.evaluate(`(() => { const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); const s = r.width / 2560; return { s, x: Math.round((${at[0]} - r.left) / s), y0: (${at[1]} - r.top) / s }; })()`);
+    // 框底邊：紅色的線在框左邊那一欄裡最下面的像素（虛線有空隙，但底邊的橫線也在這欄上）
+    const bottom = `(() => { const c = document.querySelector('#sheet canvas'); const d = c.getContext('2d').getImageData(${geo.x}, 0, 1, c.height).data; let mx = -1; for (let y = 0; y < c.height; y++) { const i = y * 4; if (d[i] > 180 && d[i + 1] < 120 && d[i + 2] < 120) mx = y; } return mx; })()`;
+    await page.mouse('mouseMoved', at[0], at[1], 0);
+    await page.mouse('mousePressed', at[0], at[1]);
+    // 指標不動，只捲動；框要跟著變高（底邊移到 按下時的頁面高度 + 捲動距離 換回頁面像素）
+    await page.evaluate("document.getElementById('stage').scrollTop += 150");
+    const want = geo.y0 + 150 / geo.s;
+    await page.waitFor(`Math.abs((${bottom}) - ${want}) <= 15`);
+    const got = await page.evaluate(bottom);
+    assert.ok(got - geo.y0 > 100, `框底邊應跟著捲動往下（底 ${got}，按下時 ${geo.y0.toFixed(1)}）`);
+    assert.ok(Math.abs(got - want) <= 15, `框底邊 ${got}，應約為 ${want.toFixed(1)}（±15）`);
+    await page.mouse('mouseReleased', at[0], at[1]);
   } finally { await page.close(); await service.stop(); }
 });
 
@@ -182,7 +214,9 @@ test('C-120 用 ⌘Z 撤掉可視範圍外的一則 → 捲動位置不變', asy
     await page.press('Enter');
     await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('會撤掉')");
     await page.evaluate("document.getElementById('stage').scrollTop = document.getElementById('stage').scrollHeight");
-    await page.waitFor("document.getElementById('stage').scrollTop > 1000");
+    // 捲到底才讀（捲動與重畫在下一個畫格，之前讀到的是還沒停的位置）
+    await page.waitFor("(() => { const st = document.getElementById('stage'); return st.scrollTop + st.clientHeight >= st.scrollHeight - 1; })()");
+    await page.waitFor(ALL_VISIBLE_DRAWN);
     const before = await page.evaluate("document.getElementById('stage').scrollTop");
     // 按鍵的目標是元素（真實的按鍵也是），不是 document
     await page.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))");
@@ -265,8 +299,11 @@ test('C-116 點陣：11 塊的頁只有可視的塊和前後各一塊有點陣�
     await page.type('點陣框');
     await page.press('Enter');
     await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('點陣框')");
+    // 相鄰的第 2 塊（鄰塊）也要有點陣；等它畫好再讀
+    await page.waitFor("[...document.querySelectorAll('#sheet canvas')][1].width > 0");
     const top = await widths();
     assert.equal(top[0], 2560, '最上面的塊有點陣');
+    assert.equal(top[1], 2560, '相鄰的第 2 塊有點陣（鄰塊保留）');
     assert.equal(top[n - 1], 0, '最後一塊不在可視範圍：0×0');
     const drawnTop = top.filter(w => w > 0).length;
     assert.ok(drawnTop < n && drawnTop <= 3, `有點陣的只能是可視的與前後各一（實際 ${drawnTop} 塊）`);
@@ -279,5 +316,83 @@ test('C-116 點陣：11 塊的頁只有可視的塊和前後各一塊有點陣�
     await page.waitFor("[...document.querySelectorAll('#sheet canvas')][0].width > 0");
     const again = (await page.evaluate(DOC)).files[0].marks;
     assert.equal(again.filter(m => m.comment === '點陣框').length, 1, '捲回來框還在，意見則數不變');
+  } finally { await page.close(); await service.stop(); }
+});
+
+test('C-116 小框打了字後捲到另一端：字還在、Enter 成在原框的一則（框的位置不跟著捲動走）', async () => {
+  const html = '<!doctype html><meta charset="utf-8"><body style="margin:0"><div style="height:39990px"></div><p>底</p></body>';
+  const service = await start([{ name: 'typed.html', bytes: Buffer.from(html) }]);
+  const page = await openUi(service.url);
+  try {
+    const at = await page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); return [r.left + r.width * 0.3, Math.max(r.top, sr.top) + 40]; })()`);
+    const y0 = await page.evaluate(`(() => { const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); return (${at[1]} - r.top) * 2560 / r.width; })()`);
+    await page.mouse('mouseMoved', at[0], at[1], 0);
+    await page.mouse('mousePressed', at[0], at[1]);
+    await page.mouse('mouseMoved', at[0] + 40, at[1] + 60);
+    await page.mouse('mouseReleased', at[0] + 40, at[1] + 60);
+    await page.waitFor("!document.querySelector('#editor').hidden");
+    await page.type('原框字');
+    // 捲到另一端（小框還開著）
+    await page.evaluate("document.getElementById('stage').scrollTop = document.getElementById('stage').scrollHeight");
+    await page.waitFor(ALL_VISIBLE_DRAWN);
+    assert.equal(await page.evaluate("document.getElementById('comment').value"), '原框字', '捲動之後字還在');
+    await page.press('Enter');
+    await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('原框字')");
+    const marks = (await page.evaluate(DOC)).files[0].marks.filter(m => m.comment === '原框字');
+    assert.equal(marks.length, 1, '只成一則');
+    assert.ok(Math.abs(marks[0].box[1] - y0) <= 3, `框的頂要在按下的位置 ${y0.toFixed(1)}，實際 ${marks[0].box[1]}`);
+  } finally { await page.close(); await service.stop(); }
+});
+
+test('C-116 送出後：跨塊的框，截圖的取樣點顏色對（灰底 200）、框是紅的（整頁截圖不測）', async () => {
+  const html = '<!doctype html><meta charset="utf-8"><body style="margin:0;background:rgb(200,200,200)"><div style="height:39990px"></div><p>底</p></body>';
+  const service = await start([{ name: 'cross.html', bytes: Buffer.from(html) }]);
+  const page = await openUi(service.url);
+  try {
+    // 記下上傳的截圖（upload 用 PUT /api/shot/ 送 PNG 的 Blob）
+    await page.evaluate(`(() => { window.__shots = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/api/shot/') && o && o.body instanceof Blob) window.__shots.push(o.body); return f(u, o); }; })()`);
+    const tiles = (await page.evaluate(DOC)).files[0].pages[0].tiles;
+    assert.ok(tiles.length >= 2, `要有兩塊以上（實際 ${tiles.length}）`);
+    // 捲到第 2 塊的起點在畫面中間：兩塊的交界在畫面中央
+    await page.evaluate(`(() => { const st = document.getElementById('stage'); const s = document.querySelector('#sheet canvas').getBoundingClientRect().width / 2560; st.scrollTop = document.getElementById('sheet').offsetTop + ${tiles[1].y} * s - st.clientHeight / 2; })()`);
+    await page.waitFor(ALL_VISIBLE_DRAWN);
+    const pt = await page.evaluate(`(() => { const cs = [...document.querySelectorAll('#sheet canvas')]; const a = cs[0].getBoundingClientRect(); const b = cs[1].getBoundingClientRect(); return { x: a.left + a.width * 0.3, mid: b.top, top: b.top - 60, bottom: b.top + 60 }; })()`);
+    await page.mouse('mouseMoved', pt.x, pt.top, 0);
+    await page.mouse('mousePressed', pt.x, pt.top);
+    await page.mouse('mouseMoved', pt.x + 80, pt.bottom);
+    await page.mouse('mouseReleased', pt.x + 80, pt.bottom);
+    await page.waitFor("!document.querySelector('#editor').hidden");
+    await page.type('跨塊框');
+    await page.press('Enter');
+    await page.waitFor("document.querySelector('#list').textContent.includes('跨塊框')");
+    await page.evaluate("document.getElementById('send').click()");
+    await page.waitFor("document.querySelector('#confirm:not([hidden])') !== null");
+    await page.evaluate("[...document.querySelectorAll('#confirm:not([hidden]) button')].find(b => b.textContent.trim() === '送出').click()");
+    await page.waitFor("document.querySelector('#status').textContent.includes('已送出')", 30000);
+    // 截圖裡找紅框（四邊都在圖內的那張）；取樣框的內側點
+    const res = await page.evaluate(`(async () => {
+      const out = { found: false, red: 0, sample: null };
+      for (const b of window.__shots) {
+        const bmp = await createImageBitmap(b);
+        const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+        const x = c.getContext('2d'); x.drawImage(bmp, 0, 0); bmp.close();
+        const d = x.getImageData(0, 0, c.width, c.height).data;
+        let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1, n = 0;
+        for (let y = 0; y < c.height; y++) for (let xx = 0; xx < c.width; xx++) {
+          const i = (y * c.width + xx) * 4;
+          if (d[i] > 180 && d[i + 1] < 120 && d[i + 2] < 120) { n++; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+        out.red += n;
+        if (n && y0 > 0 && y1 < c.height - 1 && x0 > 0 && x1 < c.width - 1) {
+          const mx = Math.round((x0 + x1) / 2), my = Math.round((y0 + y1) / 2);
+          const i = (my * c.width + mx) * 4;
+          out.found = true; out.sample = [d[i], d[i + 1], d[i + 2]];
+        }
+      }
+      return out;
+    })()`);
+    assert.ok(res.found, `截圖裡找不到四邊都在圖內的紅框（紅色像素 ${res.red}）`);
+    assert.ok(res.red > 100, `框要是紅的（紅色像素 ${res.red}）`);
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(res.sample[k] - 200) <= 3, `框內取樣點要是灰底 200（實際 ${res.sample}）`);
   } finally { await page.close(); await service.stop(); }
 });

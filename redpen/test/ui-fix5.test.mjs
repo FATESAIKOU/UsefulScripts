@@ -10,6 +10,9 @@ import { deflateSync } from 'node:zlib';
 import { openBrowser, openPage } from './browser.mjs';
 import { grayPng, fakeServer } from './fake-server.mjs';
 
+// 可視範圍（用 #stage 的框）裡至少一塊、而且每一塊都畫好（visibleReady 的條件；只等一塊不夠，鄰塊晚畫好就收不到點擊）
+const ALL_VISIBLE_DRAWN = "(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const vis = [...document.querySelectorAll('#sheet canvas')].filter(c => { const r = c.getBoundingClientRect(); return r.bottom > sr.top && r.top < sr.bottom; }); return vis.length > 0 && vis.every(c => c.dataset.drawn !== undefined); })()";
+
 const entry = process.env.REDPEN_ENTRY || fileURLToPath(new URL('../redpen.mjs', import.meta.url));
 const browser = await openBrowser();
 after(() => browser.close());
@@ -39,7 +42,7 @@ async function start(files) {
 async function openUi(url) {
   const page = await openPage(browser, url);
   await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#status').textContent === '已存'");
-  await page.waitFor("document.querySelector('#sheet canvas[data-drawn]') !== null");
+  await page.waitFor(ALL_VISIBLE_DRAWN);
   return page;
 }
 
@@ -69,7 +72,8 @@ const allClear = () => [0, 0, 0, 0];
 
 // 讀畫布上一個像素的 alpha（畫布是第一張）
 // 右邊線附近（虛線，所以掃一段）的最大 alpha
-const edgeAlpha = page => page.evaluate("Math.max(...document.querySelector('#sheet canvas').getContext('2d').getImageData(147, 30, 7, 80).data.filter((_, i) => i % 4 === 3))");
+const EDGE_JS = "Math.max(...document.querySelector('#sheet canvas').getContext('2d').getImageData(147, 30, 7, 80).data.filter((_, i) => i % 4 === 3))";
+const edgeAlpha = page => page.evaluate(EDGE_JS);
 const alphaAt = (page, x, y) => page.evaluate(`document.querySelector('#sheet canvas').getContext('2d').getImageData(${x}, ${y}, 1, 1).data[3]`);
 
 // ---- C-125 透明的圖 ----
@@ -102,13 +106,12 @@ test('C-125 拖框移動後：舊的框線位置沒有殘留的像素（透明�
     await page.mouse('mousePressed', sx, sy);
     const [ax, ay] = toCss(150, 120);
     await page.mouse('mouseMoved', ax, ay);
-    await frames(page);
-    // 前置條件：拖到 (150,120) 時，右邊線要真的畫出來（不然下面的 0 沒有意義）
-    assert.ok(await edgeAlpha(page) > 0, '拖框時右邊線要畫出來');
+    // 前置條件：拖到 (150,120) 時，右邊線要真的畫出來（等它畫出來；不然下面的 0 沒有意義）
+    await page.waitFor(`${EDGE_JS} > 0`);
     const [bx, by] = toCss(90, 90);
     await page.mouse('mouseMoved', bx, by);
-    await frames(page);
-    assert.equal(await edgeAlpha(page), 0, '舊的框線位置不該還有像素');
+    // 等舊的線被清掉（新的框畫出來之後，舊位置應該透明）
+    await page.waitFor(`${EDGE_JS} === 0`);
     await page.mouse('mouseReleased', bx, by);
   } finally { await page.close(); await service.stop(); }
 });
@@ -182,8 +185,14 @@ test('C-120 點清單的意見文字（button.say）：捲到框、小框開在�
     await page.evaluate("document.querySelector('#list .note button.say').click()");
     await page.waitFor("!document.querySelector('#editor').hidden");
     const box = (await page.evaluate(DOC)).files[0].marks.find(m => m.comment === '點文字').box;
-    const top = await page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); return { y: r.top + ${box[1]} * r.width / 2560, stTop: sr.top, stBottom: sr.bottom }; })()`);
-    assert.ok(top.y >= top.stTop && top.y <= top.stBottom, `框的上緣要在可視範圍內（實際 ${JSON.stringify(top)}）`);
+    // 小框同步打開，捲動要在下一個畫格才做：等條件成立再量（不是量到還沒捲的位置）
+    const geo = `(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); const k = r.width / 2560; const e = document.querySelector('#editor').getBoundingClientRect(); return { top: r.top + ${box[1]} * k, bottom: r.top + (${box[1]} + ${box[3]}) * k, left: r.left + ${box[0]} * k, right: r.left + (${box[0]} + ${box[2]}) * k, stTop: sr.top, stBottom: sr.bottom, eLeft: e.left, eTop: e.top }; })()`;
+    await page.waitFor(`(() => { const g = ${geo}; return g.top >= g.stTop && g.top <= g.stBottom; })()`);
+    // 框在可視範圍內，小框開在框旁（右邊 12px；右邊放不下就左邊 12px，或貼視窗邊）
+    await page.waitFor(`(() => { const g = ${geo}; return Math.abs(g.eLeft - g.right - 12) <= 1 || Math.abs(g.eLeft - (g.left - document.querySelector('#editor').offsetWidth - 12)) <= 1 || Math.abs(g.eLeft - g.left) <= 1 || g.eLeft < 8; })()`);
+    const g = await page.evaluate(geo);
+    assert.ok(g.top >= g.stTop && g.top <= g.stBottom, `框的上緣要在可視範圍內（實際 ${JSON.stringify(g)}）`);
+    assert.ok(Math.abs(g.eLeft - g.right - 12) <= 1 || Math.abs(g.eLeft - g.left) <= 1 || g.eLeft < 8, `小框要開在框旁（實際 eLeft ${g.eLeft}、框右 ${g.right}）`);
   } finally { await page.close(); await service.stop(); }
 });
 
