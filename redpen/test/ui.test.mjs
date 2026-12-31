@@ -24,7 +24,7 @@ async function scene({ setup, noWait = false, ...options } = {}) {
   try {
     setup?.(server.state);
     page = await openPage(browser, server.url);
-    if (!noWait) await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').style.width !== ''");
+    if (!noWait) await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').dataset.drawn !== undefined");
   } catch (error) {
     // 開頁失敗也要收掉假服務，不留下行程
     await page?.close();
@@ -490,6 +490,8 @@ t('C-59 點清單跳到該頁並閃一下', async () => {
     await s.page.waitFor("document.querySelector('#title').textContent.includes('23')");
     await s.page.evaluate("document.querySelector('#next').click()");
     await s.page.waitFor("document.querySelector('#page-number').textContent === '24 / 24'");
+    // 基準要在第 24 頁畫好之後才讀（還沒畫好時畫布是空的）
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn === '22/1'");
     const base = await s.page.pixel(50, 50);
     await s.page.evaluate("document.querySelector('#previous').click()");
     await s.page.waitFor("document.querySelector('#page-number').textContent === '23 / 24'");
@@ -822,7 +824,7 @@ t('低b 圖片還沒載完時不能圈', async () => {
     assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true);
     s.state.pageHold = null;
     release();
-    await s.page.waitFor("document.querySelector('#canvas').style.width !== ''");
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
     await s.page.drag([0.2, 0.2], [0.8, 0.8]);
     await s.page.waitFor("document.querySelector('#editor').hidden === false");
   } finally { await s.done(); }
@@ -1224,7 +1226,7 @@ t('#96-10 整頁 Enter 等圖時就換頁：圖畫好後不會在新頁自己開
     await pause(100);
     s.state.pageHold = null;
     release();
-    await s.page.waitFor("document.querySelector('#canvas').style.width !== ''");
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
     await pause(300);
     assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true);
     assert.match(await s.page.evaluate("document.querySelector('#title').textContent"), /slide-02/);

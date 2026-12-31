@@ -30,7 +30,7 @@ async function withSandbox(fn) {
 }
 
 const cli = (args, env, { script = redpen, cwd } = {}) => spawnSync(process.execPath, [script, ...args], { env, cwd, encoding: 'utf8', timeout: 20000 });
-const direct = (sb, action, version = '0.1.0') => runSkill(action, { redpenPath: realpathSync(redpen), usagePath: usage, version, env: { HOME: sb.home } });
+const direct = (sb, action, version = '0.2.0') => runSkill(action, { redpenPath: realpathSync(redpen), usagePath: usage, version, env: { HOME: sb.home } });
 const claudeSkill = home => path.join(home, '.claude', 'skills', 'redpen', 'SKILL.md');
 const agentSkill = home => path.join(home, '.agents', 'skills', 'redpen', 'SKILL.md');
 const skillCmd = script => `node '${script.replaceAll("'", "'\\''")}'`;
@@ -84,7 +84,7 @@ test('C-73 假 HOME 上 install → 兩個位置各一個 SKILL.md：標題、�
     assert.match(text, /^description: .+$/m);
     assert.doesNotMatch(text, /\{\{REDPEN\}\}/);
     assert.ok(text.includes(cmd), `指令應該是 ${cmd}`);
-    assert.equal(checkMarker(file), '0.1.0');
+    assert.equal(checkMarker(file), '0.2.0');
   }
 }));
 
@@ -98,7 +98,7 @@ test('C-73 路徑含空白、單引號、$ 時，代入的指令照原意解讀'
   const cmd = skillCmd(realpathSync(copied));
   assert.ok(readFileSync(claudeSkill(sb.home), 'utf8').includes(cmd));
   const run = spawnSync('/bin/sh', ['-c', `${cmd} --version`], { encoding: 'utf8' });
-  assert.equal(run.stdout, 'redpen 0.1.0\n');
+  assert.equal(run.stdout, 'redpen 0.2.0\n');
 }));
 
 test('C-73 路徑含反引號或換行 → 1、stderr 有原因、兩個位置都沒寫', () => withSandbox(sb => {
@@ -119,7 +119,7 @@ test('C-73 設了 CLAUDE_CONFIG_DIR → Claude 那份在它底下，~/.claude �
   const cfg = path.join(sb.root, 'cfg');
   const result = cli(['skill', 'install'], { ...sb.env, CLAUDE_CONFIG_DIR: cfg });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(checkMarker(path.join(cfg, 'skills', 'redpen', 'SKILL.md')), '0.1.0');
+  assert.equal(checkMarker(path.join(cfg, 'skills', 'redpen', 'SKILL.md')), '0.2.0');
   assert.equal(existsSync(path.join(sb.home, '.claude')), false);
 }));
 
@@ -144,7 +144,7 @@ test('C-74 舊版（雜湊相符、內容不同）→ install 更新成目前版
   assert.equal(result.status, 0, result.stderr);
   assert.equal(msgOf(result, claudeSkill(sb.home)), '已更新');
   assert.equal(msgOf(result, agentSkill(sb.home)), '已更新');
-  assert.equal(checkMarker(claudeSkill(sb.home)), '0.1.0');
+  assert.equal(checkMarker(claudeSkill(sb.home)), '0.2.0');
 }));
 
 test('C-75 被改過（標記後多一行）→ 不動、跳過：被改過、1；另一位置照常處理', () => withSandbox(sb => {
@@ -233,18 +233,18 @@ test('C-76 status 只讀、印兩個位置的狀態與版本；不寫任何東�
 
   assert.equal(cli(['skill', 'install'], sb.env).status, 0);
   const latest = cli(['skill', 'status'], sb.env);
-  assert.equal(msgOf(latest, claudeSkill(sb.home)), '最新（v0.1.0）');
+  assert.equal(msgOf(latest, claudeSkill(sb.home)), '最新（v0.2.0）');
 
   await direct(sb, 'install', '0.0.9');
   const old = cli(['skill', 'status'], sb.env);
   assert.equal(old.status, 0);
-  assert.equal(msgOf(old, claudeSkill(sb.home)), '舊版（已裝 v0.0.9，目前 v0.1.0）');
+  assert.equal(msgOf(old, claudeSkill(sb.home)), '舊版（已裝 v0.0.9，目前 v0.2.0）');
 
   const file = claudeSkill(sb.home);
   writeFileSync(file, `${readFileSync(file, 'utf8')}多的一行\n`);
   const modified = cli(['skill', 'status'], sb.env);
   assert.equal(modified.status, 0);
-  assert.equal(msgOf(modified, file), '被改過（已裝 v0.0.9，目前 v0.1.0）');
+  assert.equal(msgOf(modified, file), '被改過（已裝 v0.0.9，目前 v0.2.0）');
 
   rmSync(path.join(sb.home, '.agents'), { recursive: true, force: true });
   mkdirSync(path.dirname(agentSkill(sb.home)), { recursive: true });
@@ -305,7 +305,7 @@ test('C-100 install 印每位置一行、新建資料夾另列；不啟動 Chrom
   assert.equal(result.stderr, '');
   assert.doesNotMatch(result.stdout, /http|redpen: dir/);
   assert.equal(cli(['skill', 'install'], sb.env).stdout.match(/: 已是最新$/gm).length, 2);
-  assert.equal(msgOf(cli(['skill', 'status'], sb.env), claudeSkill(sb.home)), '最新（v0.1.0）');
+  assert.equal(msgOf(cli(['skill', 'status'], sb.env), claudeSkill(sb.home)), '最新（v0.2.0）');
   const removed = cli(['skill', 'remove'], sb.env);
   assert.equal(removed.status, 0);
   assert.equal(removed.stdout.match(/: 已移除$/gm).length, 2);
@@ -495,7 +495,7 @@ test('C-76 版本字串含控制字元 → 不算 redpen 裝的；status 不把 
   const bytes = readFileSync(file).toString('latin1');
   const head = bytes.slice(0, bytes.lastIndexOf('<!-- redpen-skill v='));
   const digest = createHash('sha256').update(Buffer.from(head, 'latin1')).digest('hex');
-  writeFileSync(file, Buffer.from(`${head}<!-- redpen-skill v=0.1.0\u001b[31m sha256=${digest} -->\n`, 'latin1'));
+  writeFileSync(file, Buffer.from(`${head}<!-- redpen-skill v=0.2.0\u001b[31m sha256=${digest} -->\n`, 'latin1'));
   const result = cli(['skill', 'status'], sb.env);
   assert.equal(result.status, 0);
   assert.equal(msgOf(result, file), '不是 redpen 裝的');

@@ -2,7 +2,11 @@ import { PHRASES, hitTest, parentOf, markFromItem, markFromArea, boundsOf, numbe
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d');
+const sheet = $('sheet');
+canvas.width = 0;
+canvas.height = 0;
+const tileCanvases = [canvas];
 const stage = $('stage');
 const RED = '#d9351f';
 const GRAY = '#888888';
@@ -22,7 +26,6 @@ let drag = null;        // {start, end, x, y, previous}
 let flash = null;       // 清單跳過去時閃一下的框（頁座標）
 let notice = '';
 let added = [];          // 這次新加的意見（⌘Z 只撤這些）
-let shown = '';          // 畫布上現在畫的是哪一頁（file/page）
 let confirming = false;  // 送出確認框開著
 let sentDone = false;    // 已送出成功，畫面顯示接著圈的說明
 let wholePending = '';   // 整頁意見的 Enter 按在圖還沒畫完時記下的頁（file/page）；換頁、開小框、開確認框就作廢
@@ -32,10 +35,7 @@ const overLimit = () => [...$('comment').value.trim()].length > COMMENT_LIMIT;
 let finishedText = '';
 let busy = false;
 let finished = false;
-let paintSeq = 0;
 let alive = null;
-const bitmaps = new Map();
-const loading = new Map();
 
 const current = () => files[fileIndex];
 const page = () => current().pages[pageIndex];
@@ -140,9 +140,23 @@ async function settle(f) {
 }
 
 // ---- 圖片 ----
+// 畫面的解碼圖只留保留範圍內的塊（DESIGN 第 8 節）。放掉只走 releaseTile：close、移出快取（含載入中）；畫布點陣設 0×0 在 drawTiles 裡做。
+const bitmaps = new Map();   // key（file/page/tile）→ ImageBitmap，只有保留範圍內的
+const loading = new Map();   // key → 載入中的 promise
+let keep = new Set();        // 目前保留範圍的 key
+let layoutKey = '';          // 目前排版的是哪一頁（file/page）
+let scale = 1;               // 顯示縮放 s（只用 CSS）
+let frameReq = 0;
+const tileKey = (f, p, t) => `${f}/${p}/${t}`;
+
+function releaseTile(key) {
+  bitmaps.get(key)?.close();
+  bitmaps.delete(key);
+  loading.delete(key);
+}
 
 function tileImage(f, p, t) {
-  const key = `${f}/${p}/${t}`;
+  const key = tileKey(f, p, t);
   if (!loading.has(key)) {
     const pending = fetch(`/api/page/${key}`, { headers: authHeaders() })
       .then(response => {
@@ -150,54 +164,80 @@ function tileImage(f, p, t) {
         return response.blob();
       })
       .then(blob => createImageBitmap(blob))
-      .then(bitmap => { bitmaps.set(key, bitmap); return bitmap; });
+      .then(bitmap => {
+        // 載完時已不在保留範圍（或已換頁）：直接 close，不進快取
+        // 一般頁（單塊）換頁後才載完的圖留在快取裡（上限由 trimCache 管）；其他不在範圍的直接 close
+        if (!keep.has(key) && !singleTileKey(key)) {
+          bitmap.close();
+          loading.delete(key);
+          return null;
+        }
+        // 同一把 key 已經有圖（換頁前的載入還沒結束）：關掉新的，沿用快取裡的，不留兩份
+        if (bitmaps.has(key)) {
+          bitmap.close();
+          return bitmaps.get(key);
+        }
+        bitmaps.set(key, bitmap);
+        return bitmap;
+      });
     pending.catch(() => loading.delete(key));
     loading.set(key, pending);
   }
   return loading.get(key);
 }
 
-function tilesFor(f, p) {
-  const tiles = files[f].pages[p].tiles;
-  return Promise.all(tiles.map((tile, t) => tileImage(f, p, t).then(image => ({ image, y: tile.y, height: tile.height }))));
+// 一般頁（單塊）的解碼圖換頁後保留，合計超過上限就放最久沒看的；目前頁的不放
+const CACHE_PX = 64e6;
+const singleTileKey = key => {
+  const [f, p] = key.split('/');
+  return files[f].pages[p].tiles.length === 1;
+};
+function trimCache() {
+  let total = 0;
+  for (const b of bitmaps.values()) total += b.width * b.height;
+  for (const key of [...bitmaps.keys()]) {
+    if (total <= CACHE_PX) break;
+    if (keep.has(key)) continue;
+    total -= bitmaps.get(key).width * bitmaps.get(key).height;
+    releaseTile(key);
+  }
 }
 
-// 圖都已經在記憶體裡就直接回傳，讓畫面同步重畫（拖框時不閃）
-function loadedTiles(f, p) {
-  const tiles = files[f].pages[p].tiles;
-  const images = tiles.map((_, t) => bitmaps.get(`${f}/${p}/${t}`));
-  if (!images.every(Boolean)) return null;
-  return tiles.map((tile, t) => ({ image: images[t], y: tile.y, height: tile.height }));
+// 縮圖與送出截圖各自解碼：不讀寫畫面的快取，用完即 close
+async function decodeTile(f, p, t) {
+  const response = await fetch(`/api/page/${tileKey(f, p, t)}`, { headers: authHeaders() });
+  if (!response.ok) throw new Error('圖片載入失敗');
+  return createImageBitmap(await response.blob());
 }
 
 function drawThumb(thumb, f, p) {
   const pg = files[f].pages[p];
-  const scale = thumb.width / pg.width;
-  tilesFor(f, p).then(tiles => {
+  const scaleDown = thumb.width / pg.width;
+  const done = `${f}/${p}`;
+  if (thumb.dataset.done === done || thumb.dataset.busy === done) return;
+  thumb.dataset.busy = done;
+  (async () => {
     const c = thumb.getContext('2d');
-    for (const tile of tiles) c.drawImage(tile.image, 0, tile.y * scale, thumb.width, tile.height * scale);
-  }).catch(() => {});
+    for (const [t, tile] of pg.tiles.entries()) {
+      const image = await decodeTile(f, p, t);
+      try { c.drawImage(image, 0, tile.y * scaleDown, thumb.width, tile.height * scaleDown); } finally { image.close(); }
+    }
+    thumb.dataset.done = done;
+  })().catch(() => {
+    delete thumb.dataset.busy;   // 失敗：下次重建清單會再試
+  });
 }
 
 // ---- 畫面 ----
 
-async function paint() {
-  const seq = ++paintSeq;
-  const f = fileIndex;
-  const p = pageIndex;
-  let tiles = loadedTiles(f, p);
-  if (!tiles) {
-    try {
-      tiles = await tilesFor(f, p);
-    } catch {
-      notice = '圖片載入失敗';
-      refresh();
-      return;
-    }
-    if (seq !== paintSeq) return;
-  }
-  if (notice === '圖片載入失敗') notice = '';
-  drawPage(tiles);
+const isLong = pg => ['html', 'text'].includes(current().kind) || pg.height > 3 * pg.width;
+
+// 顯示縮放：長頁只按寬度縮、上下捲；一般頁整張塞進視窗（DESIGN 第 8 節）
+function scaleFor(pg) {
+  const wv = stage.clientWidth - 48;
+  if (isLong(pg)) return Math.min(1, wv / pg.width);
+  const hv = stage.clientHeight - sheet.offsetTop - 24;
+  return Math.max(0.05, Math.min(1, wv / pg.width, hv / pg.height));
 }
 
 function frame([x, y, w, h], color, dashed) {
@@ -208,22 +248,41 @@ function frame([x, y, w, h], color, dashed) {
   ctx.setLineDash([]);
 }
 
-function drawPage(tiles) {
-  const f = current();
+// 重畫合併到下一個畫格；捲動、載入、指標移動都只排程
+function scheduleDraw() {
+  frameReq ||= requestAnimationFrame(() => {
+    frameReq = 0;
+    drawTiles();
+  });
+}
+
+// 每一塊一張畫布，上下相接；每張寬＝頁寬×s、高＝該塊高×s（DESIGN 第 8 節）。第一張保留 id canvas。
+let shownTiles = [];
+let pendingJump = null;
+
+// 保留範圍＝和可視部分相交的塊，前後各加一塊
+function keepRange(tiles) {
+  const top = stage.scrollTop - sheet.offsetTop;
+  const bottom = top + stage.clientHeight;
+  let hit = tiles.map((_, i) => i).filter(i => tiles[i].y * scale < bottom && (tiles[i].y + tiles[i].height) * scale > top);
+  if (!hit.length) hit = [top <= 0 ? 0 : tiles.length - 1];
+  return [Math.max(0, hit[0] - 1), Math.min(tiles.length - 1, hit[hit.length - 1] + 1)];
+}
+
+function drawCanvas(c, tile, image, shot, numbered) {
   const pg = page();
-  const numbered = numberMarks(f.marks.filter(m => !m.sent));
-  const ns = numbered.filter(m => m.page === pageIndex + 1).map(m => m.n);
-  canvas.width = pg.width;
-  canvas.height = pg.height;
-  shown = pageKey();
-  if (wholePending) {
-    const want = wholePending;
-    wholePending = '';
-    if (want === pageKey() && !editor && !confirming) queueMicrotask(openWhole);
+  if (c.width !== pg.width || c.height !== tile.height) {
+    c.width = pg.width;
+    c.height = tile.height;
   }
+  ctx = c.getContext('2d');
+  // 尺寸沒變時 width 不會清空：透明處要自己清，否則會疊出上一次畫的像素（拖框、閃爍的殘影也一樣）
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.save();
+  ctx.translate(0, -tile.y);
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
-  drawShot(ctx, tiles, { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns }, numbered);
-  for (const mark of f.marks) {
+  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered);
+  for (const mark of current().marks) {
     if (mark.sent && mark.page === pageIndex + 1 && mark.box) frame(mark.box, GRAY, true);
   }
   if (editor?.target.box) frame(editor.target.box, RED, true);
@@ -235,10 +294,125 @@ function drawPage(tiles) {
     ctx.fillStyle = '#d9351f55';
     ctx.fillRect(...flash);
   }
-  const scale = Math.max(0.05, Math.min(1, (stage.clientWidth - 48) / pg.width, (stage.clientHeight - 48) / pg.height));
-  canvas.style.width = `${pg.width * scale}px`;
-  canvas.style.height = `${pg.height * scale}px`;
+  ctx.restore();
+  c.dataset.drawn = pageKey();
+}
+
+function drawTiles() {
+  const f = current();
+  const pg = page();
+  if (layoutKey !== pageKey()) {
+    for (const key of [...bitmaps.keys()]) if (!singleTileKey(key)) releaseTile(key);
+    keep = new Set();
+    layoutKey = pageKey();
+  }
+  const tiles = pg.tiles;
+  const numbered = numberMarks(f.marks.filter(m => !m.sent));
+  const ns = numbered.filter(m => m.page === pageIndex + 1).map(m => m.n);
+  const shot = { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns };
+  // 警告列先顯示（它的高度影響 Hv）；版面先行：只由分塊資料與 s 決定，不等圖
+  renderWarnings(f.warnings || []);
+  scale = scaleFor(pg);
+  while (tileCanvases.length < tiles.length) tileCanvases.push(addTileCanvas());
+  for (const extra of tileCanvases.splice(tiles.length)) extra.remove();
+  shownTiles = tiles;
+  sheet.style.width = `${pg.width * scale}px`;
+  tiles.forEach((tile, i) => {
+    tileCanvases[i].style.width = `${pg.width * scale}px`;
+    tileCanvases[i].style.height = `${tile.height * scale}px`;
+  });
+  // 捲到位在保留範圍之前（畫布尺寸已定，位置不會再動）
+  if (pendingJump) {
+    const box = pendingJump;
+    pendingJump = null;
+    scrollToBox(box);
+  }
+  if (drag?.last) drag.end = point(drag.last);
+  keep = new Set();
+  const [lo, hi] = keepRange(tiles);
+  for (let i = lo; i <= hi; i++) keep.add(tileKey(fileIndex, pageIndex, i));
+  let ready = true;
+  tiles.forEach((tile, i) => {
+    const c = tileCanvases[i];
+    const key = tileKey(fileIndex, pageIndex, i);
+    if (!keep.has(key)) {
+      releaseTile(key);
+      if (c.width) {
+        c.width = 0;
+        c.height = 0;
+      }
+      delete c.dataset.drawn;
+      return;
+    }
+    const image = bitmaps.get(key);
+    if (!image) {
+      ready = false;
+      delete c.dataset.drawn;
+      // 還沒載好：畫布點陣歸零，不留上一頁的內容（DESIGN：換頁時畫布不留上一頁的內容）
+      if (c.width) {
+        c.width = 0;
+        c.height = 0;
+      }
+      tileImage(fileIndex, pageIndex, i).then(scheduleDraw, () => {
+        notice = '圖片載入失敗';
+        refresh();
+      });
+      return;
+    }
+    bitmaps.delete(key);   // 重新放進去，快取順序就是最近看過的
+    bitmaps.set(key, image);
+    drawCanvas(c, tile, image, shot, numbered);
+  });
+  trimCache();
+  if (visibleReady() && wholePending) {
+    const want = wholePending;
+    wholePending = '';
+    if (want === pageKey() && !editor && !confirming) queueMicrotask(openWhole);
+  }
+  if (ready) notice = notice === '圖片載入失敗' ? '' : notice;
   placeEditor();
+}
+
+// 畫面上的警告：目前檔有警告就列出全部（中文說明；不認得的代碼原樣顯示）
+const WARNINGS = {
+  external_blocked: '有對外資源被擋下，畫面可能缺東西',
+  clipped_width: '頁面比 1280 寬，超出的部分沒拍到',
+  layout_moved: '拍圖前後版面有移動，點到的元素可能對不準',
+  no_text_layer: '沒有文字層，點不到個別文字',
+  marks_moved: '有些框超出現在的頁面，已調整；放不下的改成整頁意見',
+};
+function renderWarnings(codes) {
+  const text = codes.map(code => WARNINGS[code] ?? code).join('；');
+  $('warnings').textContent = text;
+  $('warnings').hidden = !text;
+}
+
+// 頁面座標（像素）→ 畫面上的位置：框所在的那一塊決定用哪張畫布
+function clientBox([x, y, w, h]) {
+  const pg = page();
+  let i = shownTiles.findIndex(tile => y < tile.y + tile.height);
+  if (i < 0) i = Math.max(0, shownTiles.length - 1);
+  const r = tileCanvases[i].getBoundingClientRect();
+  const k = r.width / pg.width;
+  const left = r.left + x * k;
+  const top = r.top + (y - shownTiles[i].y) * k;
+  return { left, top, right: left + w * k, bottom: top + h * k };
+}
+
+function scrollToBox(box) {
+  const b = clientBox(box);
+  const sr = stage.getBoundingClientRect();
+  stage.scrollTop += b.top - sr.top - stage.clientHeight / 3;
+  stage.scrollLeft += b.left - sr.left - stage.clientWidth / 3;
+}
+
+function addTileCanvas() {
+  const c = document.createElement('canvas');
+  c.width = 0;
+  c.height = 0;
+  attachPointer(c);
+  sheet.append(c);
+  return c;
 }
 
 // 小框放在框旁邊：右、左、下、上，哪邊放得下用哪邊；都放不下就貼著視窗邊
@@ -254,12 +428,7 @@ function placeEditor() {
     el.style.top = `${clamp((innerHeight - h) / 2, innerHeight - h - 8)}px`;
     return;
   }
-  const r = canvas.getBoundingClientRect();
-  const k = r.width / page().width;
-  const left = r.left + box[0] * k;
-  const top = r.top + box[1] * k;
-  const right = left + box[2] * k;
-  const bottom = top + box[3] * k;
+  const { left, top, right, bottom } = clientBox(box);
   const spots = [[right + 12, top], [left - w - 12, top], [left, bottom + 12], [left, top - h - 12]];
   const fits = ([x, y]) => x >= 8 && y >= 8 && x + w <= innerWidth - 8 && y + h <= innerHeight - 8;
   const [x, y] = spots.find(fits) || spots[0];
@@ -279,14 +448,21 @@ function fileButton(item, i) {
   return el;
 }
 
+const thumbs = new Map();   // key（file/page）→ 縮圖 canvas（不在 DOM 裡，只在清單按鈕裡）
 function pageButton(i) {
   const pg = current().pages[i];
   const el = button('', () => navigate(fileIndex, i));
   el.setAttribute('aria-current', String(i === pageIndex));
   el.setAttribute('aria-label', `第 ${i + 1} 頁`);
-  const thumb = document.createElement('canvas');
-  thumb.width = 96;
-  thumb.height = Math.max(1, Math.round(96 * pg.height / pg.width));
+  // 縮圖依檔、頁留在畫面之外：render() 重建清單時拿來用，不重畫（C-124）
+  const key = `${fileIndex}/${i}`;
+  let thumb = thumbs.get(key);
+  if (!thumb) {
+    thumb = document.createElement('canvas');
+    thumb.width = 96;
+    thumb.height = Math.max(1, Math.round(96 * pg.height / pg.width));
+    thumbs.set(key, thumb);
+  }
   const label = document.createElement('span');
   label.textContent = String(i + 1);
   el.append(thumb, label);
@@ -318,6 +494,7 @@ function noteRow(mark, i, number) {
     if (!closeEditor(true)) return;
     const m = current().marks[i];
     navigate(fileIndex, m.page - 1);
+    if (m.box) pendingJump = m.box;   // 捲到框，小框開在框旁（畫好之後才捲，同清單的跳轉）
     openEditor(m, i, m.comment);
   }, 'say');
   row.append(dot, where, del, say);
@@ -343,13 +520,14 @@ function render() {
   $('restored').hidden = !f.restored;
   $('files').replaceChildren(...files.map(fileButton));
   $('files').children[fileIndex].scrollIntoView({ block: 'nearest' });
-  $('pages').replaceChildren(...f.pages.map((_, i) => pageButton(i)));
+  // 只有一頁的檔不建頁籤縮圖（不另外抓圖，DESIGN C-124）
+  $('pages').replaceChildren(...(f.pages.length > 1 ? f.pages.map((_, i) => pageButton(i)) : []));
   $('pages').hidden = f.pages.length < 2;
   const numbers = new Map();
   f.marks.forEach((mark, i) => { if (!mark.sent) numbers.set(i, numbers.size + 1); });
   $('list').replaceChildren(...f.marks.map((mark, i) => noteRow(mark, i, numbers.get(i))));
   refresh();
-  paint();
+  scheduleDraw();
 }
 
 // ---- 小框 ----
@@ -414,18 +592,25 @@ function saveEditor(text, input) {
 function openWhole() {
   if (busy || finished) return;
   // 圖還沒畫完：記下來，畫好後補開，不默默丟掉這一下
-  if (shown !== pageKey()) { wholePending = pageKey(); return; }
+  if (!visibleReady()) { wholePending = pageKey(); return; }
   if (!closeEditor(true)) return;
   openEditor({ box: null, itemId: null, label: '整頁' });
 }
 
 function unit() {
-  return page().width / canvas.getBoundingClientRect().width;
+  return page().width / tileCanvases[0].getBoundingClientRect().width;
 }
 
+// 指標位置 → 頁面座標（哪一塊的畫布，就用那一塊的位置換算）
 function point(e) {
-  const r = canvas.getBoundingClientRect();
-  return [(e.clientX - r.left) * page().width / r.width, (e.clientY - r.top) * page().height / r.height];
+  const pg = page();
+  let i = shownTiles.findIndex((tile, j) => e.clientY < tileCanvases[j].getBoundingClientRect().bottom);
+  if (i < 0) i = shownTiles.length - 1;
+  const r = tileCanvases[i].getBoundingClientRect();
+  const tile = shownTiles[i];
+  const x = (e.clientX - r.left) * pg.width / r.width;
+  const y = tile.y + (e.clientY - r.top) * tile.height / r.height;
+  return [Math.min(Math.max(x, 0), pg.width), Math.min(Math.max(y, 0), pg.height)];
 }
 
 // ---- 導覽 ----
@@ -433,10 +618,13 @@ function point(e) {
 function navigate(f, p) {
   wholePending = '';
   if (!closeEditor(true)) return;
+  const moved = f !== fileIndex || p !== pageIndex;
   fileIndex = f;
   pageIndex = p;
-  stage.scrollTop = 0;
-  stage.scrollLeft = 0;
+  if (moved) {
+    stage.scrollTop = 0;
+    stage.scrollLeft = 0;
+  }
   render();
 }
 
@@ -461,11 +649,9 @@ function jumpTo(i) {
   navigate(fileIndex, mark.page - 1);
   if (!mark.box) return;
   flash = mark.box;
-  const k = canvas.clientWidth / page().width;
-  stage.scrollTop = canvas.offsetTop + mark.box[1] * k - stage.clientHeight / 3;
-  stage.scrollLeft = canvas.offsetLeft + mark.box[0] * k - stage.clientWidth / 3;
-  paint();
-  setTimeout(() => { flash = null; paint(); }, 700);
+  pendingJump = mark.box;   // 畫完之後才捲（跨頁時畫布還沒建好）
+  scheduleDraw();
+  setTimeout(() => { flash = null; scheduleDraw(); }, 700);
 }
 
 // 撤銷只限這次新加、還在這個檔裡的意見（送過或接回的不動）
@@ -488,7 +674,14 @@ async function upload(planId, fi, shot, marks) {
   const out = document.createElement('canvas');
   out.width = shot.width;
   out.height = shot.height;
-  drawShot(out.getContext('2d'), await tilesFor(fi, shot.page - 1), shot, marks);
+  const ctx = out.getContext('2d');
+  const pg = files[fi].pages[shot.page - 1];
+  for (const [t, tile] of pg.tiles.entries()) {
+    if (!(tile.y < shot.y0 + shot.h && tile.y + tile.height > shot.y0)) continue;
+    const image = await decodeTile(fi, shot.page - 1, t);
+    try { drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, []); } finally { image.close(); }
+  }
+  drawShot(ctx, [], shot, marks);
   const blob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
   await request(`/api/shot/${encodeURIComponent(planId)}/${encodeURIComponent(shot.name)}`, { method: 'PUT', body: blob, type: 'image/png' });
 }
@@ -579,25 +772,44 @@ function connectAlive() {
 
 // ---- 事件 ----
 
-canvas.onpointerdown = e => {
+// 可視範圍的每一張畫布都已畫好（DESIGN 第 8 節）：用當下的捲動與幾何算，不存旗標。點擊閘門與整頁 Enter 共用。
+function visibleReady() {
+  const sr = stage.getBoundingClientRect();
+  return tileCanvases.every(c => {
+    const r = c.getBoundingClientRect();
+    if (r.bottom <= sr.top || r.top >= sr.bottom) return true;
+    return c.dataset.drawn === pageKey();
+  });
+}
+
+// 指標事件綁在每一張畫布上（拖曳時用 setPointerCapture，所以要用事件的 currentTarget）
+function attachPointer(c) {
+  c.onpointerdown = onPointerDown;
+  c.onpointermove = onPointerMove;
+  c.onpointerup = onPointerUp;
+  c.onpointercancel = onPointerCancel;
+}
+attachPointer(canvas);
+function onPointerDown(e) {
   // 圖還沒畫好（或載入失敗）時不能圈，不然會圈在舊圖上
-  if (busy || finished || e.button !== 0 || shown !== pageKey()) return;
+  if (busy || finished || e.button !== 0 || !visibleReady()) return;
   const previous = editor?.target;
   if (!closeEditor(true)) return;
-  drag = { start: point(e), x: e.clientX, y: e.clientY, previous };
-  canvas.setPointerCapture(e.pointerId);
-};
-canvas.onpointermove = e => {
+  drag = { start: point(e), x: e.clientX, y: e.clientY, previous, last: e };   // last：最後一次的指標（捲動時用它重算終點）
+  e.currentTarget.setPointerCapture(e.pointerId);
+}
+function onPointerMove(e) {
   if (!drag) return;
+  drag.last = e;
   drag.end = point(e);
-  paint();
-};
-canvas.onpointerup = e => {
+  scheduleDraw();
+}
+function onPointerUp(e) {
   if (!drag) return;
   const d = drag;
   drag = null;
   const end = point(e);
-  if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) {
+  if (Math.hypot(end[0] - d.start[0], end[1] - d.start[1]) * scale > 5) {
     openEditor(markFromArea(page(), boundsOf([d.start, end])));
     return;
   }
@@ -605,11 +817,12 @@ canvas.onpointerup = e => {
   // 再點同一個元素就往外擴一層
   if (item && d.previous?.itemId === item.id) item = parentOf(page(), item) || item;
   openEditor(markFromItem(page(), item, ...d.start, unit()));
-};
-canvas.onpointercancel = () => {
+}
+function onPointerCancel() {
   drag = null;
-  paint();
-};
+  scheduleDraw();
+}
+
 
 $('parent').onclick = () => {
   const item = page().items.find(x => x.id === editor.target.itemId);
@@ -711,7 +924,8 @@ addEventListener('beforeunload', e => {
 });
 addEventListener('pagehide', () => { alive?.abort(); alive = null; });
 addEventListener('pageshow', e => { if (e.persisted) connectAlive(); });
-addEventListener('resize', () => paint());
+addEventListener('resize', () => scheduleDraw());
+stage.addEventListener('scroll', scheduleDraw);
 
 // 接回的意見裡有送出過的：停在最後一個有意見的頁的下一頁（已是最後一頁就停在它）；否則第一頁
 function startPosition() {

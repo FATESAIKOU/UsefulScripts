@@ -74,9 +74,10 @@ test('C-9 寫圖或 JSON 失敗 → 500、行程還在、無 feedback.json、草
     assert.equal(failed.status, 500, failed.text);
     assert.equal(s.child.exitCode, null, '500 後行程還在');
     assert.equal(existsSync(path.join(out, 'feedback.json')), false);
+    const exited = once(s.child, 'exit');   // 先掛監聽：送件後行程會結束，之後才掛會漏事件
     const retry = await api(s, '/api/submit', { method: 'POST', body: { planId: plan.planId } });
     assert.equal(retry.status, 204, retry.text);
-    const [code] = await once(s.child, 'exit');
+    const [code] = await exited;
     assert.equal(code, 0, s.stderr);
     assert.equal(s.stdout, readFileSync(path.join(out, 'feedback.json'), 'utf8'));
   } finally {
@@ -117,9 +118,10 @@ test('C-50 stdout 讀端先關掉再送出 → 1、不噴堆疊、feedback.json 
     await s.ready;
     const plan = await drawAndPlan(s, '讀端關掉');
     s.child.stdout.destroy();
+    const exited = once(s.child, 'exit');   // 先掛監聽：送件後行程會結束，之後才掛會漏事件
     const submit = await api(s, '/api/submit', { method: 'POST', body: { planId: plan.planId } });
     assert.equal(submit.status, 204, submit.text);
-    const [code] = await once(s.child, 'exit');
+    const [code] = await exited;
     assert.equal(code, 1, s.stderr);
     assert.doesNotMatch(s.stderr, /at .*\(/, '不該噴堆疊');
     assert.match(s.stderr, /feedback\.json/);
@@ -140,10 +142,11 @@ test('C-8 完整：有存活連線時送出，3 秒內以 0 結束', async () =>
     const controller = new AbortController();
     const live = await fetch(`${s.base}/api/alive`, { headers: { 'x-redpen-token': s.token }, signal: controller.signal });
     assert.equal(live.status, 200);
+    const exited = once(s.child, 'exit');   // 先掛監聽：送件後行程會結束，之後才掛會漏事件
     const submit = await api(s, '/api/submit', { method: 'POST', body: { planId: plan.planId } });
     assert.equal(submit.status, 204, submit.text);
     const started = Date.now();
-    const [code] = await once(s.child, 'exit');
+    const [code] = await exited;
     assert.equal(code, 0, s.stderr);
     assert.ok(Date.now() - started < 3000, `exit took ${Date.now() - started} ms`);
     controller.abort();
