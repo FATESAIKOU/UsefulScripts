@@ -34,6 +34,7 @@ redpen/
   lib/render/     檔型判斷；html（含文字檔）、image、pdf、pptx
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
+  lib/hold.mjs    只供測試的停點（沒設 REDPEN_TEST_HOLD 就不動作）
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
   ui/             index.html、app.js、style.css
   package.json    只有 `"type": "module"`
@@ -50,7 +51,7 @@ redpen/
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
 | `ui` | 畫面、互動、存檔狀態、用 `core` 畫截圖 | 決定存哪、組 JSON、顯示任何原始 HTML |
 
-依賴（無環）：`redpen → {render, server, store, result, skill}`；`render → chrome`；`result → {core, store}`；`ui → core`（經 `server` 供應）。`server` 不 import `render`、`store`、`result`。`core`、`skill` 只用自己與 Node 內建。
+依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold}`；`render → chrome`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold` 只用自己與 Node 內建。
 
 | SOLID | 結果 |
 |---|---|
@@ -155,20 +156,51 @@ redpen --help | --version
 
 只聽 `127.0.0.1:<系統給的埠>`。網址帶一次性的碼 `#c=…`，頁面換成 token（放 `sessionStorage`）後碼作廢。`/api/*` 除 `/api/session` 外都要 `X-Redpen-Token`；`/api/session` 同樣檢查 `Host` 與 `Origin`。
 
-| 方法 路徑 | 進 | 出 |
-|---|---|---|
-| `GET /`、`/app.js`、`/style.css`、`/core.js` | — | 固定靜態檔 |
-| `POST /api/session` | `{code}` | `{token}`；第二次 403 |
-| `GET /api/doc` | — | 各檔名稱、kind、警告、頁面大小／分塊／元素、`rev`、已存意見、`restored: bool` |
-| `GET /api/page/<f>/<p>/<t>` | — | 該塊 PNG 或原圖 |
-| `GET /api/alive` | — | 不結束的串流 |
-| `PUT /api/draft/<f>` | `{baseRev, marks:[Mark]}`（整份取代） | `{rev}`；409 `stale_page`／`taken_over`／`published` |
-| `POST /api/plan` | `{revs:[…]}` | `{planId, files:[{marks:[Numbered], shots:[ShotFile]}]}`，`files` 與 `/api/doc` 同順序，`marks` 只含沒送出過的；409 |
-| `PUT /api/shot/<planId>/<name>` | PNG（≤20MB） | 204；舊 planId、已發布 409 |
-| `POST /api/submit` | `{planId}` | 204（發布後同一 planId 再送也是 204）；409 `stale_plan`／`missing_shot`／`taken_over`／`published` |
-| `POST /api/cancel` | `{}` | 204；409 `published` |
+```ts
+// Kind、Mark、Numbered、ShotFile、Item、Page 是第 7 節的型別
+type Doc       = {files:DocFile[]}
+type DocFile   = {name:string; kind:Kind; warnings:string[]; pages:DocPage[]; rev:number; marks:Mark[]; restored:boolean}
+type DocPage   = Page & {tiles:{y:number; height:number}[]}
+type Plan      = {planId:string; files:{marks:Numbered[]; shots:ShotFile[]}[]}
+type ErrorCode = "bad_request"|"unauthorized"|"forbidden"|"not_found"|"too_large"|"internal"
+               | "published"|"taken_over"|"stale_page"|"stale_plan"|"missing_shot"
+type ApiError  = {error:ErrorCode; message:string}
+```
 
-`Mark`、`Numbered`、`ShotFile`、`Item` 是第 7 節的型別。`page` 從 1 起，`label` 1–40 字，座標是那一頁圖的像素（整頁，不是分塊的）；`box: null` 是整頁。瀏覽器只送 mark 和像素，**JSON 由 Node 組**。
+| 方法 路徑 | 請求本體 | 成功 | 錯誤（共通的見下） |
+|---|---|---|---|
+| `GET /`、`/app.js`、`/style.css`、`/core.js` | — | 200 固定靜態檔（`text/html`、`text/javascript`、`text/css`，`charset=utf-8`） | |
+| `POST /api/session` | `{code:string}` | 200 `{token:string}` | 403 碼不對或用過 |
+| `GET /api/doc` | — | 200 `Doc` | |
+| `GET /api/page/<f>/<p>/<t>` | — | 200 該塊圖的位元組（`image/png`；圖片檔是原檔與它的 `image/*`） | 404 超出範圍 |
+| `GET /api/alive` | — | 200 `text/plain`，回應標頭立刻送出，之後不送資料、不結束 | |
+| `PUT /api/draft/<f>` | `{baseRev:number, marks:Mark[]}`（整份取代） | 200 `{rev:number}` | 400；409 `published`／`taken_over`／`stale_page` |
+| `POST /api/plan` | `{revs:number[]}` | 200 `Plan` | 400（`revs` 長度不等於檔數）；409 `published`／`taken_over`／`stale_page` |
+| `PUT /api/shot/<planId>/<name>` | PNG 位元組 | 204 | 400（`name` 不在計畫、不是 PNG、尺寸不符）；413（超過 20MB）；409 `published`／`stale_plan` |
+| `POST /api/submit` | `{planId:string}` | 204（發布後同一 `planId` 再送也是 204） | 409 `published`／`taken_over`／`stale_plan`／`missing_shot` |
+| `POST /api/cancel` | `{}` | 204 | 409 `published` |
+
+**錯誤**：回應一律是 `ApiError`（`application/json`），代碼在 `error`，409 也一樣；畫面只看 `error`，`message` 是給人看的一句、不含堆疊。依序檢查：`Host` 不符 → 403 `forbidden`；GET 以外的請求 `Origin` 缺或不符 → 403；`/api/*`（`/api/session` 除外）沒帶或帶錯 `X-Redpen-Token` → 401 `unauthorized`；沒有這個路由 → 404 `not_found`；發布後的 `draft`／`plan`／`shot`／`submit`／`cancel` → 409 `published`，不驗本體（`submit` 的 `planId` 與已發布的相同仍是 204）；收 JSON 的路由：本體超過 5MB → 413 `too_large`（`PUT /api/draft` 不設上限），不是合法 JSON 或欄位不對 → 400 `bad_request`。處理中出錯（寫檔失敗等）→ 500 `internal`，行程不結束。409 同時符合多個時取表中寫在前面的。
+
+**索引與名稱**
+
+- `<f>`、`<p>`、`<t>` 都是 `Doc` 裡陣列的索引，**0 起**：`files[f].pages[p].tiles[t]`。`Mark.page` 與 `ShotFile.page` 是 **1 起**（`p+1`）。
+- `files[f].name` 是參數檔案的檔名（不含資料夾），只拿來顯示，同名不另外區分。`ShotFile.name` 是第 7 節的截圖檔名，原樣放進 `/api/shot` 的路徑。`files` 的順序同參數；`Plan.files` 與 `revs` 同這個順序，沒意見的檔也占一格（空陣列）。
+
+**意見、版號、接回**
+
+- `marks`：接手讀到的草稿逐頁過 `core.rebind` 之後的結果（Node 端做，畫面不用呼叫），之後被每次 PUT 整份取代；含送出過的（`sent:true`）。畫面 PUT 時原樣帶著 `sent`，改那一則的字或框、或按「再送」就拿掉。
+- `restored`：啟動接手時這個檔的草稿裡就有意見（含送出過的）。整個行程不變，重新整理頁面也一樣；`true` 時顯示第 4 節的提示。某一則送出過沒有，看它的 `sent`，不看 `restored`。
+- `rev`：草稿版號，畫面只原樣帶回。`baseRev` 用最近一次 `doc` 或 PUT 回應的值；不符 → 409 `stale_page`。
+- 驗證（C-32）：`page` 在 1…頁數；`box` 是 null 或頁內的四個有限數、寬高 ≥1；`itemId` 是 null 或該頁元素的 `id`；`label` 1–40 字；`comment` 去頭尾空白後 1–2000 字；`input` 在列舉內；`sent` 沒有或是布林。多的欄位丟掉。一則不對，整份不寫。
+- `Plan` 的 `marks` 只含沒送出過的；`plan` 沒有可送的意見時照樣回（停用送出鈕是畫面的事）。
+
+**畫面怎麼帶 token**（`<img src>` 與 `EventSource` 都帶不了標頭，一律用 `fetch`）
+
+- 取圖：`fetch(url, {headers})` → `createImageBitmap(await res.blob())`，結果就是 `Tile.image`。
+- 存活連線：`fetch('/api/alive', {headers, signal})` 後一直 `res.body.getReader().read()`；結束或出錯且不是自己中止的，1 秒後重連。`pagehide` 時 `abort()`，`pageshow` 時沒有連線才連。
+
+瀏覽器只送 mark 和像素，座標是那一頁圖的像素（整頁，不是分塊的），`box: null` 是整頁；**JSON 由 Node 組**。
 
 ## 7. 共用塊 `core`
 
