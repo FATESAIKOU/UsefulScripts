@@ -1,0 +1,286 @@
+// #87 實作第一步：在 CI 的真 poppler 上驗 11 項（design-87 第一步）。這支是探針，送審前刪掉或改成正式測試。
+// 結果都用 t.diagnostic 印出；不符設計假設也照樣印完，不中途停。每個工具呼叫都有時限。
+// 假內容 PDF 由下面的程式產生，不放二進位檔。本機沒有 poppler：探針略過，只有 PDF 產生器的自我檢查會跑。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const REQUIRE = process.env.REDPEN_REQUIRE_ALL === '1';
+const TOOL_MS = 60000;
+
+// —— 假內容 PDF（程式產生）。Helvetica 是標準字型；fontName 可指定沒有嵌入的字型。——
+function makePdf(pages, { encrypt = false, cropbox = false, badXref = false, font = 'Helvetica' } = {}) {
+  const objs = [];
+  const add = body => { objs.push(body); return objs.length; };
+  add(null); // 1 Catalog
+  add(null); // 2 Pages
+  const fontId = add(`<< /Type /Font /Subtype /Type1 /BaseFont /${font} >>`);
+  const kids = [];
+  for (const page of pages) {
+    const content = page.text ? `BT /F1 24 Tf ${page.text.x} ${page.text.y} Td (${page.text.str}) Tj ET` : '';
+    const contentId = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    const crop = cropbox && page.crop ? ` /CropBox [${page.crop.join(' ')}]` : '';
+    const rotate = page.rotate ? ` /Rotate ${page.rotate}` : '';
+    const pageId = add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.w} ${page.h}]${crop}${rotate} /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+    kids.push(`${pageId} 0 R`);
+  }
+  objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objs[1] = `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pages.length} >>`;
+  let encrypted = '';
+  if (encrypt) {
+    const id = add(`<< /Filter /Standard /V 1 /R 2 /O <${'00'.repeat(32)}> /U <${'00'.repeat(32)}> /P -4 >>`);
+    encrypted = ` /Encrypt ${id} 0 R`;
+  }
+  let out = '%PDF-1.4\n';
+  const offsets = objs.map((body, i) => { const at = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) out += `${String(badXref ? at + 7 : at).padStart(10, '0')} 00000 n \n`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R${encrypted} >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+// —— 工具與輔助 ——
+const have = name => spawnSync('sh', ['-c', `command -v ${name}`]).status === 0;
+// 缺工具：CI（REDPEN_REQUIRE_ALL=1）紅，本機略過。回傳 false 表示已略過。
+function ready(t, names) {
+  const missing = names.filter(name => !have(name));
+  if (!missing.length) return true;
+  if (REQUIRE) assert.fail(`缺工具：${missing.join(', ')}`);
+  t.skip(`略過：沒有 ${missing.join(', ')}`);
+  return false;
+}
+const diag = (t, label, value) => t.diagnostic(`[#87 探針] ${label}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
+const dirOf = () => mkdtempSync(path.join(tmpdir(), 'redpen-pdf-probe-'));
+const write = (dir, name, data) => { const file = path.join(dir, name); writeFileSync(file, data); return file; };
+function run(cmd, args, { timeout = TOOL_MS } = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 256 * 1024 * 1024 });
+  return { code: r.status, signal: r.signal, timedOut: r.error?.code === 'ETIMEDOUT', stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+const vmHwm = pid => { try { const m = readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmHWM:\s+(\d+) kB/); return m ? Number(m[1]) : 0; } catch { return 0; } };
+function childrenOf(pid) {
+  const out = [];
+  for (const name of readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+      if (Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]) === pid) out.push(Number(name));
+    } catch {}
+  }
+  return out;
+}
+// 有記時間、峰值記憶體（/proc 的 VmHWM）、同時看到的子行程數；逾時就 SIGKILL。
+function measure(cmd, args, { timeout = TOOL_MS } = {}) {
+  return new Promise(resolve => {
+    const started = Date.now();
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let peakKb = 0;
+    let maxChildren = 0;
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const poll = setInterval(() => {
+      peakKb = Math.max(peakKb, vmHwm(child.pid));
+      maxChildren = Math.max(maxChildren, childrenOf(child.pid).length);
+    }, 50);
+    const killer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.on('exit', (code, signal) => {
+      clearInterval(poll);
+      clearTimeout(killer);
+      resolve({ code, signal, stdout, stderr, elapsedMs: Date.now() - started, peakKb, maxChildren, timedOut: signal === 'SIGKILL' });
+    });
+  });
+}
+const pngSize = file => { const b = readFileSync(file); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; };
+const pagesIn = html => [...html.matchAll(/<page width="([\d.]+)" height="([\d.]+)"/g)].map(m => ({ w: Number(m[1]), h: Number(m[2]) }));
+const wordsIn = html => [...html.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)<\/word>/g)].map(m => ({ x0: +m[1], y0: +m[2], x1: +m[3], y1: +m[4], text: m[5] }));
+const pngIn = (dir, prefix) => readdirSync(dir).filter(n => n.startsWith(prefix) && n.endsWith('.png')).sort();
+
+// —— 自我檢查：不需要 poppler，本機也會跑 ——
+test('#87 探針 0 PDF 產生器：xref 偏移與頁數正確', () => {
+  const pdf = makePdf([{ w: 300, h: 200, text: { x: 20, y: 100, str: 'Hello' } }, { w: 300, h: 200 }, { w: 100, h: 100 }]);
+  const text = pdf.toString('latin1');
+  const start = Number(text.match(/startxref\n(\d+)\n%%EOF/)[1]);
+  assert.equal(text.slice(start, start + 4), 'xref');
+  const entries = text.slice(start).split('\n').filter(line => /^\d{10} 00000 n $/.test(line)).map(line => Number(line.slice(0, 10)));
+  assert.ok(entries.length >= 5);
+  entries.forEach((offset, i) => assert.equal(text.slice(offset, offset + `${i + 1} 0 obj`.length), `${i + 1} 0 obj`));
+  assert.match(text, /\/Count 3 /);
+});
+
+// —— 探針 1–11 ——
+test('#87 探針 1 沒有文字的頁有沒有 <page>', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftotext'])) return;
+  const dir = dirOf();
+  try {
+    const file = write(dir, 'p1.pdf', makePdf([{ w: 300, h: 200, text: { x: 20, y: 100, str: 'Hello' } }, { w: 300, h: 200 }]));
+    const r = run('pdftotext', ['-bbox-layout', file, '-']);
+    const pages = (r.stdout.match(/<page /g) ?? []).length;
+    diag(t, '1 結束碼與頁數', { code: r.code, pages, words: (r.stdout.match(/<word /g) ?? []).length });
+    diag(t, '1 符不符設計假設（有 <page>，2 頁都有）', pages === 2 ? '符' : '不符');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 2 加密、截斷、壞交叉表：pdftotext 的結束碼與輸出', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftotext'])) return;
+  const dir = dirOf();
+  try {
+    const good = makePdf([{ w: 300, h: 200, text: { x: 20, y: 100, str: 'Hello' } }, { w: 300, h: 200, text: { x: 20, y: 100, str: 'World' } }, { w: 300, h: 200, text: { x: 20, y: 100, str: 'Three' } }]);
+    const cases = {
+      加密: makePdf([{ w: 300, h: 200, text: { x: 20, y: 100, str: 'Secret' } }], { encrypt: true }),
+      截斷: good.subarray(0, Math.floor(good.length * 0.6)),
+      壞交叉表: makePdf([{ w: 300, h: 200, text: { x: 20, y: 100, str: 'Broken' } }], { badXref: true }),
+    };
+    for (const [name, data] of Object.entries(cases)) {
+      const r = run('pdftotext', ['-bbox-layout', write(dir, `${name}.pdf`, data), '-']);
+      diag(t, `2 ${name}`, { code: r.code, stdoutBytes: r.stdout.length, stderr: r.stderr.split('\n')[0] });
+    }
+    diag(t, '2 符不符設計假設（加密為非 0）', '見上一行 加密.code');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 3 pdftoppm 對截斷檔：會不會 exit 0 只出部分 PNG', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftoppm'])) return;
+  const dir = dirOf();
+  try {
+    const good = makePdf(Array.from({ length: 5 }, (_, i) => ({ w: 200, h: 100, text: { x: 10, y: 40, str: `Page${i + 1}` } })));
+    const file = write(dir, 'trunc.pdf', good.subarray(0, Math.floor(good.length * 0.55)));
+    const r = run('pdftoppm', ['-r', '36', '-png', file, path.join(dir, 'tr')]);
+    const pngs = pngIn(dir, 'tr');
+    diag(t, '3 結束碼與 PNG 數（應為 5）', { code: r.code, signal: r.signal, pngs: pngs.length, names: pngs, stderr: r.stderr.split('\n').slice(0, 2) });
+    diag(t, '3 符不符設計假設（exit 0 但缺頁，靠編號比對擋）', r.code === 0 && pngs.length < 5 ? '符（exit 0 且缺頁）' : '不符或未觸發：見上一行');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 4 10、100、101 頁時 PNG 檔名的補零', { timeout: 300000 }, t => {
+  if (!ready(t, ['pdftoppm'])) return;
+  const dir = dirOf();
+  try {
+    for (const n of [10, 100, 101]) {
+      const sub = path.join(dir, `n${n}`);
+      rmSync(sub, { recursive: true, force: true });
+      mkdirSync(sub);
+      const file = write(sub, 'doc.pdf', makePdf(Array.from({ length: n }, () => ({ w: 20, h: 20 }))));
+      const r = run('pdftoppm', ['-r', '10', '-png', file, path.join(sub, 'page')]);
+      const pngs = pngIn(sub, 'page');
+      const digits = pngs.length ? pngs[0].match(/-(\d+)\.png$/)?.[1].length : null;
+      const allMatch = pngs.every(name => /^page-\d+\.png$/.test(name));
+      diag(t, `4 ${n} 頁`, { code: r.code, count: pngs.length, first: pngs[0], last: pngs.at(-1), digits, allMatch });
+    }
+    diag(t, '4 符不符設計假設（page-<數字>.png）', '見上面三行的 allMatch');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 5 90°、270° 頁的 bbox 座標系與 PNG 寬高比', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
+  const dir = dirOf();
+  try {
+    for (const rotate of [90, 270]) {
+      const file = write(dir, `rot${rotate}.pdf`, makePdf([{ w: 300, h: 200, rotate, text: { x: 20, y: 150, str: 'Rot' } }]));
+      const html = run('pdftotext', ['-bbox-layout', file, '-']).stdout;
+      const page = pagesIn(html)[0];
+      const words = wordsIn(html);
+      const prefix = `r${rotate}`;
+      run('pdftoppm', ['-r', '72', '-png', file, path.join(dir, prefix)]);
+      const png = pngIn(dir, prefix)[0];
+      const size = png ? pngSize(path.join(dir, png)) : null;
+      const inside = words.every(w => w.x0 >= 0 && w.y0 >= 0 && w.x1 <= page.w && w.y1 <= page.h);
+      diag(t, `5 rotate ${rotate}`, { page, png: size, words, inside, sameShape: size ? Math.round(size.w) === Math.round(page.w) && Math.round(size.h) === Math.round(page.h) : null });
+    }
+    diag(t, '5 符不符設計假設（旋轉後 bbox 與 PNG 寬高一致）', '見上面 sameShape');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 6 -cropbox 下兩工具的頁寬高（有、無 CropBox）', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
+  const dir = dirOf();
+  try {
+    for (const [name, pdf] of Object.entries({
+      有CropBox: makePdf([{ w: 400, h: 300, crop: [50, 50, 250, 200], text: { x: 60, y: 100, str: 'Crop' } }], { cropbox: true }),
+      無CropBox: makePdf([{ w: 400, h: 300, text: { x: 60, y: 100, str: 'Crop' } }]),
+    })) {
+      const file = write(dir, `${name}.pdf`, pdf);
+      const plain = pagesIn(run('pdftotext', ['-bbox-layout', file, '-']).stdout)[0];
+      const crop = pagesIn(run('pdftotext', ['-bbox-layout', '-cropbox', file, '-']).stdout)[0];
+      const ppmPlain = run('pdftoppm', ['-r', '72', '-png', file, path.join(dir, `${name}-plain`)]);
+      const ppmCrop = run('pdftoppm', ['-r', '72', '-png', '-cropbox', file, path.join(dir, `${name}-crop`)]);
+      const pngPlain = pngIn(dir, `${name}-plain`)[0];
+      const pngCrop = pngIn(dir, `${name}-crop`)[0];
+      const a = pngPlain ? pngSize(path.join(dir, pngPlain)) : null;
+      const b = pngCrop ? pngSize(path.join(dir, pngCrop)) : null;
+      diag(t, `6 ${name}`, { pdftotextPlain: plain, pdftotextCropbox: crop, pdftoppmPlain: a, pdftoppmCrop: b, ppmCodes: [ppmPlain.code, ppmCrop.code] });
+      diag(t, `6 ${name} 符不符（兩工具一致）`, JSON.stringify({ plain: plain && a && plain.w === a.w && plain.h === a.h, crop: crop && b && crop.w === b.w && crop.h === b.h }));
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 7 極大頁面與 100 頁的時間、記憶體（合計 120 秒內）', { timeout: 600000 }, async t => {
+  if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
+  const dir = dirOf();
+  try {
+    const hundred = write(dir, 'hundred.pdf', makePdf(Array.from({ length: 100 }, (_, i) => ({ w: 612, h: 792, text: { x: 72, y: 700, str: `Page ${i + 1}` } }))));
+    const text = await measure('pdftotext', ['-bbox-layout', hundred, path.join(dir, 'hundred.html')], { timeout: 120000 });
+    const images = await measure('pdftoppm', ['-r', '150', '-png', hundred, path.join(dir, 'h')], { timeout: 120000 });
+    diag(t, '7 100 頁 pdftotext', { code: text.code, elapsedMs: text.elapsedMs, peakKb: text.peakKb });
+    diag(t, '7 100 頁 pdftoppm -r 150', { code: images.code, elapsedMs: images.elapsedMs, peakKb: images.peakKb, pngs: pngIn(dir, 'h').length });
+    diag(t, '7 100 頁合計秒數（設計假設：120 秒內）', Math.round((text.elapsedMs + images.elapsedMs) / 1000));
+    const giant = write(dir, 'giant.pdf', makePdf([{ w: 14400, h: 14400, text: { x: 100, y: 100, str: 'Giant' } }]));
+    const big = await measure('pdftoppm', ['-r', '72', '-png', giant, path.join(dir, 'g')], { timeout: 120000 });
+    diag(t, '7 極大頁 14400×14400 pdftoppm -r 72', { code: big.code, signal: big.signal, timedOut: big.timedOut, elapsedMs: big.elapsedMs, peakKb: big.peakKb, stderr: big.stderr.split('\n')[0] });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 8 工具會不會起子行程', { timeout: 300000 }, async t => {
+  if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
+  const dir = dirOf();
+  try {
+    const file = write(dir, 'kids.pdf', makePdf(Array.from({ length: 3 }, (_, i) => ({ w: 300, h: 200, text: { x: 20, y: 100, str: `K${i}` } }))));
+    const a = await measure('pdftotext', ['-bbox-layout', file, path.join(dir, 'k.html')]);
+    const b = await measure('pdftoppm', ['-r', '72', '-png', file, path.join(dir, 'k')]);
+    diag(t, '8 子行程（同時看到的最多數）', { pdftotext: a.maxChildren, pdftoppm: b.maxChildren });
+    diag(t, '8 符不符設計假設（有沒有都不影響：收整個群組）', '數字只是記錄；收群組的程式在本體裡');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 9 bbox 寫到指定檔名', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftotext'])) return;
+  const dir = dirOf();
+  try {
+    const file = write(dir, 'b.pdf', makePdf([{ w: 300, h: 200, text: { x: 20, y: 100, str: 'Named' } }]));
+    const target = path.join(dir, 'named-output.html');
+    const r = run('pdftotext', ['-bbox-layout', file, target]);
+    const wrote = existsSync(target) && statSync(target).size > 0;
+    diag(t, '9 結束碼與檔案', { code: r.code, wrote, size: wrote ? statSync(target).size : 0 });
+    diag(t, '9 符不符設計假設（寫得出來）', wrote ? '符' : '不符');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 10 缺字型時的 bbox 與版面', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftotext'])) return;
+  const dir = dirOf();
+  try {
+    const word = 'WWWWWW';
+    const cases = {
+      標準字型Helvetica: makePdf([{ w: 400, h: 200, text: { x: 20, y: 100, str: word } }]),
+      缺字型: makePdf([{ w: 400, h: 200, text: { x: 20, y: 100, str: word } }], { font: 'ZZFakeSansNotInstalled' }),
+    };
+    for (const [name, data] of Object.entries(cases)) {
+      const r = run('pdftotext', ['-bbox-layout', write(dir, `${name}.pdf`, data), '-']);
+      const w = wordsIn(r.stdout).find(x => x.text === word);
+      diag(t, `10 ${name}`, { code: r.code, bbox: w ? { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 } : null, ratio: w ? +((w.x1 - w.x0) / (w.y1 - w.y0)).toFixed(3) : null });
+    }
+    diag(t, '10 符不符設計假設（不會讓比例檢查誤判）', '看上面兩個 ratio：兩者都要有值且為正');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#87 探針 11 pdftotext -v、pdftoppm -v 的版本', { timeout: 60000 }, t => {
+  if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
+  for (const tool of ['pdftotext', 'pdftoppm']) {
+    const r = run(tool, ['-v']);
+    diag(t, `11 ${tool} -v`, { code: r.code, line: (r.stderr || r.stdout).split('\n')[0] });
+  }
+});
