@@ -12,7 +12,7 @@ const REQUIRE = process.env.REDPEN_REQUIRE_ALL === '1';
 const TOOL_MS = 60000;
 
 // —— 假內容 PDF（程式產生）。Helvetica 是標準字型；fontName 可指定沒有嵌入的字型。——
-function makePdf(pages, { encrypt = false, cropbox = false, badXref = false, font = 'Helvetica' } = {}) {
+function makePdf(pages, { encrypt = false, cropbox = false, badXref = false, font = 'Helvetica', mutate } = {}) {
   const objs = [];
   const add = body => { objs.push(body); return objs.length; };
   add(null); // 1 Catalog
@@ -34,6 +34,8 @@ function makePdf(pages, { encrypt = false, cropbox = false, badXref = false, fon
     const id = add(`<< /Filter /Standard /V 1 /R 2 /O <${'00'.repeat(32)}> /U <${'00'.repeat(32)}> /P -4 >>`);
     encrypted = ` /Encrypt ${id} 0 R`;
   }
+  // 物件編號：1 Catalog、2 Pages、3 字型，之後每頁兩個：內容流（4+2i）、頁物件（5+2i）。mutate 可改任何物件的內容。
+  if (mutate) mutate(objs);
   let out = '%PDF-1.4\n';
   const offsets = objs.map((body, i) => { const at = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
   const xref = out.length;
@@ -143,16 +145,36 @@ test('#87 探針 2 加密、截斷、壞交叉表：pdftotext 的結束碼與輸
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#87 探針 3 pdftoppm 對截斷檔：會不會 exit 0 只出部分 PNG', { timeout: 120000 }, t => {
+test('#87 探針 3 pdftoppm 的部分輸出：exit 0 但 PNG 缺頁？（多種壞法）', { timeout: 300000 }, t => {
   if (!ready(t, ['pdftoppm'])) return;
   const dir = dirOf();
   try {
-    const good = makePdf(Array.from({ length: 5 }, (_, i) => ({ w: 200, h: 100, text: { x: 10, y: 40, str: `Page${i + 1}` } })));
-    const file = write(dir, 'trunc.pdf', good.subarray(0, Math.floor(good.length * 0.55)));
-    const r = run('pdftoppm', ['-r', '36', '-png', file, path.join(dir, 'tr')]);
-    const pngs = pngIn(dir, 'tr');
-    diag(t, '3 結束碼與 PNG 數（應為 5）', { code: r.code, signal: r.signal, pngs: pngs.length, names: pngs, stderr: r.stderr.split('\n').slice(0, 2) });
-    diag(t, '3 符不符設計假設（exit 0 但缺頁，靠編號比對擋）', r.code === 0 && pngs.length < 5 ? '符（exit 0 且缺頁）' : '不符或未觸發：見上一行');
+    const N = 5;
+    const pages = Array.from({ length: N }, (_, i) => ({ w: 200, h: 100, text: { x: 10, y: 40, str: `Page${i + 1}` } }));
+    const good = makePdf(pages);
+    // 物件 id → 陣列索引：id 是 1 起算。第 k 頁（0 起算）的內容流是 4+2k、頁物件是 5+2k。
+    const contentIndex = k => 3 + 2 * k;
+    const pageIndex = k => 4 + 2 * k;
+    const variants = {
+      中間頁內容流壞掉: makePdf(pages, { mutate: objs => { objs[contentIndex(2)] = '<< /Length 6 >>\nstream\n@@@@@@\nendstream'; } }),
+      中間頁物件壞掉: makePdf(pages, { mutate: objs => { objs[pageIndex(3)] = '<< /Type /Page garbage'; } }),
+      頁樹Count寫多: makePdf(pages, { mutate: objs => { objs[1] = objs[1].replace(`/Count ${N}`, `/Count ${N + 3}`); } }),
+      頁樹Count寫少: makePdf(pages, { mutate: objs => { objs[1] = objs[1].replace(`/Count ${N}`, `/Count 2`); } }),
+      尾端截掉80: good.subarray(0, Math.floor(good.length * 0.8)),
+      尾端截掉90: good.subarray(0, Math.floor(good.length * 0.9)),
+      尾端截掉95: good.subarray(0, Math.floor(good.length * 0.95)),
+      尾端截掉99: good.subarray(0, Math.floor(good.length * 0.99)),
+    };
+    const seen = [];
+    Object.entries(variants).forEach(([name, data], k) => {
+      const file = write(dir, `v${k}.pdf`, data);
+      const r = run('pdftoppm', ['-r', '36', '-png', file, path.join(dir, `v${k}-`)]);
+      const pngs = pngIn(dir, `v${k}-`);
+      const partial = r.code === 0 && pngs.length < N;
+      if (partial) seen.push(name);
+      diag(t, `3 ${name}`, { code: r.code, signal: r.signal, pngs: pngs.length, expected: N, exit0Partial: partial, stderr: r.stderr.split('\n').slice(0, 2) });
+    });
+    diag(t, '3 符不符設計假設（exit 0 但缺頁，靠編號比對擋）', seen.length ? `符：觀察到 exit 0 缺頁的變體 ${seen.join('、')}` : '未觀察到：所有變體不是 exit≠0 就是 PNG 數完整');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
