@@ -23,8 +23,11 @@ export function hitTest(page, x, y, tol = 0) {
 export function parentOf(page, item) { return page.items.find(i => i.id === item.parent) ?? null; }
 export function nameOf(item) {
   if (!item) return '這個位置';
-  const text = (item.text ?? '').replace(/[\r\n]/g, '').trim();
-  if (text) { const chars = Array.from(text); return `「${chars.slice(0, 12).join('')}${chars.length > 12 ? '…' : ''}」`; }
+  const text = (item.text ?? '').replace(/[\r\n\u2028\u2029]/g, '').trim();
+  if (text) {
+    const chars = Array.from(text);
+    return `「${chars.slice(0, 12).join('')}${chars.length > 12 ? '…' : ''}」`;
+  }
   return item.line !== null ? `第 ${item.line} 行` : '這一塊';
 }
 export function markFromItem(page, item, x, y, unit = 1) {
@@ -69,7 +72,7 @@ export function planShots(page, marks) {
     const b = pending[0], bh = b.bottom-b.top;
     const y0 = bh+400 > hmax ? Math.max(0,b.top-200) : Math.max(0,Math.min(b.top-200,H-hmax));
     const h = bh+400 > hmax ? Math.min(H-y0,bh+400) : hmax;
-    const selected = pending.filter(m=>m.top>=y0 && m.bottom<=y0+h);
+    const selected = pending.filter(m=>m === b || (m.top>=y0 && m.bottom<=y0+h));
     shots.push(make(y0,h,Math.min(s,1600/h),selected.map(m=>m.n)));
     pending = pending.filter(m=>!selected.includes(m));
   }
@@ -94,7 +97,10 @@ export function drawShot(ctx, tiles, shot, marks) {
   ctx.fillStyle='#d9351f';
   for (const m of selected) if (m.box) {
     const [x,y,w,h]=shotBox(shot,m.box), t=Math.min(lw,w,h);
-    ctx.fillRect(x,y,w,t); ctx.fillRect(x,y+h-t,w,t); ctx.fillRect(x,y,t,h); ctx.fillRect(x+w-t,y,t,h);
+    ctx.fillRect(x,y,w,t);
+    ctx.fillRect(x,y+h-t,w,t);
+    ctx.fillRect(x,y,t,h);
+    ctx.fillRect(x+w-t,y,t,h);
   }
   const dots=[];
   for (const m of selected) {
@@ -106,12 +112,25 @@ export function drawShot(ctx, tiles, shot, marks) {
       const attempts=(Math.floor(shot.width/(2*r))+1)*(Math.floor(shot.height/(2*r))+1);
       let count=0;
       while (dots.some(d=>Math.hypot(d[0]-x,d[1]-y)<2*r) && count++<attempts) {
-        x+=2*r; if (x>shot.width-r) {x=r;y+=2*r;} if (y>shot.height-r) y=r;
+        x+=2*r;
+        if (x>shot.width-r) {
+          x=r;
+          y+=2*r;
+        }
+        if (y>shot.height-r) y=r;
       }
       if (dots.some(d=>Math.hypot(d[0]-x,d[1]-y)<2*r)) [x,y]=start;
     }
-    dots.push([x,y]); ctx.fillStyle='#d9351f'; ctx.beginPath(); ctx.arc(x,y,r,0,2*Math.PI); ctx.fill();
-    ctx.fillStyle='white'; ctx.font=`700 ${12*u}px sans-serif`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(m.n),x,y);
+    dots.push([x,y]);
+    ctx.fillStyle='#d9351f';
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,2*Math.PI);
+    ctx.fill();
+    ctx.fillStyle='white';
+    ctx.font=`700 ${12*u}px sans-serif`;
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillText(String(m.n),x,y);
   }
 }
 export function buildFeedback({dir,files}) {
