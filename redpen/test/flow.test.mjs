@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,6 +196,43 @@ test('送出時輸出資料夾不見了 → 500，stderr 印出原因（不印�
     assert.match(s.stderr, /redpen: 送出失敗：輸出資料夾不見了/);
     assert.doesNotMatch(s.stderr, /\n\s+at /, '不印堆疊');
   } finally {
+    if (s.child.exitCode === null) s.child.kill('SIGTERM');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 狀態資料夾底下 <草稿 hash>/<快照 sha> 的那一層（64 位十六進位）。
+function findDraftDir(stateDir) {
+  for (const parent of readdirSync(stateDir)) {
+    for (const child of readdirSync(path.join(stateDir, parent))) {
+      if (/^[a-f0-9]{64}$/.test(child)) return path.join(stateDir, parent, child);
+    }
+  }
+  throw new Error('找不到草稿資料夾');
+}
+
+test('草稿存不進去（草稿資料夾不可寫）→ 訊息講草稿，不說輸出資料夾', async () => {
+  const { dir, file, env } = sandbox();
+  const out = path.join(dir, 'out');
+  mkdirSync(out, { mode: 0o700 });
+  // 假 Chrome：這條只看草稿的錯誤訊息，不需要真的瀏覽器
+  const wrapper = path.join(dir, 'chrome');
+  writeFileSync(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${fileURLToPath(new URL('./fake-chrome.mjs', import.meta.url))}" "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  const s = start(['--no-open', '--out', out, file], { ...env, CHROME: wrapper });
+  const draftDir = () => findDraftDir(path.join(dir, 'state'));
+  try {
+    await s.ready;
+    const doc = await api(s, '/api/doc');
+    chmodSync(draftDir(), 0o500);
+    const put = await api(s, '/api/draft/0', { method: 'PUT', body: { baseRev: doc.json.files[0].rev, marks: [{ page: 1, box: null, itemId: null, label: '整頁', comment: '存不進去', input: 'typed' }] } });
+    assert.equal(put.status, 500, put.text);
+    assert.match(put.json.message, /草稿/);
+    assert.doesNotMatch(put.json.message, /輸出資料夾/);
+    assert.match(s.stderr, /存草稿失敗：.*草稿/);
+    assert.equal(s.child.exitCode, null, '500 後行程還在');
+  } finally {
+    try { chmodSync(draftDir(), 0o700); } catch {}
     if (s.child.exitCode === null) s.child.kill('SIGTERM');
     rmSync(dir, { recursive: true, force: true });
   }

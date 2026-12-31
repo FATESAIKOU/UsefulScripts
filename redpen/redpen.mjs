@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { hold } from './lib/hold.mjs';
@@ -54,9 +54,17 @@ async function main() {
   // 收尾（關伺服器、Chrome、清輸出）中再收到訊號：不等，直接結束；已寫完 stdout 的算 0。
   let tearingDown = false;
   let teardownCode = 2;
+  // 正在寫 stdout（已發布）：讀端不讀就寫不完，不能等它；結果已在 feedback.json，照 DESIGN 以 1 結束。
+  let writingStdout = false;
   const signal = () => {
+    if (writingStdout) {
+      console.error(`redpen: stdout 寫不完，結果在 ${escapeControls(path.join(output.dir, 'feedback.json'))}`);
+      process.exit(1);
+    }
     if (!tearingDown) return stop(2);
     browser?.proc.kill('SIGKILL');
+    // Chrome 可能還沒關完，暫存設定檔盡力刪掉（刪不掉就留著，不吞掉別的錯）
+    try { if (browser) rmSync(browser.profile, { recursive: true, force: true }); } catch {}
     // 不清的話 --out 會留下 .redpen，下次同一個資料夾會因為非空被拒。已發布的結果 cleanupOutput 不會動。
     try { if (output) cleanupOutput(output); } catch {}
     process.exit(teardownCode);
@@ -144,12 +152,15 @@ async function main() {
     const resultDone = await done;
     teardownCode = resultDone.code;
     if (resultDone.json) {
+      writingStdout = true;
       try {
         await new Promise((resolve, reject) => process.stdout.write(resultDone.json, error => error ? reject(error) : resolve()));
       } catch {
         console.error(`redpen: stdout 寫入失敗；結果在 ${escapeControls(path.join(output.dir, 'feedback.json'))}`);
         teardownCode = 1;
         return 1;
+      } finally {
+        writingStdout = false;
       }
     }
     return resultDone.code;

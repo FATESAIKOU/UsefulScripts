@@ -19,7 +19,13 @@ const reasons = {
   EACCES: '沒有寫入輸出資料夾的權限',
   EPERM: '沒有寫入輸出資料夾的權限',
 };
-const reasonOf = error => reasons[error.code] ?? '內部錯誤，請重跑一次';
+// 草稿在狀態資料夾，不是輸出資料夾；寫草稿失敗不能說成輸出資料夾。
+const draftReasons = {
+  ENOSPC: '磁碟已滿，草稿存不進去；清出空間後再存',
+  EACCES: '沒有寫入草稿的權限（草稿放在家目錄的狀態資料夾）',
+  EPERM: '沒有寫入草稿的權限（草稿放在家目錄的狀態資料夾）',
+};
+const reasonOf = (error, action) => (action === '存草稿' ? draftReasons : reasons)[error.code] ?? '內部錯誤，請重跑一次';
 const JSON_LIMIT = 5 * 1024 * 1024;
 const SHOT_LIMIT = 20 * 1024 * 1024;
 const secret = () => randomBytes(32).toString('base64url');
@@ -133,8 +139,9 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
       const status = error.status || 500;
       if (status === 500) {
         // 印動作與原因（不印堆疊）；畫面只看到看得懂的一句。
-        const reason = reasonOf(error);
-        console.error(`redpen: ${actionOf(req.url)}失敗：${reason}（${escapeControls(error.message)}）`);
+        const action = actionOf(req.url);
+        const reason = reasonOf(error, action);
+        console.error(`redpen: ${action}失敗：${reason}（${escapeControls(error.message)}）`);
         return respond(500, { error: 'internal', message: reason });
       }
       return respond(status, { error: error.code || statusCodes[status] || 'bad_request', message: error.message });

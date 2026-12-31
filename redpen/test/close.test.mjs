@@ -214,3 +214,26 @@ test('C-8 Chrome 不理會關閉要求時，close 會強制結束它', async () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('C-8 刪不掉 Chrome 暫存設定檔 → stderr 講出位置，不吞掉', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-stuck-'));
+  const lines = [];
+  const original = console.error;
+  let profile;
+  try {
+    console.error = (...args) => lines.push(args.join(' '));
+    await withEnv({ CHROME: fakeChrome(dir) }, async () => {
+      const browser = await launch();
+      profile = browser.profile;
+      // 裡面放一個檔、目錄不可寫：遞迴刪除會失敗
+      writeFileSync(path.join(profile, 'stuck'), '');
+      chmodSync(profile, 0o500);
+      await browser.close();
+    });
+    assert.ok(lines.some(line => line.includes(profile) && line.includes('刪不掉')), lines.join('\n'));
+  } finally {
+    console.error = original;
+    if (profile) { chmodSync(profile, 0o700); rmSync(profile, { recursive: true, force: true }); }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
