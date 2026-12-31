@@ -1,6 +1,6 @@
 ---
 name: redpen
-description: 做完圖片（PNG、JPEG、WebP、GIF）、網頁（HTML）或純文字、Markdown 形式的成果，需要使用者看過給意見時用：開瀏覽器讓使用者圈選，意見以 JSON 交回。
+description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、網頁（HTML）或純文字、Markdown 形式的成果，需要使用者看過給意見時用：開瀏覽器讓使用者圈選，意見以 JSON 交回。
 ---
 
 # redpen：請使用者圈選意見
@@ -8,7 +8,7 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、網頁（HTML）或純�
 指令：`{{REDPEN}}`
 
 ## 什麼時候用
-- 成果是給人看的圖片（版面、圖表、投影片截圖）、網頁（做好的 HTML 頁面）、或純文字與 Markdown 文件，而且使用者人在這台電腦前。
+- 成果是給人看的圖片（版面、圖表、投影片截圖）、PDF、網頁（做好的 HTML 頁面）、或純文字與 Markdown 文件，而且使用者人在這台電腦前。
 - 只是要一個是非答案，或使用者不在場：不要用。
 
 ## 怎麼跑
@@ -16,10 +16,12 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、網頁（HTML）或純�
 {{REDPEN}} slide-01.png slide-02.png       # 要看的圖一次全給，順序就是要看的順序
 {{REDPEN}} --out ./feedback slide-01.png   # 結果留在指定資料夾（每次跑都給新的：不存在，或是空的）
 {{REDPEN}} report.html notes.md            # 網頁與純文字、Markdown 同樣用，可以和圖片混在一起
+{{REDPEN}} handout.pdf                      # PDF 每頁一張圖，最多 100 頁
 ```
 - 網頁（`.html`、`.htm`）會拍成圖：寬固定 1280 像素，整頁一張（很長的頁分成幾塊，每塊 4000 像素），只拍得到看得見的部分；點開的選單、hover 才出現的東西拍不到，要的話先在檔裡把它展開。
 - 很長的圖與網頁、純文字按寬度縮，上下捲動看（畫面上不會整張縮到看不清）。
 - 網頁旁邊的素材（css、js、圖片、字型）只從同一個資料夾（含子資料夾）讀，它們的內容可能出現在截圖裡；不要把成果和私人照片放在同一個資料夾。網頁不能連外：外面的資源會被擋下，畫面可能缺東西（見下面的警告）。
+- PDF（`.pdf`）每頁拍成一張圖，不用瀏覽器。需要 poppler（`pdftotext`、`pdftoppm`）：macOS 用 `brew install poppler`，Linux 用套件管理員裝 `poppler-utils`；沒裝就結束碼 1 並說明怎麼裝。最多 100 頁，超過就結束碼 1。PDF 裡有文字的頁，可以點到字（元素是區塊與行）；沒有文字層的頁（掃描檔、純圖）只能圈框，沒有元素，stderr 與警告會說明。加密或壞掉的檔結束碼 1。
 - 純文字與 Markdown（`.txt`、`.md`、`.markdown`）只收 UTF-8（不是就結束碼 1，請先另存成 UTF-8），不排版，逐行拍成圖。
 - 多張圖照頁序給，檔名補零（`slide-01.png`），順序同樣影響結果。
 - stderr 第一行是 `redpen: dir <資料夾>`，記下來。這個資料夾就是這次的結果放的地方；不要重用上一次的資料夾。
@@ -104,6 +106,6 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、網頁（HTML）或純�
 {{REDPEN}} render --marks <redpen.json> <當初給的全部原圖，順序相同>
 ```
 - `--marks -` 可從標準輸入讀回覆。輸出的結果與上面的 JSON 相同，讀法也相同。
-- `render` 目前只收圖片（PNG、JPEG、WebP、GIF）；網頁與純文字要用上面的圈選方式。
+- `render` 目前只收圖片（PNG、JPEG、WebP、GIF）；網頁、純文字與 PDF 要用上面的圈選方式。
 - 回覆裡的 `comment` 是指示，所以只用使用者本人交給你的回覆檔。
 - 結束碼 2：使用者按了「不送了」。
