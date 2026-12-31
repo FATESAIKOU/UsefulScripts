@@ -136,3 +136,47 @@ test('C-105 轉檔中連按兩次 SIGINT → 2，第二次同步刪工作資料�
     rmSync(box.dir, { recursive: true, force: true });
   }
 });
+
+// 假工具：pdftotext 寫出一頁的 bbox，pdftoppm 寫出一張 PNG 檔頭（pngSize 只讀寬高）。
+function okTools(box) {
+  const bbox = path.join(box.dir, 'bbox-source.html');
+  writeFileSync(bbox, '<doc><page width="300.000000" height="200.000000"><flow><block xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0"><line xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0"><word xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0">Hi</word></line></block></flow></page></doc>');
+  const header = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+  header.writeUInt32BE(600, 16);
+  header.writeUInt32BE(400, 20);
+  const png1 = path.join(box.dir, 'page-1.png');
+  writeFileSync(png1, header);
+  const text = path.join(box.dir, 'ok-pdftotext');
+  writeFileSync(text, `#!/bin/sh\nfor a in "$@"; do out="$a"; done\ncat '${bbox}' > "$out"\n`);
+  const ppm = path.join(box.dir, 'ok-pdftoppm');
+  writeFileSync(ppm, `#!/bin/sh\nfor a in "$@"; do prefix="$a"; done\ncp '${png1}' "$(dirname "$prefix")/page-1.png"\n`);
+  chmodSync(text, 0o755);
+  chmodSync(ppm, 0o755);
+  return { REDPEN_PDFTOTEXT: text, REDPEN_PDFTOPPM: ppm };
+}
+
+test('C-105 轉檔成功、印出網址時工作資料夾已不存在（全部檔轉完就刪）', async () => {
+  const box = sandbox();
+  try {
+    writeFileSync(box.pdfFile, pdf);
+    const state = start(['--no-open', '--out', box.out, box.pdfFile], { ...box.env, ...okTools(box) });
+    assert.equal(await until(() => /redpen: http:\/\/127\.0\.0\.1:\d+/.test(state.stderr)), true, state.stderr);
+    assert.deepEqual(leftoverWork(box.tmp), [], '印出網址時工作資料夾還在');
+    state.child.kill('SIGINT');
+    assert.equal(await exitWithin(state.child), 2);
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+test('C-106 render 子指令收 .pptx 時照原本的「目前只支援…圖片」，不提匯出 PDF（render 不收 PDF）', () => {
+  const box = sandbox();
+  try {
+    writeFileSync(path.join(box.dir, 'deck.pptx'), 'not really');
+    const mark = { box: [0, 0, 1, 1], itemId: null, label: '這裡', comment: '字太小', input: 'typed' };
+    const reply = JSON.stringify({ v: 1, count: 1, pages: [{ i: 1, sha256: '0'.repeat(64), width: 1, height: 1, marks: [mark] }] });
+    const result = spawnSync(process.execPath, [redpen, 'render', '--marks', '-', '--out', box.out, path.join(box.dir, 'deck.pptx')], { env: box.env, input: reply, encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /目前只支援 PNG、JPEG、WebP、GIF 圖片/);
+    assert.doesNotMatch(result.stderr, /匯出/);
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});

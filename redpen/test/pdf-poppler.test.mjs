@@ -97,11 +97,3 @@ test('C-22 純圖 PDF → no_text_layer、無元素（頁仍有圖）', async t 
     assert.equal(result.pages[0].tiles[0].png.readUInt32BE(16) > 0, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
-
-test('C-22 工作資料夾沒給：自己建、自己刪（不留下暫存資料夾）', async t => {
-  if (!ready(t)) return;
-  const before = readdirSync(tmpdir()).filter(name => name.startsWith('redpen-pdf-')).length;
-  const result = await renderPdf({ data: makeTextPdf([{ w: 300, h: 200, text: [{ x: 20, y: 100, str: 'Own' }] }]) });
-  assert.equal(result.pages.length, 1);
-  assert.equal(readdirSync(tmpdir()).filter(name => name.startsWith('redpen-pdf-')).length, before);
-});

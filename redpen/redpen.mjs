@@ -171,7 +171,7 @@ async function main() {
     const snaps = options.inputs.map(input => {
       try {
         const ext = path.extname(input).toLowerCase();
-        if (ext === '.pptx') throw new Error('還不支援 .pptx：請先在 PowerPoint 或 Keynote 匯出成 PDF 再開');
+        if (!options.render && ext === '.pptx') throw new Error('還不支援 .pptx：請先在 PowerPoint 或 Keynote 匯出成 PDF 再開');
         if (!exts.has(ext)) throw new Error(options.render ? '目前只支援 PNG、JPEG、WebP、GIF 圖片' : '目前只支援 PNG、JPEG、WebP、GIF、HTML（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown）、PDF（.pdf）');
         if (!statSync(input, { throwIfNoEntry: false })?.isFile()) throw new Error('不是一般檔案或不存在');
         const snap = snapshot(input);
@@ -239,6 +239,8 @@ async function main() {
       // 圖都量完、轉好了，之後只給人圈，不再需要無頭 Chrome。
       await browser.close();
       browser = undefined;
+      // 全部檔轉完就刪工作資料夾（頁面圖在記憶體）；之後的圈選期間與 kill -9 都不留副本。
+      if (workDir) { cleanupWorkDir(workDir); workDir = undefined; }
       if (finished) return 2;
       if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
       const stateDir = process.env.REDPEN_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'redpen', 'drafts');

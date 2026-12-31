@@ -1,6 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runTool } from './run.mjs';
 
@@ -104,42 +103,39 @@ async function tool(name, args, { timeoutMs, signal, totalMs }) {
     if (error.code === 'ENOENT' || error.code === 'EACCES') throw new Error(`找不到 ${name}（${INSTALL}）`);
     throw new Error(`無法執行 ${name}`);
   }
+  if (outcome.code === null) throw new Error(`${name} 被中途結束`);
   if (outcome.code !== 0) throw new Error(`${name} 讀不了這個 PDF（結束碼 ${outcome.code}）`);
 }
 
-// 轉一個 PDF 檔。workDir 是工作資料夾（redpen 建、收）；沒給就自己建、自己刪。
+// 轉一個 PDF 檔。workDir 必給（redpen 建、轉完就收）；轉換器不自己建。
 export async function renderPdf(snap, { workDir, signal } = {}) {
-  const own = workDir === undefined;
-  const root = own ? mkdtempSync(path.join(tmpdir(), 'redpen-pdf-')) : workDir;
-  try {
-    const totalMs = Number(process.env.REDPEN_RENDER_TIMEOUT_MS || TOTAL_MS);
-    const deadline = Date.now() + totalMs;
-    // 每個檔一個子資料夾（0700，mkdir 不帶 recursive）；輸入與輸出都用固定檔名，原檔名不進指令列。
-    const dir = path.join(root, `pdf-${randomBytes(6).toString('hex')}`);
-    mkdirSync(dir, { mode: 0o700 });
-    const input = path.join(dir, 'input.pdf');
-    writeFileSync(input, snap.data, { flag: 'wx', mode: 0o600 });
-    const bbox = path.join(dir, 'bbox.html');
-    const prefix = path.join(dir, 'page');
-    const run = (name, args) => tool(name, args, { timeoutMs: deadline - Date.now(), signal, totalMs });
-    await run('pdftotext', ['-bbox-layout', '-cropbox', '-l', String(MAX_PAGES + 1), input, bbox]);
-    let pages;
-    try { pages = parseBbox(readFileSync(bbox, 'utf8')); }
-    catch { throw new Error('pdftotext 沒有給出頁面'); }
-    if (pages.length === 0) throw new Error('pdftotext 沒有給出頁面');
-    if (pages.length > MAX_PAGES) throw new Error(`超過 ${MAX_PAGES} 頁（PDF 最多 ${MAX_PAGES} 頁）`);
-    await run('pdftoppm', ['-png', '-scale-to', '2000', '-cropbox', input, prefix]);
-    const names = pngNames(readdirSync(dir).filter(name => name.endsWith('.png')), pages.length);
-    let noText = false;
-    const out = pages.map((page, k) => {
-      const png = readFileSync(path.join(dir, names.get(k + 1)));
-      const size = pngSize(png);
-      const items = placePage(page, size);
-      if (items.length === 0) noText = true;
-      return { width: size.width, height: size.height, tiles: [{ png, y: 0, height: size.height }], items };
-    });
-    return { kind: 'pdf', type: 'image/png', warnings: noText ? ['no_text_layer'] : [], pages: out };
-  } finally {
-    if (own) rmSync(root, { recursive: true, force: true });
-  }
+  if (workDir === undefined) throw new Error('PDF 需要工作資料夾');
+  const root = workDir;
+  const totalMs = Number(process.env.REDPEN_RENDER_TIMEOUT_MS || TOTAL_MS);
+  const deadline = Date.now() + totalMs;
+  // 每個檔一個子資料夾（0700，mkdir 不帶 recursive）；輸入與輸出都用固定檔名，原檔名不進指令列。
+  const dir = path.join(root, `pdf-${randomBytes(6).toString('hex')}`);
+  mkdirSync(dir, { mode: 0o700 });
+  const input = path.join(dir, 'input.pdf');
+  writeFileSync(input, snap.data, { flag: 'wx', mode: 0o600 });
+  const bbox = path.join(dir, 'bbox.html');
+  const prefix = path.join(dir, 'page');
+  const run = (name, args) => tool(name, args, { timeoutMs: deadline - Date.now(), signal, totalMs });
+  await run('pdftotext', ['-bbox-layout', '-cropbox', '-l', String(MAX_PAGES + 1), input, bbox]);
+  let pages;
+  try { pages = parseBbox(readFileSync(bbox, 'utf8')); }
+  catch { throw new Error('pdftotext 沒有給出頁面'); }
+  if (pages.length === 0) throw new Error('pdftotext 沒有給出頁面');
+  if (pages.length > MAX_PAGES) throw new Error(`超過 ${MAX_PAGES} 頁（PDF 最多 ${MAX_PAGES} 頁）`);
+  await run('pdftoppm', ['-png', '-scale-to', '2000', '-cropbox', input, prefix]);
+  const names = pngNames(readdirSync(dir).filter(name => name.endsWith('.png')), pages.length);
+  let noText = false;
+  const out = pages.map((page, k) => {
+    const png = readFileSync(path.join(dir, names.get(k + 1)));
+    const size = pngSize(png);
+    const items = placePage(page, size);
+    if (items.length === 0) noText = true;
+    return { width: size.width, height: size.height, tiles: [{ png, y: 0, height: size.height }], items };
+  });
+  return { kind: 'pdf', type: 'image/png', warnings: noText ? ['no_text_layer'] : [], pages: out };
 }

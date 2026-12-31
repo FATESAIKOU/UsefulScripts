@@ -186,3 +186,17 @@ test('C-112 假工具記下參數：輸入是子資料夾裡的 input.pdf，輸�
     assert.equal(readFileSync(input).equals(pdf), true);
   } finally { rmSync(box.dir, { recursive: true, force: true }); }
 });
+
+test('C-102 工具被訊號殺掉（沒有結束碼）→ 1，訊息是一句人看得懂的話，不是「結束碼 null」', async () => {
+  const box = sandbox();
+  try {
+    const tools = fakeTools(box, { textBody: 'kill -KILL $$' });
+    await withTools(tools, async () => {
+      await assert.rejects(renderPdf({ data: pdf }, { workDir: box.work }), error => {
+        assert.match(error.message, /pdftotext 被中途結束/);
+        assert.doesNotMatch(error.message, /null/);
+        return true;
+      });
+    });
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
