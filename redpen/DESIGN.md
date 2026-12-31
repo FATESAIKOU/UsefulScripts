@@ -31,9 +31,10 @@ redpen/
   core/           共用塊（core.js、core.d.ts、vectors.json；不 import 任何東西）
   lib/store.mjs   資料夾、權限、快照、草稿版號、清理、原子寫入
   lib/chrome.mjs  找 Chrome、pipe CDP、隔離旗標
-  lib/render/     檔型判斷；html（含文字檔）、image、pdf、pptx
+  lib/render/     檔型判斷；html（含文字檔）、image、pdf、pptx；shot（在無頭 Chrome 裡畫紅框）
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
+  lib/reply.mjs   讀手機回覆的 redpen.json
   lib/hold.mjs    只供測試的停點（沒設 REDPEN_TEST_HOLD 就不動作）
   lib/safe.mjs    印到 stderr 或錯誤訊息前，把控制字元跳脫掉
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
@@ -45,14 +46,15 @@ redpen/
 | 模組 | 負責 | 不做 |
 |---|---|---|
 | `redpen.mjs` | 流程順序、結束碼、訊號、改名 `feedback.json`、唯一寫 stdout 的地方 | 解析檔案、HTTP |
-| `render` | 輸入快照 → `{kind, warnings, pages:[{width, height, tiles:[{png, y, height}], items}]}`，頁面圖放記憶體 | 知道 UI、草稿、JSON |
+| `render` | 輸入快照 → `{kind, warnings, pages:[{width, height, tiles:[{png, y, height}], items}]}`，頁面圖放記憶體 | 知道 UI、草稿、結果 JSON |
 | `server` | 傳輸與驗身分；把請求交給傳進來的回呼 | 存檔、組 JSON、拍圖 |
 | `store` | 本機資料（草稿、輸出、工作資料夾） | 知道 HTTP、碰 skill 位置 |
-| `result` | 驗證、送出計畫、組最後結果（用 `core`） | 畫圖 |
+| `result` | 驗證、送出計畫、組最後結果並寫出（用 `core`；圈選與 `render` 共用） | 畫圖 |
+| `reply` | 讀 `redpen.json`、檢查外形 | 讀圖、寫任何檔 |
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
 | `ui` | 畫面、互動、存檔狀態、用 `core` 畫截圖 | 決定存哪、組 JSON、顯示任何原始 HTML |
 
-依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold, safe}`；`render → chrome`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe` 只用自己與 Node 內建。
+依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
 
 | SOLID | 結果 |
 |---|---|
@@ -65,16 +67,17 @@ redpen/
 
 ```
 redpen [--no-open] [--out <資料夾>] [--] <檔案> [<檔案> …]
+redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片> [<圖片> …]
 redpen skill install | remove | status
 redpen --help | --version
 ```
 
-副檔名（不分大小寫）：`.html .htm`／`.pdf`／`.pptx`／`.png .jpg .jpeg .webp .gif`（GIF 取第一格）／`.txt .md .markdown`。第一個參數是 `skill` 時是子指令。
+副檔名（不分大小寫）：`.html .htm`／`.pdf`／`.pptx`／`.png .jpg .jpeg .webp .gif`（GIF 取第一格）／`.txt .md .markdown`。第一個參數是 `skill` 或 `render` 時是子指令。
 
 | 結束碼 | 何時 | stdout |
 |---|---|---|
 | 0 | 送出並發布，JSON 寫完 | 一個 JSON＋換行，沒有別的 |
-| 2 | **發布前**按「不送了」、Ctrl-C、SIGTERM、SIGHUP、分頁關掉 30 秒沒回來 | 空 |
+| 2 | `render` 的回覆是「不送了」；**發布前**按「不送了」、Ctrl-C、SIGTERM、SIGHUP、分頁關掉 30 秒沒回來 | 空 |
 | 1 | 用法錯、檔案打不開／不支援／重複、`--out` 不能用、缺工具、轉檔或拍圖失敗、超過上限 | 空 |
 | 1 | 已發布但 stdout 寫不完；`feedback.json` 是完整的 | 可能不完整 |
 
@@ -85,6 +88,23 @@ redpen --help | --version
 - 兩個指令同時跑各用隨機埠。
 - **輸入快照**：啟動時每個檔讀一次，雜湊、轉檔、拍圖都用那一份。送出時重讀原檔，不同或不見就 `changed: true`。HTML 旁邊的素材只在拍圖時讀，之後的變動不追蹤。
 - **一次開很多張圖**：順序同參數（檔名請補零，如 `slide-01.png`）。整批只啟動一次無頭瀏覽器，圖片不重拍。
+
+### 手機回覆轉結果（`redpen render`）
+
+手機 App 圈完只回傳一個 `redpen.json`（意見與座標，沒有紅框圖）；`render` 用原圖在本機產出和圈選指令相同的結果。圖片參數是當初給手機的**全部**原圖、順序相同。只收 PNG、JPEG、WebP、GIF，圈選指令之後支援的其他檔型不會自動跟著開放。
+
+```json
+{"v":1,"count":23,"pages":[
+  {"i":2,"sha256":"<64 個小寫十六進位>","width":1200,"height":1600,
+   "marks":[{"box":[120,340,200,80],"itemId":null,"label":"這個位置","comment":"字太小","input":"phrase"}]}]}
+```
+
+不送了：`{"v":1,"cancelled":true,"pages":[]}`。
+
+- `count` 是那一批的張數；`pages` 只列有意見的圖，`i` 是第幾張（從 1）。
+- `width`、`height`、`box` 是 **EXIF 轉正後**的原圖像素；`box: null` 是整張。`itemId` 省略或 null。意見的其他限制同第 6 節。`n` 照 `marks` 順序。不認得的欄位忽略。
+- 順序：讀回覆並檢查（不送了 → 2）→ 檢查圖檔、張數、`sha256`、每則意見 → 佔好輸出資料夾 → 無頭 Chrome 解碼全部圖、核對寬高、畫紅框 → 寫檔、發布、stdout。不開埠、不開視窗、不碰草稿。
+- 只有**有意見的圖**核對內容；沒意見的只靠張數。有意見的圖在回覆回來前改過就整批失敗（意見文字仍在 `redpen.json` 裡）。
 
 ## 4. 輸出資料夾、工作資料夾、草稿
 
@@ -448,6 +468,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 被圈 HTML 讀資料夾外的檔 | 假來源供應（下述） | C-28 |
 | 被圈 HTML 卡死拍圖 | 每檔 30 秒逾時、收掉 Chrome | C-26 |
 | PPTX 轉檔抓外部資源 | **還不能說擋住**；驗過才收 | C-23、C-56、C-57 |
+| 回覆檔（`redpen.json`）是怪資料 | 大小上限、逐欄檢查；讀哪些圖只看命令列參數、輸出檔名自取；錯誤訊息不引用檔案內容。它的 `comment` 會被當成指示，只餵信得過的回覆（驗寄件人是呼叫端的事） | C-85 |
 | `/tmp` 裡被別的帳號讀、預先放連結 | 新資料夾、0700／0600、不沿用既有名稱；寫、刪、發布前核對身分 | C-63、C-68 |
 | 安裝 skill 蓋掉別人的檔 | 只碰兩個 `redpen/`；`redpen/` 或其中的 `SKILL.md` 是連結就不動（上層的 `skills/` 是連結照常跟隨）；非自己裝的不動 | C-73～C-77 |
 | 轉寫給 AI 的文字夾帶指示 | 來自檔案的只在 `element_text`、`pointed_at`、`element`、`path`、截圖；使用說明寫明只有 `comment` 是指示（靠 AI 遵守，程式擋不了） | C-45 |
@@ -564,6 +585,17 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-79 按「送出」只出現確認「送出 N 則意見？」：N 是這次會送的則數（含剛由小框成的那一則，不含送出過而沒按「再送」的）；最後一個有意見（含送出過的）的頁之後還有頁時，加一句「第 a～b 張還沒有意見」（張＝跨檔的頁流水號，只剩一張寫「第 a 張」）。鈕是「送出」「再看看」，焦點在「再看看」；Esc 同「再看看」，意見都在。只有確認框的「送出」會送，雙擊或按住 Enter 不會送出。確認開著時其他快捷鍵（方向鍵、數字鍵、⌘Z 等）不作用。
 - C-80 開啟時有接回「已送出過」的意見 → 停在最後一個有意見的頁的下一頁（已是最後一頁就停在它）；沒有送出過的 → 第一頁。
 - C-81 送出成功的畫面說明：要接著圈，請 AI 用同樣的檔再開一次，會接在上次送出的意見之後（改過內容的檔不會記得）。
+
+**手機回覆（`render`）**
+- C-82 合法回覆 → 0；stdout 恰為 `feedback.json` 的位元組，stderr 第一行是 `redpen: dir …`；`files` 順序同參數、沒意見的也列。`--marks -` 從標準輸入讀，結果相同。
+- C-83 同一組圖、同一批意見，`render` 和圈選送出的 `feedback.json` 除 `dir` 外相同（含截圖檔名、寬高、`region`、`box_px`、`n`）；不保證像素逐位元組相同。
+- C-84 `cancelled: true` → 2、stdout 空、不建輸出資料夾、不啟動 Chrome、不讀圖。
+- C-85 回覆讀不到、超過 5MB、不是 JSON、`v` 不是 1、`cancelled` 不是布林；或（沒取消時）`count` 不是正整數或不等於圖數、`pages` 不是非空陣列、`i` 超出 1…`count` 或重複、`sha256` 格式錯、`width`／`height` 不是正整數、某筆沒有意見、`itemId` 非 null、任一則違反 C-32 的意見規則（含框超出寬高）→ 1、不啟動 Chrome、不建輸出資料夾；問題在某一張時 stderr 指出第幾張。
+- C-86 有意見的圖 `sha256` 不符 → 1、指出第幾張、不啟動 Chrome、不建輸出資料夾；寬高與解碼結果不符 → 1、指出第幾張、不留下任何檔（含它建的資料夾）。
+- C-87 圖檔檢查同 C-2；`.html`、`.pdf` 等非圖片 → 1；解碼失敗、超過 100 張 → 1、不留下任何檔。缺 `--marks`、沒有圖、`--no-open` 或不認得的選項 → 1、stderr 有用法。
+- C-88 `--out` 的規則同 C-63～C-67。讀完回覆之後、發布前收到訊號 → 2、不留下任何檔；stdout 寫不完 → 1、`feedback.json` 完整。
+- C-89 `render` 不開埠、不開視窗，不讀寫草稿（不建立草稿資料夾）與 skill 位置。
+- C-90 截圖的 `box_px` 四邊是紅色；EXIF 轉向 6 的 JPEG 配轉正後的座標，框落在轉正後的位置。
 
 **使用說明與 skill**
 - C-45 `AI-USAGE.md` 的 JSON 範例能解析，且和實際輸出通過同一支檢查：欄位名、型別、值域（`sha256` 64 個小寫十六進位、`box_px` 在圖內、`region` 與尺寸比例相符）。
