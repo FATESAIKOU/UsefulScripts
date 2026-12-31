@@ -19,13 +19,13 @@ const reasons = {
   EACCES: '沒有寫入輸出資料夾的權限',
   EPERM: '沒有寫入輸出資料夾的權限',
 };
-// 草稿在狀態資料夾，不是輸出資料夾；寫草稿失敗不能說成輸出資料夾。
-const draftReasons = {
+// 草稿在狀態資料夾，不是輸出資料夾；寫草稿失敗不能說成輸出資料夾。where 是實際的狀態資料夾路徑。
+const draftReasons = where => ({
   ENOSPC: '磁碟已滿，草稿存不進去；清出空間後再存',
-  EACCES: '沒有寫入草稿的權限（草稿放在家目錄的狀態資料夾）',
-  EPERM: '沒有寫入草稿的權限（草稿放在家目錄的狀態資料夾）',
-};
-const reasonOf = (error, action) => (action === '存草稿' ? draftReasons : reasons)[error.code] ?? '內部錯誤，請重跑一次';
+  EACCES: `沒有寫入草稿的權限（草稿放在 ${where}）`,
+  EPERM: `沒有寫入草稿的權限（草稿放在 ${where}）`,
+});
+const reasonOf = (error, action, where) => (action === '存草稿' ? draftReasons(where) : reasons)[error.code] ?? '內部錯誤，請重跑一次';
 const JSON_LIMIT = 5 * 1024 * 1024;
 const SHOT_LIMIT = 20 * 1024 * 1024;
 const secret = () => randomBytes(32).toString('base64url');
@@ -47,7 +47,10 @@ async function body(req, limit = Infinity) {
 }
 
 /** 只聽本機；路由與身分在這裡，業務邏輯在傳進來的回呼。 */
-export async function createServer(callbacks, { graceMs = 30000 } = {}) {
+export async function createServer(callbacks, { graceMs = 30000, draftDir } = {}) {
+  const where = draftDir ? escapeControls(draftDir) : '狀態資料夾';
+  // 存草稿失敗的原因：同一個原因只印一次，存成功後再印（否則每次重試都洗一行）。
+  let draftFailure = null;
   let code = secret();
   let token;
   let everAlive = false;
@@ -119,7 +122,11 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
         return res.end(result.data);
       }
       const draft = /^\/api\/draft\/(\d+)$/.exec(url.pathname);
-      if (req.method === 'PUT' && draft) return respond(200, callbacks.draft(Number(draft[1]), await body(req)));
+      if (req.method === 'PUT' && draft) {
+        const saved = callbacks.draft(Number(draft[1]), await body(req));
+        draftFailure = null;
+        return respond(200, saved);
+      }
       if (req.method === 'POST' && url.pathname === '/api/plan') return respond(200, callbacks.plan(await body(req, JSON_LIMIT)));
       const shot = /^\/api\/shot\/([^/]+)\/([^/]+)$/.exec(url.pathname);
       if (req.method === 'PUT' && shot) {
@@ -140,8 +147,11 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
       if (status === 500) {
         // 印動作與原因（不印堆疊）；畫面只看到看得懂的一句。
         const action = actionOf(req.url);
-        const reason = reasonOf(error, action);
-        console.error(`redpen: ${action}失敗：${reason}（${escapeControls(error.message)}）`);
+        const reason = reasonOf(error, action, where);
+        if (action !== '存草稿' || draftFailure !== reason) {
+          console.error(`redpen: ${action}失敗：${reason}（${escapeControls(error.message)}）`);
+          if (action === '存草稿') draftFailure = reason;
+        }
         return respond(500, { error: 'internal', message: reason });
       }
       return respond(status, { error: error.code || statusCodes[status] || 'bad_request', message: error.message });
