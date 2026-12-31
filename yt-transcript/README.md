@@ -40,7 +40,7 @@ SSH_OPTS="-F ~/.mylinuxpool/ssh_config" \
 - 不動系統環境。要重來就刪 `/tmp/yt2text`，或加 `--clean`。Mac 重開機時 `/tmp` 也會被清掉。
 - 辨識引擎自動選：
   - Mac（Apple Silicon）：mlx-whisper，用 Apple GPU。
-  - 有 NVIDIA GPU 的 Linux：faster-whisper（cuda、float16）；cuBLAS／cuDNN 從 pip 裝，不用另外裝 CUDA。
+  - 有 NVIDIA GPU 的 Linux：faster-whisper（cuda、float16；顯示卡記憶體不足時自動改 int8_float16，再不夠改用 CPU）；cuBLAS／cuDNN 從 pip 裝，不用另外裝 CUDA。
   - 其他：faster-whisper（CPU、int8），會很慢，建議改用 `--remote` 丟到有 GPU 的機器。
 - 字幕：影片有人工字幕、而且語言對得上（`--lang`、影片標示的語言，或只有一種字幕）就直接用；自動字幕不採用（沒有標點、品質不穩）。
 - 簡轉繁用 OpenCC `s2tw`：只換字形，不換詞彙。`s2twp` 會把「字節」轉成「位元組」，改到公司名，所以不用。

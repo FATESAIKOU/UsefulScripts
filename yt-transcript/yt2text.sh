@@ -102,7 +102,9 @@ fi
 VENV="$WORK/venv-$OS-$ARCH-$ENGINE"
 PKGS=("yt-dlp[default]" imageio-ffmpeg opencc numpy)
 case "$ENGINE" in
-    mlx)                 PKGS+=(mlx-whisper) ;;
+    # numba floor: without it uv keeps the newest numpy and backtracks to an
+    # ancient numba that doesn't build on Python 3.12
+    mlx)                 PKGS+=(mlx-whisper "numba>=0.60") ;;
     faster-whisper-cuda) PKGS+=(faster-whisper nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*") ;;
     *)                   PKGS+=(faster-whisper) ;;
 esac
@@ -183,7 +185,7 @@ def ffmpeg_bin():
 # ---- metadata
 log("reading video info ...")
 info = json.loads(subprocess.run(ytdlp_base() + ["-J", a["url"]], check=True,
-                                 capture_output=True, text=True).stdout)
+                                 stdout=subprocess.PIPE, text=True).stdout)
 vid, title = info.get("id", "video"), info.get("title", "")
 open(os.path.join(job, "video_id"), "w").write(vid)
 log(f"{title} [{vid}] {int(info.get('duration') or 0)//60} min")
@@ -261,16 +263,31 @@ if segments is None:
         lang = r.get("language") or lang
     else:
         from faster_whisper import WhisperModel
-        cuda = engine == "faster-whisper-cuda"
-        model = WhisperModel(a["model"], device="cuda" if cuda else "cpu",
-                             compute_type="float16" if cuda else "int8")
-        it, fi = model.transcribe(samples, vad_filter=True, **kw)
-        segments = []
-        for s in it:
-            segments.append((s.start, s.end, s.text.strip()))
-            if len(segments) % 50 == 0:
-                log(f"  ... {s.end/60:.1f} min")
-        lang = fi.language or lang
+
+        def run_fw(device, compute_type):
+            model = WhisperModel(a["model"], device=device, compute_type=compute_type)
+            it, fi = model.transcribe(samples, vad_filter=True, **kw)
+            out = []
+            for s in it:
+                out.append((s.start, s.end, s.text.strip()))
+                if len(out) % 50 == 0:
+                    log(f"  ... {s.end/60:.1f} min")
+            return out, fi.language
+
+        # the GPU may be shared with other programs: on OOM retry with less memory
+        attempts = [("cpu", "int8")]
+        if engine == "faster-whisper-cuda":
+            attempts = [("cuda", "float16"), ("cuda", "int8_float16")] + attempts
+        for i, (device, compute_type) in enumerate(attempts):
+            try:
+                segments, detected = run_fw(device, compute_type)
+                break
+            except RuntimeError as e:
+                if "out of memory" not in str(e) or i + 1 == len(attempts):
+                    raise
+            # outside the except block, so the failed model is already freed
+            log(f"GPU out of memory with {compute_type}, retrying on {' '.join(attempts[i + 1])} ...")
+        lang = detected or lang
     if a["keep_audio"]:
         ext = os.path.splitext(audio)[1]
         shutil.copy(audio, os.path.splitext(a["out"])[0] + ".audio" + ext)
