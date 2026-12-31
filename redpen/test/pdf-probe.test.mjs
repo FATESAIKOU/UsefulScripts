@@ -228,48 +228,63 @@ test('#87 探針 5 Rotate 0/90/180/270 × 原點／CropBox 組合（16 組）：
     CropBox不從原點: { origin: [0, 0], crop: [40, 40, 240, 160] },
     兩者都有: { origin: [20, 30], crop: [60, 70, 260, 190] },
   };
-  const bad = [];
+  // 四個角各一個字，放在「可見範圍」（有 CropBox 就是 CropBox，否則 MediaBox）的角落裡面。
+  const cornersIn = ([x0, y0, x1, y1]) => [
+    { x: x0 + 10, y: y1 - 30, str: 'TL' },
+    { x: x1 - 40, y: y1 - 30, str: 'TR' },
+    { x: x0 + 10, y: y0 + 10, str: 'BL' },
+    { x: x1 - 40, y: y0 + 10, str: 'BR' },
+  ];
+  // 三類：蓋到墨、沒蓋到墨、沒有字框可驗（找到 0 個字）。
+  const covered = [];
+  const uncovered = [];
+  const noBox = [];
   try {
     for (const rotate of [0, 90, 180, 270]) {
       for (const [name, v] of Object.entries(variants)) {
         const [ox, oy] = v.origin;
-        // 四個角各一個不同的短字（頁用非正方形 300×200）
-        const texts = [
-          { x: ox + 10, y: oy + H - 30, str: 'TL' },
-          { x: ox + W - 40, y: oy + H - 30, str: 'TR' },
-          { x: ox + 10, y: oy + 10, str: 'BL' },
-          { x: ox + W - 40, y: oy + 10, str: 'BR' },
-        ];
+        const media = [ox, oy, ox + W, oy + H];
+        const visible = v.crop ?? media;
+        // CropBox 的組合再放一個在 CropBox 外面的字（MediaBox 左上角），看它會不會進 bbox、座標是多少
+        const texts = cornersIn(visible);
+        if (v.crop) texts.push({ x: media[0] + 2, y: media[3] - 10, str: 'OUT' });
         const page = { w: W, h: H, origin: v.origin, text: texts, crop: v.crop ?? undefined };
         const combo = `r${rotate}-${name}`;
         const file = write(dir, `${combo}.pdf`, makePdf([{ ...page, rotate }], { cropbox: v.crop !== null }));
         const html = run('pdftotext', ['-bbox-layout', '-cropbox', file, '-']).stdout;
         const page2 = pagesIn(html)[0];
         const words = wordsIn(html);
+        const outside = words.filter(w => w.text === 'OUT');
+        const inside = words.filter(w => w.text !== 'OUT');
         run('pdftoppm', ['-cropbox', '-gray', '-r', '72', file, path.join(dir, combo)]);
         const pgmName = readdirSync(dir).find(n => n.startsWith(`${combo}`) && n.endsWith('.pgm'));
         const pgm = pgmName ? readPgm(path.join(dir, pgmName)) : null;
-        if (!pgm || !page2) { diag(t, `5 ${combo}`, { error: 'no pgm or page', pgm: !!pgm, page: page2 ?? null }); bad.push(combo); continue; }
+        if (!pgm || !page2) { diag(t, `5 ${combo}`, { error: 'no pgm or page', pgm: !!pgm, page: page2 ?? null }); noBox.push(combo); continue; }
         // 顯示寬高：<page> 寬高比與 PGM 差 ≤1% 就照用，否則對調
         const ratioPgm = pgm.w / pgm.h;
         const asIs = Math.abs(page2.w / page2.h - ratioPgm) / ratioPgm <= 0.01;
         const dispW = asIs ? page2.w : page2.h;
         const dispH = asIs ? page2.h : page2.w;
         const scale = pgm.w / dispW;
-        const boxes = words.map(w => {
+        const boxes = inside.map(w => {
           const x0 = Math.floor(w.x0 * scale), x1 = Math.ceil(w.x1 * scale), y0 = Math.floor(w.y0 * scale), y1 = Math.ceil(w.y1 * scale);
           return { text: w.text, inkPixels: inkIn(pgm, x0, y0, x1, y1) };
         });
-        const uncovered = boxes.filter(b => b.inkPixels === 0).map(b => b.text);
-        if (uncovered.length) bad.push(`${combo}(${uncovered.join(',')})`);
+        const missing = boxes.filter(b => b.inkPixels === 0).map(b => b.text);
+        if (!boxes.length) noBox.push(combo);
+        else if (missing.length) uncovered.push(`${combo}(${missing.join(',')})`);
+        else covered.push(combo);
         diag(t, `5 ${combo}`, {
           page: page2, pgm: { w: pgm.w, h: pgm.h }, dispShape: asIs ? 'asIs' : 'swapped', disp: { w: dispW, h: dispH },
-          found: words.length, expectedFound: 4, clippedNote: words.length < 4 ? `被 CropBox 切掉 ${4 - words.length} 個（另記）` : '',
-          boxes, inkOuter: inkOuter(pgm), uncovered,
+          found: inside.length, expectedFound: 4, boxes, inkOuter: inkOuter(pgm), missing,
+          outside: outside.map(w => ({ text: w.text, x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 })),
         });
       }
     }
-    diag(t, '5 摘要：任一字框沒蓋到墨的組合', bad.length ? bad : '無');
+    // 摘要分三類；有任何一組沒有字框可驗，就不能把「沒蓋到墨」印成「無」。
+    diag(t, '5 摘要：蓋到墨', { count: covered.length, combos: covered });
+    diag(t, '5 摘要：沒蓋到墨', uncovered.length ? uncovered : (noBox.length ? '未確定（有組沒有字框可驗）' : '無'));
+    diag(t, '5 摘要：沒有字框可驗', noBox.length ? noBox : '無');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
