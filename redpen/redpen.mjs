@@ -50,7 +50,14 @@ async function main() {
   let resolveDone;
   const done = new Promise(resolve => { resolveDone = resolve; });
   const stop = code => { if (!finished) { finished = true; resolveDone(publishedJson ? { code: 0, json: publishedJson } : { code }); } };
-  const signal = () => stop(2);
+  // 收尾（關伺服器、Chrome、清輸出）中再收到訊號：不等，直接結束；已寫完 stdout 的算 0。
+  let tearingDown = false;
+  let teardownCode = 2;
+  const signal = () => {
+    if (!tearingDown) return stop(2);
+    browser?.proc.kill('SIGKILL');
+    process.exit(teardownCode);
+  };
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, signal);
   try {
     const seen = new Set();
@@ -77,6 +84,9 @@ async function main() {
       if (finished) return 2;
       files.push({ ...rendered, snap, type: supported.get(ext) });
     }
+    // 圖都量完、轉好了，之後只給人圈，不再需要無頭 Chrome。
+    await browser.close();
+    browser = undefined;
     if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
     const stateDir = process.env.REDPEN_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'redpen', 'drafts');
     for (const file of files) {
@@ -126,11 +136,13 @@ async function main() {
       opener.unref();
     }
     const resultDone = await done;
+    teardownCode = resultDone.code;
     if (resultDone.json) {
       try {
         await new Promise((resolve, reject) => process.stdout.write(resultDone.json, error => error ? reject(error) : resolve()));
       } catch {
         console.error(`redpen: stdout 寫入失敗；結果在 ${path.join(output.dir, 'feedback.json')}`);
+        teardownCode = 1;
         return 1;
       }
     }
@@ -139,6 +151,7 @@ async function main() {
     console.error(`redpen: ${error.message}`);
     return 1;
   } finally {
+    tearingDown = true;
     if (server) await server.close();
     if (browser) await browser.close();
     if (output) cleanupOutput(output);

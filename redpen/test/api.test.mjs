@@ -100,6 +100,7 @@ describe('redpen 服務與送出（一個行程）', () => {
     assert.equal((await upload('f09-p009-09.png', PNG)).status, 400, '不在計畫內的名稱');
     assert.equal((await upload(aShot.name, Buffer.from('not png'))).status, 400, '不是 PNG');
     assert.equal((await upload(aShot.name, pngSize(2, 1))).status, 400, '尺寸不符');
+    assert.equal((await upload(aShot.name, Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)]))).status, 204, '2MB 以內要收');
     const huge = Buffer.alloc(20 * 1024 * 1024 + 1);
     assert.equal((await upload(aShot.name, huge)).status, 413, '超過 20MB');
     assert.equal((await upload(aShot.name, PNG)).status, 204);

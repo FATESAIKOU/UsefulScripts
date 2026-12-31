@@ -1,0 +1,92 @@
+// 用假 Chrome（test/fake-chrome.mjs）測關閉的行為；不開真的瀏覽器，不需要 flock。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { launch } from '../lib/chrome.mjs';
+
+const fake = path.resolve('redpen/test/fake-chrome.mjs');
+const redpen = path.resolve('redpen/redpen.mjs');
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=', 'base64');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// 包一層 shell，讓 CHROME 指向它；它 exec 假 Chrome，行程 pid 不變。
+function fakeChrome(dir) {
+  const wrapper = path.join(dir, 'chrome');
+  writeFileSync(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  return wrapper;
+}
+
+test('close() 以主行程 exit 為準：孫行程握著 stderr 也要在 3 秒內結束，並收掉它', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-close-'));
+  const saved = { CHROME: process.env.CHROME, FAKE_HOLD_FILE: process.env.FAKE_HOLD_FILE };
+  process.env.CHROME = fakeChrome(dir);
+  process.env.FAKE_HOLD_FILE = path.join(dir, 'grandchild.pid');
+  let grandchild;
+  try {
+    const browser = await launch();
+    grandchild = Number(readFileSync(process.env.FAKE_HOLD_FILE, 'utf8'));
+    assert.ok(alive(grandchild), '孫行程應該還在');
+    const started = Date.now();
+    await browser.close();
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 3000, `close 用了 ${elapsed} ms`);
+    assert.equal(browser.proc.exitCode, 0);
+  } finally {
+    if (grandchild && alive(grandchild)) process.kill(grandchild, 'SIGKILL');
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('量完圖就關無頭 Chrome：圈圖期間假 Chrome 已經結束，SIGTERM 3 秒內結束', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-review-'));
+  const file = path.join(dir, 'a.png');
+  writeFileSync(file, png);
+  const chromePid = path.join(dir, 'chrome.pid');
+  const child = spawn(process.execPath, [redpen, '--no-open', file], {
+    env: { ...process.env, CHROME: fakeChrome(dir), FAKE_PID_FILE: chromePid, REDPEN_STATE_DIR: path.join(dir, 'state') },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  try {
+    while (!/http:\/\/127\.0\.0\.1:\d+\/#c=/.test(stderr)) {
+      if (child.exitCode !== null) assert.fail(`exited early: ${stderr}`);
+      await sleep(30);
+    }
+    const pid = Number(readFileSync(chromePid, 'utf8'));
+    assert.equal(alive(pid), false, '圈圖期間無頭 Chrome 不該還在');
+    const started = Date.now();
+    child.kill('SIGTERM');
+    const [code] = await once(child, 'exit');
+    assert.equal(code, 2, stderr);
+    assert.ok(Date.now() - started < 3000, `SIGTERM 收尾用了 ${Date.now() - started} ms`);
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('launch 失敗（CHROME 指向不存在的檔）會結束，不卡住', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-nochrome-'));
+  const saved = process.env.CHROME;
+  process.env.CHROME = path.join(dir, 'no-such-chrome');
+  try {
+    const started = Date.now();
+    await assert.rejects(launch(), /Chrome 無法啟動/);
+    assert.ok(Date.now() - started < 3000, `失敗用了 ${Date.now() - started} ms`);
+    assert.equal(existsSync(path.join(dir, 'no-such-chrome')), false);
+  } finally {
+    if (saved === undefined) delete process.env.CHROME; else process.env.CHROME = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

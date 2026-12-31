@@ -113,7 +113,10 @@ test('C-5 發布前 SIGINT、SIGTERM → 2、stdout 空、沒有 feedback.json�
       child.stdout.on('data', chunk => { stdout += chunk; });
       child.stderr.on('data', chunk => { stderr += chunk; });
       const exit = once(child, 'exit');
-      while (!stderr.includes('redpen: hold after_snapshot')) await new Promise(resolve => setTimeout(resolve, 20));
+      while (!stderr.includes('redpen: hold after_snapshot')) {
+        assert.equal(child.exitCode, null, `行程先結束了：${stderr}`);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
       child.kill(signal);
       const [code] = await exit;
       assert.equal(code, 2, stderr);

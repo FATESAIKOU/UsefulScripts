@@ -3,7 +3,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-/** Launch an isolated Chrome using CDP over private pipes. */
+const CLOSE_GRACE_MS = 3000;
+const KILL_WAIT_MS = 1000;
+
+/**
+ * 用 pipe 接 CDP 的隔離 Chrome。
+ * 關閉以主行程的 exit 為準：Chrome 留下的孫行程可能還握著 stdio，不能等 close 事件。
+ */
 export async function launch(extra = []) {
   const profile = await mkdtemp(path.join(tmpdir(), 'redpen-chrome-'));
   const flags = [
@@ -28,17 +34,16 @@ export async function launch(extra = []) {
   let buffer = '';
   let diagnostic = '';
   let failure;
-  proc.stderr.on('data', chunk => { diagnostic += chunk; });
+  let settle;
+  const exited = new Promise(resolve => { settle = resolve; });
+  proc.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-1000); });
   const fail = error => {
     failure ||= error;
     for (const entry of pending.values()) entry.reject(failure);
     pending.clear();
   };
-  proc.on('error', error => fail(new Error(`Chrome 無法啟動；請安裝 Google Chrome 或設定 CHROME: ${error.message}`)));
-  const exited = new Promise(resolve => proc.on('close', () => {
-    fail(new Error(`Chrome 已結束: ${diagnostic.slice(-1000)}`));
-    resolve();
-  }));
+  proc.on('error', error => { fail(new Error(`Chrome 無法啟動；請安裝 Google Chrome 或設定 CHROME: ${error.message}`)); settle(); });
+  proc.on('exit', () => { fail(new Error(`Chrome 已結束: ${diagnostic}`)); settle(); });
   proc.stdio[3].on('error', fail);
   proc.stdio[4].on('error', fail);
   proc.stdio[4].setEncoding('utf8');
@@ -71,10 +76,16 @@ export async function launch(extra = []) {
   }
   async function close() {
     if (!failure) send('Browser.close').catch(() => {});
-    const timer = setTimeout(() => proc.kill('SIGKILL'), 3000);
-    await exited;
-    clearTimeout(timer);
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const killer = setTimeout(() => proc.kill('SIGKILL'), CLOSE_GRACE_MS);
+    // 計時器要清掉：沒清的話它會讓事件迴圈多撐幾秒，行程退出就延後。
+    let giveUp;
+    const timeout = new Promise(resolve => { giveUp = setTimeout(resolve, CLOSE_GRACE_MS + KILL_WAIT_MS); });
+    await Promise.race([exited, timeout]);
+    clearTimeout(killer);
+    clearTimeout(giveUp);
+    // 孫行程可能還握著管子，不等它；我方這一端收掉。
+    for (const stream of proc.stdio) stream?.destroy();
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
   }
   try { await send('Browser.getVersion'); } catch (error) { await close(); throw error; }
   return { proc, send, on: listener => { listeners.add(listener); return () => listeners.delete(listener); }, close, exited, profile };
