@@ -10,6 +10,7 @@ import { createServer } from './lib/server.mjs';
 import { createResult } from './lib/result.mjs';
 import { reserveOutput, cleanupOutput, snapshot, openDraft, takeoverDraft, cleanDrafts, countUnsaved } from './lib/store.mjs';
 import { rebind } from './core/core.js';
+import { escapeControls } from './lib/safe.mjs';
 
 const usage = '用法: redpen [--no-open] [--out <資料夾>] [--] <圖片...>';
 const supported = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.gif', 'image/gif']]);
@@ -40,7 +41,7 @@ const display = value => JSON.stringify(value);
 async function main() {
   let options;
   try { options = parse(process.argv.slice(2)); }
-  catch (error) { console.error(`redpen: ${error.message}`); return 1; }
+  catch (error) { console.error(`redpen: ${escapeControls(error.message)}`); return 1; }
   if (options.text) { console.log(options.text); return 0; }
   let output;
   let browser;
@@ -75,12 +76,14 @@ async function main() {
     await hold('after_snapshot');
     if (finished) return 2;
     output = reserveOutput(options.out);
-    console.error(`redpen: dir ${output.dir}`);
+    console.error(`redpen: dir ${escapeControls(output.dir)}`);
     browser = await launch();
     if (finished) return 2;
     const files = [];
     for (const { snap, ext } of snaps) {
-      const rendered = await renderImage(browser, snap.data, ext);
+      let rendered;
+      try { rendered = await renderImage(browser, snap.data, ext); }
+      catch (error) { throw new Error(`${display(snap.path)}: ${error.message}`); }
       if (finished) return 2;
       files.push({ ...rendered, snap, type: supported.get(ext) });
     }
@@ -141,14 +144,17 @@ async function main() {
       try {
         await new Promise((resolve, reject) => process.stdout.write(resultDone.json, error => error ? reject(error) : resolve()));
       } catch {
-        console.error(`redpen: stdout 寫入失敗；結果在 ${path.join(output.dir, 'feedback.json')}`);
+        console.error(`redpen: stdout 寫入失敗；結果在 ${escapeControls(path.join(output.dir, 'feedback.json'))}`);
         teardownCode = 1;
         return 1;
       }
     }
     return resultDone.code;
   } catch (error) {
-    console.error(`redpen: ${error.message}`);
+    // 轉檔中收到訊號時 Chrome 也會被一起殺，錯誤可能比訊號先到；先等一下訊號，再決定。
+    if (!finished) await new Promise(resolve => setTimeout(resolve, 100));
+    if (finished && !publishedJson) return 2;
+    console.error(`redpen: ${escapeControls(error.message)}`);
     return 1;
   } finally {
     tearingDown = true;

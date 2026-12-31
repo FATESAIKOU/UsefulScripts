@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { escapeControls } from './safe.mjs';
 
 const assets = {
   '/': ['../ui/index.html', 'text/html; charset=utf-8'],
@@ -10,6 +11,15 @@ const assets = {
 };
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const statusCodes = { 400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 413: 'too_large', 500: 'internal' };
+const actions = [['/api/draft', '存草稿'], ['/api/plan', '準備送出'], ['/api/shot', '上傳截圖'], ['/api/submit', '送出'], ['/api/cancel', '取消'], ['/api/doc', '讀取']];
+const actionOf = url => actions.find(([prefix]) => (url || '').startsWith(prefix))?.[1] ?? '處理';
+const reasons = {
+  output_changed: '輸出資料夾不見了或已被換掉，結果沒有寫入；請重跑一次',
+  ENOSPC: '磁碟已滿，寫不進去；清出空間後再送出',
+  EACCES: '沒有寫入輸出資料夾的權限',
+  EPERM: '沒有寫入輸出資料夾的權限',
+};
+const reasonOf = error => reasons[error.code] ?? '內部錯誤，請重跑一次';
 const JSON_LIMIT = 5 * 1024 * 1024;
 const SHOT_LIMIT = 20 * 1024 * 1024;
 const secret = () => randomBytes(32).toString('base64url');
@@ -121,7 +131,12 @@ export async function createServer(callbacks, { graceMs = 30000 } = {}) {
       return respond(404);
     } catch (error) {
       const status = error.status || 500;
-      if (status === 500) return respond(500, { error: 'internal', message: 'Internal error' });
+      if (status === 500) {
+        // 印動作與原因（不印堆疊）；畫面只看到看得懂的一句。
+        const reason = reasonOf(error);
+        console.error(`redpen: ${actionOf(req.url)}失敗：${reason}（${escapeControls(error.message)}）`);
+        return respond(500, { error: 'internal', message: reason });
+      }
       return respond(status, { error: error.code || statusCodes[status] || 'bad_request', message: error.message });
     }
   });

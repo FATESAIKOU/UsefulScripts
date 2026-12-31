@@ -6,10 +6,11 @@ import { once } from 'node:events';
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launch } from '../lib/chrome.mjs';
 
-const fake = path.resolve('redpen/test/fake-chrome.mjs');
-const redpen = path.resolve('redpen/redpen.mjs');
+const fake = fileURLToPath(new URL('./fake-chrome.mjs', import.meta.url));
+const redpen = fileURLToPath(new URL('../redpen.mjs', import.meta.url));
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=', 'base64');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -87,6 +88,26 @@ test('launch 失敗（CHROME 指向不存在的檔）會結束，不卡住', asy
     assert.equal(existsSync(path.join(dir, 'no-such-chrome')), false);
   } finally {
     if (saved === undefined) delete process.env.CHROME; else process.env.CHROME = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('轉檔中收到 Ctrl-C（Chrome 同時被殺）→ 2，不是 1', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-sigint-'));
+  const file = path.join(dir, 'a.png');
+  writeFileSync(file, png);
+  const child = spawn(process.execPath, [redpen, '--no-open', file], {
+    env: { ...process.env, CHROME: fakeChrome(dir), FAKE_SIGINT_PARENT: '1', REDPEN_STATE_DIR: path.join(dir, 'state') },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  try {
+    const [code] = await once(child, 'exit');
+    assert.equal(code, 2, stderr);
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -110,7 +110,7 @@ test('C-9 回呼丟出 500 → internal，行程還在', async () => {
     const { base, token } = await session(server);
     const response = await fetch(`${base}/api/doc`, { headers: { 'x-redpen-token': token } });
     assert.equal(response.status, 500);
-    assert.deepEqual(await response.json(), { error: 'internal', message: 'Internal error' });
+    assert.deepEqual(await response.json(), { error: 'internal', message: '內部錯誤，請重跑一次' });
     assert.equal((await fetch(`${base}/api/doc`, { headers: { 'x-redpen-token': token } })).status, 500);
   } finally { await server.close(); }
 });

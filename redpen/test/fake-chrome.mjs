@@ -26,7 +26,10 @@ input.on('data', chunk => {
       case 'Target.createTarget': reply(message.id, { targetId: 't1' }); break;
       case 'Target.attachToTarget': reply(message.id, { sessionId: 's1' }); break;
       case 'Target.closeTarget': reply(message.id, { success: true }); break;
-      case 'Runtime.evaluate': reply(message.id, { result: { value: { width: 1, height: 1 } } }); break;
+      case 'Runtime.evaluate':
+        // 模擬 Ctrl-C：整個行程群組收到訊號，Chrome 也一起死（錯誤可能比訊號先到）。
+        if (process.env.FAKE_SIGINT_PARENT) { process.kill(process.ppid, 'SIGINT'); process.exit(1); }
+        reply(message.id, { result: { value: { width: 1, height: 1 } } }); break;
       case 'Browser.close': send({ id: message.id, result: {} }); process.exit(0);
       default: reply(message.id, {});
     }

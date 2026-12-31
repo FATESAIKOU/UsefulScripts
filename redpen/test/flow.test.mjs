@@ -6,8 +6,9 @@ import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const redpen = path.resolve('redpen/redpen.mjs');
+const redpen = fileURLToPath(new URL('../redpen.mjs', import.meta.url));
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=', 'base64');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -174,6 +175,28 @@ test('C-13 第一個還在時第二個開同一檔：拿得到已回 200 的意�
     assert.equal(plan.json.error, 'taken_over');
   } finally {
     for (const s of [first, second]) if (s?.child.exitCode === null) s.child.kill('SIGTERM');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('送出時輸出資料夾不見了 → 500，stderr 印出原因（不印堆疊），畫面看得懂', async () => {
+  const { dir, file, env } = sandbox();
+  const out = path.join(dir, 'out');
+  mkdirSync(out, { mode: 0o700 });
+  const s = start(['--no-open', '--out', out, file], env);
+  try {
+    await s.ready;
+    const plan = await drawAndPlan(s, '資料夾會不見');
+    rmSync(out, { recursive: true, force: true });
+    const failed = await api(s, '/api/submit', { method: 'POST', body: { planId: plan.planId } });
+    assert.equal(failed.status, 500, failed.text);
+    assert.equal(failed.json.error, 'internal');
+    assert.match(failed.json.message, /輸出資料夾不見了/);
+    assert.equal(s.child.exitCode, null, '500 後行程還在');
+    assert.match(s.stderr, /redpen: 送出失敗：輸出資料夾不見了/);
+    assert.doesNotMatch(s.stderr, /\n\s+at /, '不印堆疊');
+  } finally {
+    if (s.child.exitCode === null) s.child.kill('SIGTERM');
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -7,11 +7,12 @@ import { deflateSync } from 'node:zlib';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launch } from '../lib/chrome.mjs';
 import { renderImage } from '../lib/render/image.mjs';
 import { snapshot, openDraft, saveDraft, readDraft } from '../lib/store.mjs';
 
-const redpen = path.resolve('redpen/redpen.mjs');
+const redpen = fileURLToPath(new URL('../redpen.mjs', import.meta.url));
 
 // 純 Node 寫的 PNG，內容是單色加一塊色塊，不靠外部工具。
 function makePng(width, height) {
@@ -115,6 +116,7 @@ test('C-62 第二個檔轉換失敗 → 1，第一個檔的草稿版號沒變', 
     const [code] = await once(child, 'exit');
     assert.equal(code, 1, stderr);
     assert.equal(stdout, '');
+    assert.match(stderr, /bad\.png/, '要指出是哪個檔');
     const after = readDraft(openDraft(stateDir, snap.realpath, snap.sha256));
     assert.equal(after.rev, before.rev, '草稿版號不應變');
     assert.equal(after.marks[0].comment, '保留');

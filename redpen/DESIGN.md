@@ -34,6 +34,7 @@ redpen/
   lib/render/     檔型判斷；html（含文字檔）、image、pdf、pptx
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
+  lib/hold.mjs    只供測試的停點（沒設 REDPEN_TEST_HOLD 就不動作）
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
   ui/             index.html、app.js、style.css
   package.json    只有 `"type": "module"`
@@ -50,7 +51,7 @@ redpen/
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
 | `ui` | 畫面、互動、存檔狀態、用 `core` 畫截圖 | 決定存哪、組 JSON、顯示任何原始 HTML |
 
-依賴（無環）：`redpen → {render, server, store, result, skill}`；`render → chrome`；`result → {core, store}`；`ui → core`（經 `server` 供應）。`server` 不 import `render`、`store`、`result`。`core`、`skill` 只用自己與 Node 內建。
+依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold}`；`render → chrome`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold` 只用自己與 Node 內建。
 
 | SOLID | 結果 |
 |---|---|
@@ -192,7 +193,7 @@ type ApiError  = {error:ErrorCode; message:string}
 - `restored`：啟動接手時這個檔的草稿裡就有意見（含送出過的）。整個行程不變，重新整理頁面也一樣；`true` 時顯示第 4 節的提示。某一則送出過沒有，看它的 `sent`，不看 `restored`。
 - `rev`：草稿版號，畫面只原樣帶回。`baseRev` 用最近一次 `doc` 或 PUT 回應的值；不符 → 409 `stale_page`。
 - 驗證（C-32）：`page` 在 1…頁數；`box` 是 null 或頁內的四個有限數、寬高 ≥1；`itemId` 是 null 或該頁元素的 `id`；`label` 1–40 字；`comment` 去頭尾空白後 1–2000 字；`input` 在列舉內；`sent` 沒有或是布林。多的欄位丟掉。一則不對，整份不寫。
-- `plan` 沒有可送的意見時照樣回（停用送出鈕是畫面的事）。
+- `Plan` 的 `marks` 只含沒送出過的；`plan` 沒有可送的意見時照樣回（停用送出鈕是畫面的事）。
 
 **畫面怎麼帶 token**（`<img src>` 與 `EventSource` 都帶不了標頭，一律用 `fetch`）
 

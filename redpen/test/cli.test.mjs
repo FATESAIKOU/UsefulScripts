@@ -5,8 +5,9 @@ import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const redpen = path.resolve('redpen/redpen.mjs');
+const redpen = fileURLToPath(new URL('../redpen.mjs', import.meta.url));
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=', 'base64');
 // 假的 HOME／狀態資料夾，不碰真的家目錄；CHROME 指向不存在的路徑，指令在開瀏覽器前就失敗。
 function sandbox() {
@@ -124,4 +125,14 @@ test('C-5 發布前 SIGINT、SIGTERM → 2、stdout 空、沒有 feedback.json�
       assert.equal(existsSync(path.join(out, 'feedback.json')), false);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
+});
+
+test('檔名的控制字元在錯誤訊息裡跳脫（不改寫終端畫面）', () => {
+  const { root, env } = sandbox();
+  try {
+    const result = run(['--no-open', path.join(root, 'x\ny\x1b[2J.png')], env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /x\\ny\\u001b\[2J\.png/);
+    assert.equal(result.stderr.split('\n').filter(line => line.startsWith('y')).length, 0, '不該有原始換行');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
