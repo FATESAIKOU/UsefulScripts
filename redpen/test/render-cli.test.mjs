@@ -464,3 +464,28 @@ test('C-87 圖檔檢查同 C-2：不存在、目錄、同一真實路徑給兩�
     }
   } finally { s.cleanup(); }
 });
+
+test('C-87 render 的圖片清單不因 HTML 擴充而收 .html：在啟動 Chrome 之前就拒絕（#98 審查）', async () => {
+  const s = sandbox();
+  try {
+    const page = writeImage(s.dir, 'page.html', '<p>x</p>');
+    const reply = replyFor([{ i: 1, sha256: sha256(readFileSync(page)), width: 1, height: 1, marks: [mark([0, 0, 1, 1])] }]);
+    const result = await run(['render', '--marks', writeImage(s.dir, 'r.json', JSON.stringify(reply)), '--out', path.join(s.dir, 'out'), page], { env: s.env });
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /page\.html/);
+    assert.doesNotMatch(result.stderr, /Chrome/, '不該啟動 Chrome');
+    assert.equal(existsSync(path.join(s.dir, 'out')), false);
+  } finally { s.cleanup(); }
+});
+
+test('C-85 張數不符的訊息不印回覆的張數（#98 審查）', async () => {
+  const s = sandbox();
+  try {
+    const a = writeImage(s.dir, 'a.png', png(10, 10));
+    const reply = replyFor([{ i: 1, sha256: sha256(readFileSync(a)), width: 10, height: 10, marks: [mark([1, 1, 2, 2])] }], 98765);
+    const result = await run(['render', '--marks', writeImage(s.dir, 'r.json', JSON.stringify(reply)), '--out', path.join(s.dir, 'out'), a], { env: s.env });
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /張數/);
+    assert.doesNotMatch(result.stderr, /98765/, '不該印回覆的張數');
+  } finally { s.cleanup(); }
+});

@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 
+// 單邊上限：畫面的畫布在 65535 px 以上會整片空白（Linux 實測）；Mac 沒量過，見 DESIGN 第 8 節。
+export const MAX_SIDE = 65535;
 const TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 const typeOf = extension => {
   const type = TYPES[extension.toLowerCase()];
@@ -28,7 +30,8 @@ export async function renderImage(browser, bytes, extension) {
     const result = await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
     if (result.exceptionDetails || !result.result.value?.width || !result.result.value?.height) throw new Error('圖片無法解碼');
     const { width, height } = result.result.value;
-    return { kind: 'image', warnings: [], pages: [{ width, height, tiles: [{ png: bytes, y: 0, height }], items: [] }] };
+    if (width > MAX_SIDE || height > MAX_SIDE) throw new Error(`寬或高超過 65535 px（${width}×${height}），畫面畫不出來`);
+    return { kind: 'image', type: typeOf(extension), warnings: [], pages: [{ width, height, tiles: [{ png: bytes, y: 0, height }], items: [] }] };
   });
 }
 

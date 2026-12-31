@@ -39,6 +39,7 @@ export function markFromItem(page:Page, item:Item|null, x:number, y:number, unit
 export function markFromArea(page:Page, box:Box): Target
 export function boundsOf(points:[number,number][]): Box
 export function rebind(page:Page, marks:Mark[]): Mark[]
+export function restore(pages:Page[], marks:Mark[]): {marks:Mark[]; moved:number}
 export function numberMarks(marks:Mark[]): Numbered[]
 export function planShots(page:Page, marks:Numbered[]): Shot[]
 export function drawShot(ctx:Ctx, tiles:Tile[], shot:Shot, marks:Numbered[]): void

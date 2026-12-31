@@ -22,6 +22,9 @@ input.on('data', chunk => {
   while ((end = buffer.indexOf('\0')) !== -1) {
     const message = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
+    // 測試用：收到指定的方法就寫標記檔；指定的方法永遠不回覆（模擬拍圖卡住）
+    if (process.env.FAKE_MARK_FILE && message.method === process.env.FAKE_MARK_ON) fs.writeFileSync(process.env.FAKE_MARK_FILE, 'x');
+    if (process.env.FAKE_HANG_ON && message.method === process.env.FAKE_HANG_ON) break;
     switch (message.method) {
       case 'Browser.getVersion': reply(message.id, { product: 'Fake/1' }); break;
       case 'Target.createTarget': reply(message.id, { targetId: 't1' }); break;

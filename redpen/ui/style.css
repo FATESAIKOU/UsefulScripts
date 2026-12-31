@@ -89,7 +89,9 @@ main {
 .bar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; }
 .bar strong { flex: 1; overflow-wrap: anywhere; }
 .bar button, #whole { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: var(--paper); }
-#restored { padding: 6px 16px; background: var(--warn); }
+#restored, #warnings { padding: 6px 16px; background: var(--warn); }
+#sheet { line-height: 0; }
+#sheet canvas { display: block; }
 #stage { overflow: auto; }
 #canvas {
   display: block;

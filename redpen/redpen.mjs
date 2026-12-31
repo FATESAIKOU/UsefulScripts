@@ -6,11 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hold } from './lib/hold.mjs';
 import { launch } from './lib/chrome.mjs';
-import { renderImage, renderShots } from './lib/render/image.mjs';
+import { renderImage, renderShots, MAX_SIDE } from './lib/render/image.mjs';
+import { render, EXTENSIONS } from './lib/render/index.mjs';
+import { textPage } from './lib/render/page.mjs';
 import { createServer } from './lib/server.mjs';
 import { createResult, planFile, validateMarks, writeResult } from './lib/result.mjs';
 import { reserveOutput, cleanupOutput, snapshot, openDraft, takeoverDraft, cleanDrafts, countUnsaved } from './lib/store.mjs';
-import { rebind } from './core/core.js';
+import { restore } from './core/core.js';
 import { escapeControls } from './lib/safe.mjs';
 import { parseReply, readReply } from './lib/reply.mjs';
 import { runSkill } from './lib/skill.mjs';
@@ -33,7 +35,7 @@ const help = [
 // 這台的 redpen.mjs 與旁邊的 AI-USAGE.md；安裝時代入指令路徑。
 const redpenPath = realpathSync(fileURLToPath(import.meta.url));
 const usagePath = path.join(path.dirname(redpenPath), 'AI-USAGE.md');
-const supported = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.gif', 'image/gif']]);
+const supported = EXTENSIONS;
 // render 用自己的清單：圈選之後會加入的檔型不會自動跟著開放。
 const renderImages = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.gif', 'image/gif']]);
 
@@ -92,9 +94,10 @@ function parseRender(args) {
 // 回覆和圖的對應：張數、有意見的圖的 sha256、意見規則（同圈選的 validateMarks）。全部在佔輸出資料夾之前做。
 function checkReply(reply, snaps) {
   if (snaps.length > 100) throw new Error('超過 100 張上限');
-  if (reply.count !== snaps.length) throw new Error(`回覆的張數 ${reply.count} 和圖數 ${snaps.length} 不符`);
+  if (reply.count !== snaps.length) throw new Error('回覆的張數和命令列的圖數不符');
   for (const page of reply.pages) {
     if (snaps[page.i - 1].snap.sha256 !== page.sha256) throw new Error(`第 ${page.i} 張的 sha256 和原圖不符`);
+    if (page.width > MAX_SIDE || page.height > MAX_SIDE) throw new Error(`第 ${page.i} 張的寬或高超過 65535 px`);
     try {
       page.cleaned = validateMarks([{ width: page.width, height: page.height, items: [] }], page.marks.map(mark => ({ ...mark, page: 1 })));
     } catch {
@@ -131,7 +134,11 @@ async function main() {
   let publishedJson;
   let resolveDone;
   const done = new Promise(resolve => { resolveDone = resolve; });
-  const stop = code => { if (!finished) { finished = true; resolveDone(publishedJson ? { code: 0, json: publishedJson } : { code }); } };
+  // 收到停止就打斷拍圖：不等轉完（C-92）。
+  const ABORTED = Symbol('aborted');
+  let interruptNow = () => {};
+  const interrupted = new Promise(resolve => { interruptNow = () => resolve(ABORTED); });
+  const stop = code => { if (!finished) { finished = true; interruptNow(); resolveDone(publishedJson ? { code: 0, json: publishedJson } : { code }); } };
   // 收尾（關伺服器、Chrome、清輸出）中再收到訊號：不等，直接結束；已寫完 stdout 的算 0。
   let tearingDown = false;
   let teardownCode = 2;
@@ -163,6 +170,8 @@ async function main() {
         const snap = snapshot(input);
         if (seen.has(snap.realpath)) throw new Error('重複檔案');
         seen.add(snap.realpath);
+        // 純文字在佔輸出資料夾、開 Chrome 之前就要是 UTF-8（C-96）
+        if (exts.get(ext) === 'text') textPage(snap.data);
         return { snap, ext };
       } catch (error) { throw new Error(`${display(input)}: ${error.message}`); }
     });
@@ -211,10 +220,12 @@ async function main() {
       const files = [];
       for (const { snap, ext } of snaps) {
         let rendered;
-        try { rendered = await renderImage(browser, snap.data, ext); }
+        const job = render(browser, snap, ext);
+        job.catch(() => {});   // 打斷後的失敗不另外報
+        try { rendered = await Promise.race([job, interrupted]); }
         catch (error) { throw new Error(`${display(snap.path)}: ${error.message}`); }
-        if (finished) return 2;
-        files.push({ ...rendered, snap, type: supported.get(ext) });
+        if (rendered === ABORTED || finished) return 2;
+        files.push({ ...rendered, snap });
       }
       // 圖都量完、轉好了，之後只給人圈，不再需要無頭 Chrome。
       await browser.close();
@@ -230,10 +241,13 @@ async function main() {
           file.draft = openDraft(stateDir, file.snap.realpath, file.snap.sha256);
           takeoverDraft(file.draft);
           file.restored = file.draft.marks.length > 0;
-          file.draft.marks = file.draft.marks.flatMap(mark => {
-            const page = file.pages[mark.page - 1];
-            return page ? rebind(page, [mark]) : [mark];
-          });
+          // 素材變了頁面可能變矮：超出頁面的框調回頁內（只在記憶體，有存檔或送出才寫回）
+          const adjusted = restore(file.pages, file.draft.marks);
+          file.draft.marks = adjusted.marks;
+          if (adjusted.moved) {
+            console.error(`redpen: ${display(file.snap.path)}: ${adjusted.moved} 則意見超出現在的頁面，已調整`);
+            file.warnings.push('marks_moved');
+          }
         }
       } catch (error) {
         if (!/^E[A-Z]+$/.test(error.code ?? '')) throw error;

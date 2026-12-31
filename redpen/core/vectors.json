@@ -1046,5 +1046,155 @@
         }
       ]
     }
+  },
+  {
+    "name": "接回：部分超出切到頁內、整個在頁外改整頁、其餘不動",
+    "fn": "restore",
+    "args": [
+      [
+        {
+          "width": 100,
+          "height": 80,
+          "items": [
+            {
+              "id": "a",
+              "box": {
+                "x": 10,
+                "y": 10,
+                "w": 10,
+                "h": 10
+              },
+              "parent": null,
+              "text": "a",
+              "line": null
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "page": 1,
+          "itemId": "a",
+          "label": "「a」",
+          "comment": "c",
+          "input": "typed",
+          "box": [
+            10,
+            10,
+            20,
+            20
+          ]
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": [
+            90,
+            70,
+            30,
+            30
+          ]
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": [
+            -5,
+            5,
+            10,
+            10
+          ],
+          "sent": true
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": [
+            120,
+            0,
+            5,
+            5
+          ]
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": null
+        }
+      ]
+    ],
+    "out": {
+      "marks": [
+        {
+          "page": 1,
+          "itemId": "a",
+          "label": "「a」",
+          "comment": "c",
+          "input": "typed",
+          "box": [
+            10,
+            10,
+            20,
+            20
+          ]
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": [
+            90,
+            70,
+            10,
+            10
+          ]
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": [
+            0,
+            5,
+            5,
+            10
+          ],
+          "sent": true
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": null
+        },
+        {
+          "page": 1,
+          "itemId": null,
+          "label": "整頁",
+          "comment": "c",
+          "input": "typed",
+          "box": null
+        }
+      ],
+      "moved": 3
+    }
   }
 ]

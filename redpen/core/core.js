@@ -56,6 +56,24 @@ export function rebind(page, marks) {
     return {...mark, itemId:valid ? mark.itemId : null};
   });
 }
+// 接回整個檔的草稿：超出頁面的框切到頁內，整個在頁外（或切完寬高 <1）改成整頁意見。
+// 只動框與 itemId；comment、label、input、sent 不動。回傳新物件，不改傳入的東西。
+export function restore(pages, marks) {
+  let moved = 0;
+  const out = marks.map(mark => {
+    const page = pages[mark.page - 1];
+    if (!page || mark.box === null) return {...mark};
+    const [x, y, w, h] = mark.box;
+    if (x >= 0 && y >= 0 && w >= 1 && h >= 1 && x + w <= page.width && y + h <= page.height) return {...mark};
+    moved++;
+    const left = clamp(Math.floor(x), 0, page.width), right = clamp(Math.ceil(x + w), 0, page.width);
+    const top = clamp(Math.floor(y), 0, page.height), bottom = clamp(Math.ceil(y + h), 0, page.height);
+    if (right - left < 1 || bottom - top < 1) return {...mark, box:null, itemId:null};
+    return {...mark, box:[left, top, right - left, bottom - top]};
+  });
+  const fixed = out.map(mark => { const page = pages[mark.page - 1]; return page ? rebind(page, [mark])[0] : mark; });
+  return {marks:fixed, moved};
+}
 export function numberMarks(marks) { return marks.map((m, i) => ({...m, n:i+1})); }
 export function planShots(page, marks) {
   if (!marks.length) return [];

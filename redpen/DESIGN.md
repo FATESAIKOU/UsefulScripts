@@ -14,7 +14,7 @@
 | 語言 | Node ≥22、ES module＋JSDoc、零 npm 套件、不用建置 | 共用塊要是 JS；CDP 走 `--remote-debugging-pipe` |
 | 輸出 | 預設在 `/tmp` 開新資料夾，可用 `--out` 指定 | 見第 4 節 |
 | 草稿 | 放在家目錄下的狀態資料夾，不放 `/tmp` | `/tmp` 會被系統清掉 |
-| 上限 | 全部檔合計 100 塊（PDF 一頁、圖一張、長網頁每 4000 CSS px 各算一塊） | 超過就分幾次開 |
+| 上限 | 全部檔合計 100 塊（PDF 一頁、圖一張、長網頁每 4000 CSS px 各算一塊）；圖片寬、高各不超過 65535 px | 超過就分幾次開；圖片先縮小 |
 | 沒意見 | 按「不送了」，不另做「沒問題」按鈕 | 呼叫端分不出滿意還是沒看，要問使用者 |
 | 分頁關掉 | 30 秒沒接回來視同「不送了」 | |
 | 同一個檔開兩次 | 後開的接手，不用鎖檔 | 見第 10 節 |
@@ -46,7 +46,7 @@ redpen/
 | 模組 | 負責 | 不做 |
 |---|---|---|
 | `redpen.mjs` | 流程順序、結束碼、訊號、改名 `feedback.json`、唯一寫 stdout 的地方 | 解析檔案、HTTP |
-| `render` | 輸入快照 → `{kind, warnings, pages:[{width, height, tiles:[{png, y, height}], items}]}`，頁面圖放記憶體 | 知道 UI、草稿、結果 JSON |
+| `render` | 輸入快照 → `{kind, type, warnings, pages:[{width, height, tiles:[{png, y, height}], items}]}`，頁面圖放記憶體 | 知道 UI、草稿、結果 JSON |
 | `server` | 傳輸與驗身分；把請求交給傳進來的回呼 | 存檔、組 JSON、拍圖 |
 | `store` | 本機資料（草稿、輸出、工作資料夾） | 知道 HTTP、碰 skill 位置 |
 | `result` | 驗證、送出計畫、組最後結果並寫出（用 `core`；圈選與 `render` 共用） | 畫圖 |
@@ -54,7 +54,7 @@ redpen/
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
 | `ui` | 畫面、互動、存檔狀態、用 `core` 畫截圖 | 決定存哪、組 JSON、顯示任何原始 HTML |
 
-依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
+依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`chrome → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
 
 | SOLID | 結果 |
 |---|---|
@@ -147,7 +147,8 @@ redpen --help | --version
 
 **草稿**：以「檔案真實路徑＋內容雜湊」為單位，不認批次：同一個檔、同樣內容就接回，換一組檔案一起開也一樣。內容改過不套用舊圈選（框會對錯地方），stderr 說沒帶過來的裡面有幾則**沒送出過**（逐則算）。輸入檔換了位置也接不回。
 
-- 接回時畫面固定提示「這些是上次寫的，請看框的位置」；框照存的不動；`element` 只在元素還在、中心仍在框裡、名稱相符時保留，否則清成 null（`core.rebind`）。
+- 接回時畫面固定提示「這些是上次寫的，請看框的位置」；頁內的框照存的不動；`element` 只在元素還在、中心仍在框裡、名稱相符時保留，否則清成 null（`core.rebind`）。
+- **頁面變小時**：草稿只認主檔內容，旁邊的素材變了頁面可能變矮，舊的框會超出頁面（照原樣存回會每次都 400）。接回時用 `core.restore` 調整：框切到頁內，整個在頁外就改成整頁意見（`box: null`），**意見文字與名稱不動**（整頁化的仍帶原本的名稱，看得出使用者原本指什麼；`element` 是 null）。有調整時 stderr 說幾則，該檔加警告 `marks_moved`（畫面的警告行，見第 8 節）。調整只在記憶體，有任何存檔或送出才寫回草稿。
 - **`sent` 記在每一則**。發布後草稿不清空，本次送出的那幾則標 `sent: true`（第 10 節）。使用者改了那一則的字或框就拿掉；`rebind` 清 `element` 不算改。
 - **送出過的預設不再送**：畫面標「已送出過」、框用灰色虛線，不算進本次；可逐則或全部按「再送」（即拿掉 `sent`）。理由：重開時常有一批裡某些檔沒改，預設重送會讓 AI 把同一件事再做一次；要重拿結果的情況少，多按一下就好。
 - 啟動時先接手這次要開的草稿，**之後**才做 30 天清理。
@@ -231,7 +232,7 @@ type ApiError  = {error:ErrorCode; message:string}
 
 **意見、版號、接回**
 
-- `marks`：接手讀到的草稿逐頁過 `core.rebind` 之後的結果（Node 端做，畫面不用呼叫），之後被每次 PUT 整份取代；含送出過的（`sent:true`）。畫面 PUT 時原樣帶著 `sent`，改那一則的字或框、或按「再送」就拿掉。
+- `marks`：接手讀到的草稿過 `core.restore` 之後的結果（Node 端做，畫面不用呼叫），之後被每次 PUT 整份取代；含送出過的（`sent:true`）。畫面 PUT 時原樣帶著 `sent`，改那一則的字或框、或按「再送」就拿掉。
 - `restored`：啟動接手時這個檔的草稿裡就有意見（含送出過的）。整個行程不變，重新整理頁面也一樣；`true` 時顯示第 4 節的提示。某一則送出過沒有，看它的 `sent`，不看 `restored`。
 - `rev`：草稿版號，畫面只原樣帶回。`baseRev` 用最近一次 `doc` 或 PUT 回應的值；不符 → 409 `stale_page`。
 - 驗證（C-32）：`page` 在 1…頁數；`box` 是 null 或頁內的四個有限數、寬高 ≥1；`itemId` 是 null 或該頁元素的 `id`；`label` 1–40 字；`comment` 去頭尾空白後 1–2000 字；`input` 在列舉內；`sent` 沒有或是布林。多的欄位丟掉。一則不對，整份不寫。
@@ -246,7 +247,7 @@ type ApiError  = {error:ErrorCode; message:string}
 
 ## 7. 共用塊 `core`
 
-純函式。不做手勢、版面、存檔、傳輸、拍圖、讀時鐘或亂數，不碰 DOM 全域。`core.d.ts` ≤300 行。欄位意義改變才升 `CORE_VERSION`。
+純函式。不做手勢、版面、存檔、傳輸、拍圖、讀時鐘或亂數，不碰 DOM 全域。`core.d.ts` ≤300 行。欄位意義改變才升 `CORE_VERSION`（只加函式不升）。
 
 `core.d.ts`：
 
@@ -292,6 +293,7 @@ export function markFromItem(page:Page, item:Item|null, x:number, y:number, unit
 export function markFromArea(page:Page, box:Box): Target
 export function boundsOf(points:[number,number][]): Box
 export function rebind(page:Page, marks:Mark[]): Mark[]
+export function restore(pages:Page[], marks:Mark[]): {marks:Mark[]; moved:number}
 export function numberMarks(marks:Mark[]): Numbered[]
 export function planShots(page:Page, marks:Numbered[]): Shot[]
 export function drawShot(ctx:Ctx, tiles:Tile[], shot:Shot, marks:Numbered[]): void
@@ -311,6 +313,7 @@ export function buildFeedback(input:FeedbackInput): Feedback
 - 整頁意見由畫面直接組 `{box:null, itemId:null, label:"整頁"}`。
 - `boundsOf`：至少一個點。
 - `rebind`：`marks` 只給這一頁的。`itemId` 非 null 時，元素還在、元素框中心在 `mark.box` 內、且 `label` 等於 `nameOf(元素)`（或它後接 `等 N 個`）才保留；否則只把 `itemId` 設成 null。
+- `restore`：接回整個檔的草稿。`page` 一定在 1…頁數（頁數只由主檔決定，主檔內容變了草稿就不接回；不在範圍的原樣不動）。逐則：框整個在頁內（符合 C-32）→ 不動；否則取框與頁面的交集（左上 `floor`、右下 `ceil` 後夾在頁內，四個整數），寬或高 <1 → `box: null`。最後過該頁的 `rebind`。`moved` 是 `box` 被改的則數。`sent` 照舊（不算使用者改的）。
 
 **編號與切圖**
 
@@ -319,7 +322,7 @@ export function buildFeedback(input:FeedbackInput): Feedback
 
 **框在截圖上的位置**（`box_px` 與畫紅框用同一段）：`kx = width/w`、`ky = height/h`；`left = min(max(floor(x×kx), 0), width−1)`、`right = max(min(ceil((x+框寬)×kx), width), left+1)`；上下用 `(y−y0)×ky` 與 `height` 同樣做。`box_px = [left, top, right−left, bottom−top]`。
 
-**`drawShot`**：呼叫端先把畫布設成 `shot.width × shot.height`。`tiles` 是該頁的分塊；`marks` 可以是整個檔的，只畫 `n` 在 `shot.ns` 裡的。
+**`drawShot`**：呼叫端先把畫布設成 `shot.width × shot.height`（畫面的長頁分塊畫法例外，見第 8 節）。`tiles` 是該頁的分塊；`marks` 可以是整個檔的，只畫 `n` 在 `shot.ns` 裡的。
 
 1. 與 `[y0, y0+h)` 相交的分塊：`top = round((t.y−y0)×ky)`、`bottom = round((t.y+t.height−y0)×ky)`，`drawImage(t.image, 0, top, shot.width, bottom−top)`。
 2. `u = max(1, shot.width/640)`、圓點半徑 `r = 10u`、線寬 `lw = max(1, round(2.5u))`、紅色 `#d9351f`。
@@ -345,12 +348,33 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 檔型 | 做法 | 元素 |
 |---|---|---|
 | HTML | 寬 1280、2 倍像素；先捲一遍、CSS 動畫跳到結尾、等字型；整份一頁，每 4000 CSS px 拍一塊 | 看得到且有大小的元素 |
-| 文字、Markdown | 原文逐行跳脫後套固定版型，走 HTML 同一條；Markdown 不排版 | 每行一個，帶行號 |
+| 文字、Markdown | 只收 UTF-8（開頭 BOM 去掉，不是就結束碼 1）；原文逐行跳脫後套固定版型，走 HTML 同一條；Markdown 不排版 | 每行一個，帶行號 |
 | 圖片 | 原檔一塊；大小用 Chrome 解碼取得（含 EXIF 轉向） | 無 |
 | PDF | `pdftoppm -png -scale-to 2000 -cropbox`＋`pdftotext -bbox-layout -cropbox` | 文字區塊與行；沒字或圖文長寬比對不上 → 無元素，警告 `no_text_layer` |
 | PPTX | 檢查 zip → `soffice --headless` 轉 PDF（逾時 120 秒）→ 走 PDF | 同 PDF |
 
-警告：`external_blocked`（拍圖時有對外請求被擋）、`clipped_width`（文件寬超過 1280）、`layout_moved`（拍圖前後元素框移動超過 2 CSS px）、`no_text_layer`。
+**轉換器入口**：`lib/render/index.mjs` 出 `EXTENSIONS`（支援的副檔名）與 `render(browser, snap, ext) → {kind, type, warnings, pages}`。`snap` 是 `store.snapshot` 的結果；`type` 是分塊位元組的 MIME（圖片是原檔的，HTML、文字是 `image/png`），`server` 用它回 `/api/page`。`redpen` 不再自己留副檔名對 MIME 的表。
+
+- HTML 主文件用快照的位元組供應（和 `sha256` 一致），旁邊素材在拍圖時從 `snap.realpath` 的資料夾讀。文字檔產生版型頁走同一條，不讀旁邊的檔。
+- 載入、捲完、等好字型後先量文件高度（不拍圖），算出分塊數；單一檔超過 100 塊就在拍任何一塊之前失敗。全部檔合計的上限仍由 `redpen` 檢查。逾時由轉換器自己分段計、到了拋錯：拍第一塊之前（載入、捲一遍、等字型、量高、收元素）30 秒，每一塊拍圖各 30 秒，拍完重量元素位置 30 秒；不設整檔總時限，塊數已有上限。
+- `redpen` 讓轉檔和「收到停止」競速：收到訊號不等轉完，收尾時關 Chrome。
+- `items[].text` 最多留 501 個碼點（`element_text` 的截斷照樣成立；不截的話巢狀元素讓資料量平方成長）。只影響元素資料，不影響圖上的字。
+
+**畫面上的長頁**：一張畫布太高會整片空白（Chrome 158 Linux 實測單邊 65535 px 可、66000 不可；Mac 沒量過），所以不做整頁高的畫布。容器內每個分塊一張畫布，上下相接、不留間距；**每張的寬＝頁寬、高＝該分塊的高**。HTML、文字的每張最多 2560×8000 px，遠低於上限；圖片只有一塊、就是原圖大小，這一點對它不成立，靠單邊超過 65535 px 就拒收擋住（下一段）。畫每一張時先 `translate(0, -t.y)` 再呼叫 `core.drawShot`：`shot` 仍是整頁（`width`＝`w`＝頁寬、`height`＝`h`＝頁高，只用來算座標，不拿來設畫布大小），`tiles` 只給這一塊，所以跨塊的框是連的、圓點位置不變。畫面自己加的框（已送出、拖曳中）與閃爍在同一個平移下畫。縮放只用 CSS，所以平移量不用乘比例。指標座標、捲動定位、小框位置都用容器換算。第一張畫布保留 id `canvas`：只有一塊的頁（含所有圖片）和現在一樣，既有畫面測試不用改。`core` 與截圖不用改。
+
+**太大的圖**：解碼後（含 EXIF 轉向）寬或高超過 65535 px → 結束碼 1，訊息指出哪個檔、它的寬高、上限，以及原因是畫面畫不出來。檢查放在 `render/image.mjs` 解碼那一段，`redpen` 與 `render` 都適用。JPEG、GIF、WebP 的格式本身到不了這個大小，實際只有 PNG。
+
+**畫面上的警告**：目前檔有警告時，畫面上方一行列出全部（以「；」相接），換檔跟著換；沒警告不顯示。只用 `textContent`。不認得的代碼原樣顯示。
+
+| 代碼 | 畫面文字 |
+|---|---|
+| `external_blocked` | 有對外資源被擋下，畫面可能缺東西 |
+| `clipped_width` | 頁面比 1280 寬，超出的部分沒拍到 |
+| `layout_moved` | 拍圖前後版面有移動，點到的元素可能對不準 |
+| `no_text_layer` | 沒有文字層，點不到個別文字 |
+| `marks_moved` | 有些框超出現在的頁面，已調整；放不下的改成整頁意見 |
+
+警告：`marks_moved`（接回的意見超出頁面而調整過，`redpen` 加的，見第 4 節）、`external_blocked`（拍圖時有對外請求被擋）、`clipped_width`（文件寬超過 1280）、`layout_moved`（拍圖前後元素框移動超過 2 CSS px）、`no_text_layer`。
 
 **PPTX 要先驗再收**，分兩件，外部位址都指向只聽本機的假服務：(1) 正式流程拒收（C-23、C-56）：只准超連結是外部關聯；zip 重名條目、加密、單一 rels 超過 1MB → 拒，且不呼叫轉檔器。(2) 轉檔器本身（C-57）：真的 `soffice` 帶正式參數轉代表性假檔，金絲雀 0 次，且要有收得到連線的對照組。通過只代表測過的案例。過不了或做不出對照組，第一版不收 PPTX（請使用者先匯出 PDF）。
 
@@ -487,7 +511,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 瀏覽器端送怪資料、寫到別處 | 逐欄驗證；截圖名只收 `plan` 給的、核對 PNG 尺寸 | C-32、C-33 |
 | 被圈 HTML 連外 | 臨時設定檔＋下列旗標＋攔截；權限、下載、彈窗、對話框一律拒 | C-27 |
 | 被圈 HTML 讀資料夾外的檔 | 假來源供應（下述） | C-28 |
-| 被圈 HTML 卡死拍圖 | 每檔 30 秒逾時、收掉 Chrome | C-26 |
+| 被圈 HTML 卡死拍圖 | 分段各 30 秒逾時、收掉 Chrome | C-26、C-113 |
 | PPTX 轉檔抓外部資源 | **還不能說擋住**；驗過才收 | C-23、C-56、C-57 |
 | 回覆檔（`redpen.json`）是怪資料 | 大小上限、逐欄檢查；讀哪些圖只看命令列參數、輸出檔名自取；錯誤訊息不引用檔案內容。它的 `comment` 會被當成指示，只餵信得過的回覆（驗寄件人是呼叫端的事） | C-85 |
 | `/tmp` 裡被別的帳號讀、預先放連結 | 新資料夾、0700／0600、不沿用既有名稱；寫、刪、發布前核對身分 | C-63、C-68 |
@@ -507,8 +531,11 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 ## 12. 已知限制
 
 - 互動才出現的內容拍不到；JS 計時器驅動的內容不保證。
+- 刻意讓每一塊都拖到快逾時的 HTML，一個檔最多可以拖約 50 分鐘；按 Ctrl-C 停。
 - 程式產生的元素，選擇器在原始碼裡找不到；被蓋住的元素可能被點到。
 - 輸入檔改內容或換位置，草稿接不回。
+- 素材變了而主檔沒變：框可能指到別的東西（接回時要看位置）；超出頁面而調整過的框，一旦存檔就拿不回原座標；畫面只說有調整，不標是哪幾則（含已送出過的）。
+- 圖片只擋單邊 65535 px；總面積的上限沒量，很大的圖仍可能在畫面上整片空白。
 - 草稿清理只看多久沒寫入，不知道有沒有視窗開著：開著超過 30 天都沒存檔的視窗，它已存的意見可能被另一個指令清掉，那個視窗之後也不保證能存、能送。README 要寫。
 - 安裝 skill 時，檢查與改寫之間有人同時改同一份檔，擋不住。
 - 尚未驗證：macOS 上的行為、PDF／PPTX 轉檔、各 AI 工具實際執行與它們的指令沙箱能否開埠與啟動 Chrome。
@@ -565,7 +592,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-22 兩頁 PDF（含一頁旋轉）→ 2 頁，元素框蓋到字的像素或該頁 `no_text_layer`；純圖 PDF → `no_text_layer`、無元素。
 - C-23 PPTX 含超連結以外的外部關聯（連結圖片、連結媒體、OLE 連結、遠端範本各一）→ 1，假 `soffice` 沒被呼叫；只有超連結 → 照轉。
 - C-24 兩張投影片的 PPTX → 2 頁。
-- C-25 合計超過 100 塊 → 1。
+- C-25 合計超過 100 塊 → 1。單一 HTML、文字檔自己就超過時，一塊都不拍就拒絕。
 - C-26 `while(true)` 的 HTML 在逾時內 → 1、Chrome 子行程收掉；`alert()` 不卡住。
 - C-27 惡意 HTML fixture（含 Web Worker、SharedWorker、WebRTC）→ 只聽 127.0.0.1 的 TCP、UDP 金絲雀 0 次、警告 `external_blocked`；對照組（拿掉旗標與攔截）>0 次。兩邊都關掉區域網路限制。（啟動參數的測試只看有沒有帶封網 proxy 與 WebRTC 限制，不代表這一條已驗到。）
 - C-28 同資料夾的 png／css／js 載得到；`../`、`%2e%2e/`、`%2f`、`%5c`、指到外面的連結、點開頭、非白名單副檔名、`file://`，以及用 meta refresh 或 iframe 拿以上任一，都拿不到。
@@ -573,6 +600,11 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-55 拍圖中的頁面 `isSecureContext` 為 false，沒有 `navigator.serviceWorker` 與 `WebTransport`。
 - C-56 PPTX 的 zip 重名條目、加密、超大 rels → 1；轉檔逾時 → 1、子行程收掉。
 - C-57 真的 `soffice` 帶正式參數轉通得過檢查的代表性 fixture（只有超連結；內嵌 SVG 寫外部網址等）→ 金絲雀 0 次；對照組（外部連結 fixture 不經檢查、不帶防護）>0 次。過不了或沒驗到就不收 PPTX（`.pptx` → 1、提示匯出 PDF；C-23、C-24、C-56 撤銷）。
+- C-92 轉檔進行中收到 SIGINT → 不等轉完（遠早於 30 秒逾時）就回 2、不留任何檔、Chrome 收掉。
+- C-93 HTML、文字檔的元素 `text` 最多 501 個碼點；更長的元素，`feedback.json` 的 `element_text` 仍是 500 字＋`…`。
+- C-96 `.txt`／`.md`／`.markdown` 不是合法 UTF-8（含 UTF-16）→ 1、指出哪個檔、訊息說要 UTF-8，不開埠、不留任何檔；帶 BOM 的 UTF-8 照收，BOM 不出現在圖上與 `element_text`。
+- C-98 圖片寬或高超過 65535 px → 1、指出哪個檔與原因，不開埠、不留任何檔；剛好 65535 照收。`render` 一樣拒絕（指出第幾張）。
+- C-113 HTML、文字的逾時分段計：整檔花的時間超過單段上限、但每一段都在上限內 → 照常完成；任一段（含第二塊以後某一塊的拍圖）超過 → 拋「拍圖逾時」、關掉那個分頁。（用假的 `browser` 物件延遲指定的呼叫就能測，不靠機器快慢。）
 
 **服務**
 - C-29 只在 127.0.0.1 上聽。
@@ -592,6 +624,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-41 `core.js` 沒有 `import`、不提 `document`／`window`／`Date`／`Math.random`，Node 可直接載入，`vectors.json` 全過。
 - C-42 `hitTest` 取容許距離內面積最小者、同面積取後者；框到多個 → 名稱為「…等 N 個」。
 - C-52 `rebind`：元素還在、中心在框內、名稱相符 → 保留 `itemId`；否則 null；框與 `sent` 不動。
+- C-91 `restore`：頁內的框原樣；部分超出 → 交集、四個整數、寬高 ≥1；整個在頁外 → `box: null`、`itemId: null`。`comment`、`label`、`input`、`sent` 一字不動；`moved` 等於 `box` 被改的則數；不改傳入的東西。結果都通過 C-32。
 - C-58 兩則同框、圖放得下：兩圓點不重疊且不出圖；1×1 的圖同框兩則：不丟例外、各有 `n`、截圖仍 1×1。
 
 **畫面**
@@ -602,6 +635,9 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-53 接回草稿時有「上次寫的，請看框的位置」提示；送出過的標「已送出過」、灰色虛線，可逐則或全部「再送」；改它的字或框後標記消失，只有 `element` 被清（`rebind`）不消失。
 - C-59 刪一則、點清單跳到該處並閃一下、點文字改字；⌘Z 撤上一則（小框開著時只關框）；整頁意見（按鈕與 Enter 鍵）；點縮圖換頁；換頁或點別處時框裡的字自動成一則。
 - C-72 ← → 依序走過所有檔的所有頁（一檔最後一頁再 → 到下一檔第一頁；頭尾不繞回），PDF、PPTX 另有 ↑↓；小框開著時方向鍵只移游標。檔案清單列出全部檔，有意見的顯示則數，目前檔標示並自動捲進可視範圍。用 23 個單頁檔測。
+- C-94 同一個 HTML、素材改到頁面變矮後再開：意見全部帶回、文字一字不差，`PUT` 回 200，畫面的警告行有調整說明、stderr 有則數，發布後該檔 `warnings` 含 `marks_moved`。只接回、沒存檔就結束，素材還原後再開 → 框在原位、沒有該警告。
+- C-95 頁面圖高超過 65535 px 的頁：畫面最底部看得到內容、能在那裡成一則、框座標是正確的頁面像素；跨兩塊的框是連的；畫面上每張畫布的高等於它那一塊的高；畫面傳給 `drawShot` 的 `shot` 是整頁（`width`＝`w`＝頁寬、`height`＝`h`＝頁高）。
+- C-97 檔有警告 → 看該檔時畫面有一行列出全部警告的中文說明；沒警告的檔沒有這一行；換檔跟著換。
 - C-78 ⌘Enter、Ctrl+Enter 不送出（小框開著與沒開著都是），畫面上沒有這個提示。
 - C-79 按「送出」只出現確認「送出 N 則意見？」：N 是這次會送的則數（含剛由小框成的那一則，不含送出過而沒按「再送」的）；最後一個有意見（含送出過的）的頁之後還有頁時，加一句「第 a～b 張還沒有意見」（張＝跨檔的頁流水號，只剩一張寫「第 a 張」）。鈕是「送出」「再看看」，焦點在「再看看」；Esc 同「再看看」，意見都在。只有確認框的「送出」會送，雙擊或按住 Enter 不會送出。確認開著時其他快捷鍵（方向鍵、數字鍵、⌘Z 等）不作用。
 - C-80 開啟時有接回「已送出過」的意見 → 停在最後一個有意見的頁的下一頁（已是最後一頁就停在它）；沒有送出過的 → 第一頁。
@@ -643,4 +679,4 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - PDF／PPTX：缺工具時印「略過」；CI 設 `REDPEN_REQUIRE_ALL=1`，缺就紅。
 - 測試檔是 `redpen/test/*.test.mjs`，共用塊的一定叫 `core.test.mjs`。CI 先檢查它在、跑完通過數要大於 0。`lib/chrome.mjs` 存在才檢查 Chrome 與沙箱，`lib/render/pdf.mjs` 存在才安裝並檢查 poppler、LibreOffice；工具檢查是獨立步驟，不靠測試自己發現。
 - fixture 全部假內容。
-- 只能在 Mac 上手動試：沙箱開著的 Chrome、`open`、中文輸入法、三種 AI 工具看得到並叫得動 skill。
+- 只能在 Mac 上手動試：很長的頁面在畫面上看得到（畫布上限只在 Linux 量過）、沙箱開著的 Chrome、`open`、中文輸入法、三種 AI 工具看得到並叫得動 skill。

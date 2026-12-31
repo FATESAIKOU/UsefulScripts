@@ -47,12 +47,13 @@ test('C-2 檔案不存在、目錄、不支援的副檔名、重複 → 1、指�
     writeFileSync(file, png);
     const folder = path.join(root, 'dir.png');
     mkdirSync(folder);
-    const html = path.join(root, 'page.html');
-    writeFileSync(html, '<p>x</p>');
+    // HTML 已經支援；不支援的副檔名改用 PDF（#87 之前都不收）
+    const html = path.join(root, 'page.pdf');
+    writeFileSync(html, '%PDF-1.4');
     const cases = [
       [path.join(root, 'missing.png'), 'missing.png'],
       [folder, 'dir.png'],
-      [html, 'page.html'],
+      [html, 'page.pdf'],
       [file, 'a.png', file, '重複'],
     ];
     for (const [target, label, second, reason] of cases) {
