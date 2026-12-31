@@ -148,7 +148,8 @@ async function main() {
     try { if (browser) rmSync(browser.profile, { recursive: true, force: true }); } catch {}
     // 不清的話 --out 會留下 .redpen，下次同一個資料夾會因為非空被拒。已發布的結果 cleanupOutput 不會動。
     try { if (output) cleanupOutput(output); } catch {}
-    process.exit(teardownCode);
+    // 主流程已經結束（exitCode 已設好）就用它；還在收尾時 teardownCode 才是對的。
+    process.exit(process.exitCode ?? teardownCode);
   };
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, signal);
   try {
@@ -221,16 +222,22 @@ async function main() {
       if (finished) return 2;
       if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
       const stateDir = process.env.REDPEN_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'redpen', 'drafts');
-      for (const file of files) {
-        const old = countUnsaved(stateDir, file.snap.realpath, file.snap.sha256);
-        if (old) console.error(`redpen: ${display(file.snap.path)}: ${old} 則未送出意見未帶回`);
-        file.draft = openDraft(stateDir, file.snap.realpath, file.snap.sha256);
-        takeoverDraft(file.draft);
-        file.restored = file.draft.marks.length > 0;
-        file.draft.marks = file.draft.marks.flatMap(mark => {
-          const page = file.pages[mark.page - 1];
-          return page ? rebind(page, [mark]) : [mark];
-        });
+      // 放草稿的地方一開始就不能用：講清楚是哪個資料夾，不只印系統錯誤。
+      try {
+        for (const file of files) {
+          const old = countUnsaved(stateDir, file.snap.realpath, file.snap.sha256);
+          if (old) console.error(`redpen: ${display(file.snap.path)}: ${old} 則未送出意見未帶回`);
+          file.draft = openDraft(stateDir, file.snap.realpath, file.snap.sha256);
+          takeoverDraft(file.draft);
+          file.restored = file.draft.marks.length > 0;
+          file.draft.marks = file.draft.marks.flatMap(mark => {
+            const page = file.pages[mark.page - 1];
+            return page ? rebind(page, [mark]) : [mark];
+          });
+        }
+      } catch (error) {
+        if (!/^E[A-Z]+$/.test(error.code ?? '')) throw error;
+        throw new Error(`放草稿的地方不能寫：${escapeControls(stateDir)}（${error.code}）`);
       }
       cleanDrafts(stateDir, files.map(file => file.draft.dir));
       const result = createResult(files, output, {
@@ -258,7 +265,7 @@ async function main() {
         },
         onDisconnect: () => stop(2),
       };
-      server = await createServer(callbacks, { graceMs: Number(process.env.REDPEN_CLOSE_GRACE_MS || 30000) });
+      server = await createServer(callbacks, { graceMs: Number(process.env.REDPEN_CLOSE_GRACE_MS || 30000), draftDir: stateDir });
       console.error(`redpen: ${server.url}`);
       if (!options.noOpen) {
         const opener = process.platform === 'darwin'
@@ -295,8 +302,12 @@ async function main() {
     if (server) await server.close();
     if (browser) await browser.close();
     if (output) cleanupOutput(output);
-    for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.off(name, signal);
   }
 }
+// 讀端先關掉時寫入會發出 EPIPE：不接的話會以碼 1 結束，取消與送出的結束碼都會錯。
 process.stdout.on('error', () => {});
+process.stderr.on('error', () => {});
 process.exitCode = await main();
+// 寫完就直接結束，不讓事件迴圈慢慢排空：排空時收到的訊號進不了處理函式，第二次 Ctrl-C 會以訊號結束（碼不是 2）。
+await Promise.all([process.stdout, process.stderr].map(stream => new Promise(resolve => stream.write('', resolve))));
+process.exit();
