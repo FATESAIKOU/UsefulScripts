@@ -20,11 +20,14 @@ function makePdf(pages, { encrypt = false, cropbox = false, badXref = false, fon
   const fontId = add(`<< /Type /Font /Subtype /Type1 /BaseFont /${font} >>`);
   const kids = [];
   for (const page of pages) {
-    const content = page.text ? `BT /F1 24 Tf ${page.text.x} ${page.text.y} Td (${page.text.str}) Tj ET` : '';
+    const texts = page.text ? [].concat(page.text) : [];
+    const content = texts.map(t => `BT /F1 24 Tf ${t.x} ${t.y} Td (${t.str}) Tj ET`).join('\n');
     const contentId = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    const [ox, oy] = page.origin ?? [0, 0];
+    const media = `[${ox} ${oy} ${ox + page.w} ${oy + page.h}]`;
     const crop = cropbox && page.crop ? ` /CropBox [${page.crop.join(' ')}]` : '';
     const rotate = page.rotate ? ` /Rotate ${page.rotate}` : '';
-    const pageId = add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.w} ${page.h}]${crop}${rotate} /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+    const pageId = add(`<< /Type /Page /Parent 2 0 R /MediaBox ${media}${crop}${rotate} /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`);
     kids.push(`${pageId} 0 R`);
   }
   objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';
@@ -100,6 +103,23 @@ function measure(cmd, args, { timeout = TOOL_MS } = {}) {
 const pngSize = file => { const b = readFileSync(file); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; };
 const pagesIn = html => [...html.matchAll(/<page width="([\d.]+)" height="([\d.]+)"/g)].map(m => ({ w: Number(m[1]), h: Number(m[2]) }));
 const wordsIn = html => [...html.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)<\/word>/g)].map(m => ({ x0: +m[1], y0: +m[2], x1: +m[3], y1: +m[4], text: m[5] }));
+// PGM（poppler 的 -gray 輸出）：P5 寬 高 maxval 後接位元組；墨 = 灰階 < 200。
+function readPgm(file) {
+  const b = readFileSync(file);
+  const head = b.subarray(0, 64).toString('latin1').match(/^P5\s+(\d+)\s+(\d+)\s+(\d+)\s/);
+  if (!head) return null;
+  return { w: +head[1], h: +head[2], px: b.subarray(head[0].length) };
+}
+function inkIn(pgm, x0, y0, x1, y1) {
+  let n = 0;
+  for (let y = Math.max(0, y0); y < Math.min(pgm.h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(pgm.w, x1); x++) if (pgm.px[y * pgm.w + x] < 200) n++;
+  return n;
+}
+function inkOuter(pgm) {
+  let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
+  for (let y = 0; y < pgm.h; y++) for (let x = 0; x < pgm.w; x++) if (pgm.px[y * pgm.w + x] < 200) { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+  return maxX < 0 ? null : { x0: minX, y0: minY, x1: maxX + 1, y1: maxY + 1 };
+}
 const pngIn = (dir, prefix) => readdirSync(dir).filter(n => n.startsWith(prefix) && n.endsWith('.png')).sort();
 
 // —— 自我檢查：不需要 poppler，本機也會跑 ——
@@ -197,23 +217,59 @@ test('#87 探針 4 10、100、101 頁時 PNG 檔名的補零', { timeout: 300000
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#87 探針 5 90°、270° 頁的 bbox 座標系與 PNG 寬高比', { timeout: 120000 }, t => {
+test('#87 探針 5 Rotate 0/90/180/270 × 原點／CropBox 組合（16 組）：文字框有沒有蓋到墨', { timeout: 600000 }, t => {
   if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
   const dir = dirOf();
+  const W = 300;
+  const H = 200;
+  const variants = {
+    一般: { origin: [0, 0], crop: null },
+    原點非0: { origin: [20, 30], crop: null },
+    CropBox不從原點: { origin: [0, 0], crop: [40, 40, 240, 160] },
+    兩者都有: { origin: [20, 30], crop: [60, 70, 260, 190] },
+  };
+  const bad = [];
   try {
-    for (const rotate of [90, 270]) {
-      const file = write(dir, `rot${rotate}.pdf`, makePdf([{ w: 300, h: 200, rotate, text: { x: 20, y: 150, str: 'Rot' } }]));
-      const html = run('pdftotext', ['-bbox-layout', file, '-']).stdout;
-      const page = pagesIn(html)[0];
-      const words = wordsIn(html);
-      const prefix = `r${rotate}`;
-      run('pdftoppm', ['-r', '72', '-png', file, path.join(dir, prefix)]);
-      const png = pngIn(dir, prefix)[0];
-      const size = png ? pngSize(path.join(dir, png)) : null;
-      const inside = words.every(w => w.x0 >= 0 && w.y0 >= 0 && w.x1 <= page.w && w.y1 <= page.h);
-      diag(t, `5 rotate ${rotate}`, { page, png: size, words, inside, sameShape: size ? Math.round(size.w) === Math.round(page.w) && Math.round(size.h) === Math.round(page.h) : null });
+    for (const rotate of [0, 90, 180, 270]) {
+      for (const [name, v] of Object.entries(variants)) {
+        const [ox, oy] = v.origin;
+        // 四個角各一個不同的短字（頁用非正方形 300×200）
+        const texts = [
+          { x: ox + 10, y: oy + H - 30, str: 'TL' },
+          { x: ox + W - 40, y: oy + H - 30, str: 'TR' },
+          { x: ox + 10, y: oy + 10, str: 'BL' },
+          { x: ox + W - 40, y: oy + 10, str: 'BR' },
+        ];
+        const page = { w: W, h: H, origin: v.origin, text: texts, crop: v.crop ?? undefined };
+        const combo = `r${rotate}-${name}`;
+        const file = write(dir, `${combo}.pdf`, makePdf([{ ...page, rotate }], { cropbox: v.crop !== null }));
+        const html = run('pdftotext', ['-bbox-layout', '-cropbox', file, '-']).stdout;
+        const page2 = pagesIn(html)[0];
+        const words = wordsIn(html);
+        run('pdftoppm', ['-cropbox', '-gray', '-r', '72', file, path.join(dir, combo)]);
+        const pgmName = readdirSync(dir).find(n => n.startsWith(`${combo}`) && n.endsWith('.pgm'));
+        const pgm = pgmName ? readPgm(path.join(dir, pgmName)) : null;
+        if (!pgm || !page2) { diag(t, `5 ${combo}`, { error: 'no pgm or page', pgm: !!pgm, page: page2 ?? null }); bad.push(combo); continue; }
+        // 顯示寬高：<page> 寬高比與 PGM 差 ≤1% 就照用，否則對調
+        const ratioPgm = pgm.w / pgm.h;
+        const asIs = Math.abs(page2.w / page2.h - ratioPgm) / ratioPgm <= 0.01;
+        const dispW = asIs ? page2.w : page2.h;
+        const dispH = asIs ? page2.h : page2.w;
+        const scale = pgm.w / dispW;
+        const boxes = words.map(w => {
+          const x0 = Math.floor(w.x0 * scale), x1 = Math.ceil(w.x1 * scale), y0 = Math.floor(w.y0 * scale), y1 = Math.ceil(w.y1 * scale);
+          return { text: w.text, inkPixels: inkIn(pgm, x0, y0, x1, y1) };
+        });
+        const uncovered = boxes.filter(b => b.inkPixels === 0).map(b => b.text);
+        if (uncovered.length) bad.push(`${combo}(${uncovered.join(',')})`);
+        diag(t, `5 ${combo}`, {
+          page: page2, pgm: { w: pgm.w, h: pgm.h }, dispShape: asIs ? 'asIs' : 'swapped', disp: { w: dispW, h: dispH },
+          found: words.length, expectedFound: 4, clippedNote: words.length < 4 ? `被 CropBox 切掉 ${4 - words.length} 個（另記）` : '',
+          boxes, inkOuter: inkOuter(pgm), uncovered,
+        });
+      }
     }
-    diag(t, '5 符不符設計假設（旋轉後 bbox 與 PNG 寬高一致）', '見上面 sameShape');
+    diag(t, '5 摘要：任一字框沒蓋到墨的組合', bad.length ? bad : '無');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -281,8 +337,8 @@ test('#87 探針 9 bbox 寫到指定檔名', { timeout: 120000 }, t => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#87 探針 10 缺字型時的 bbox 與版面', { timeout: 120000 }, t => {
-  if (!ready(t, ['pdftotext'])) return;
+test('#87 探針 10 缺字型時的 bbox 與版面（含字框內有沒有墨）', { timeout: 120000 }, t => {
+  if (!ready(t, ['pdftotext', 'pdftoppm'])) return;
   const dir = dirOf();
   try {
     const word = 'WWWWWW';
@@ -291,11 +347,21 @@ test('#87 探針 10 缺字型時的 bbox 與版面', { timeout: 120000 }, t => {
       缺字型: makePdf([{ w: 400, h: 200, text: { x: 20, y: 100, str: word } }], { font: 'ZZFakeSansNotInstalled' }),
     };
     for (const [name, data] of Object.entries(cases)) {
-      const r = run('pdftotext', ['-bbox-layout', write(dir, `${name}.pdf`, data), '-']);
+      const file = write(dir, `${name}.pdf`, data);
+      const r = run('pdftotext', ['-bbox-layout', file, '-']);
       const w = wordsIn(r.stdout).find(x => x.text === word);
-      diag(t, `10 ${name}`, { code: r.code, bbox: w ? { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 } : null, ratio: w ? +((w.x1 - w.x0) / (w.y1 - w.y0)).toFixed(3) : null });
+      run('pdftoppm', ['-cropbox', '-gray', '-r', '72', file, path.join(dir, `${name}-g`)]);
+      const pgmName = readdirSync(dir).find(n => n.startsWith(`${name}-g`) && n.endsWith('.pgm'));
+      const pgm = pgmName ? readPgm(path.join(dir, pgmName)) : null;
+      const inkInBox = w && pgm ? inkIn(pgm, Math.floor(w.x0), Math.floor(w.y0), Math.ceil(w.x1), Math.ceil(w.y1)) : null;
+      diag(t, `10 ${name}`, {
+        code: r.code,
+        bbox: w ? { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 } : null,
+        ratio: w ? +((w.x1 - w.x0) / (w.y1 - w.y0)).toFixed(3) : null,
+        inkInBox, inkOuter: pgm ? inkOuter(pgm) : null,
+      });
     }
-    diag(t, '10 符不符設計假設（不會讓比例檢查誤判）', '看上面兩個 ratio：兩者都要有值且為正');
+    diag(t, '10 符不符設計假設（不會讓比例檢查誤判）', '看上面兩個 ratio 與 inkInBox：框內要有墨（>0）');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
