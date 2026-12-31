@@ -36,6 +36,7 @@ redpen/
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
   ui/             index.html、app.js、style.css
+  package.json    只有 `"type": "module"`
   test/  README.md  AI-USAGE.md  DESIGN.md
 ```
 
@@ -251,7 +252,7 @@ export function buildFeedback(input:FeedbackInput): Feedback
 3. 先畫全部紅框（整頁意見沒有）：在 `box_px` 內側用四個 `fillRect`，厚 `min(lw, 框寬, 框高)`。
 4. 再依 `n` 由小到大畫圓點。起點：有框 → 左上角往左、往上各 `0.6r`；整頁 → `(r, height−r−4u)`。起點兩軸各自收進圖內：`size < 2r ? size/2 : min(max(v, r), size−r)`。
 5. 與已畫的圓點中心距 < `2r` 就換位：右移 `2r`；超過 `width−r` 就回到 `x = r` 並下移 `2r`；超過 `height−r` 就回到 `y = r`。最多試 `(floor(width/2r)+1) × (floor(height/2r)+1)` 次，還撞就用起點。寬或高小於 `2r` 時不換位。（一邊 ≥ `6r`、另一邊 ≥ `2r` 時，兩顆一定不重疊。）
-6. 每顆：`beginPath`、`arc(cx, cy, r, 0, 2π)`、`fill`；改白色，`font = "700 {12u}px sans-serif"`、`center`、`middle`，`fillText(String(n), cx, cy)`。
+6. 每顆：`fillStyle` 設回 `#d9351f`（上一顆寫字時改成了白色），`beginPath`、`arc(cx, cy, r, 0, 2π)`、`fill`；改白色，`font = "700 {12u}px sans-serif"`、`center`、`middle`，`fillText(String(n), cx, cy)`。
 
 **`buildFeedback`**
 
