@@ -1,0 +1,476 @@
+# redpen 設計：在瀏覽器圈選成果物，把意見交回給 AI
+
+狀態：設計，尚未實作。本檔是行為與介面的依據；改介面先改本檔。
+
+`redpen <檔案…>` 開瀏覽器，使用者點元素或拖框、寫意見、按「送出」；指令印出 JSON，並存下畫好紅框的截圖。圈選的共用邏輯之後給手機 App 用。
+
+## 1. 主要決定
+
+| 事 | 決定 | 理由與代價 |
+|---|---|---|
+| HTML | 用無頭 Chrome 拍成圖再圈，不開活網頁 | 各檔型同一套畫面；不在不可信頁面上疊圈選層。代價：要點開的選單、分頁、hover 拍不到；頁內捲動區只拍到看得到的部分；寬固定 1280 CSS px |
+| 長 HTML | 算一頁，拍圖在內部分塊 | 框座標就是原頁座標 |
+| 改前改後對照、語音輸入 | 第一版不做 | 再跑一次指令看新版；打字或用系統聽寫 |
+| 語言 | Node ≥22、ES module＋JSDoc、零 npm 套件、不用建置 | 共用塊要是 JS；CDP 走 `--remote-debugging-pipe` |
+| 輸出 | 預設在 `/tmp` 開新資料夾，可用 `--out` 指定 | 見第 4 節 |
+| 草稿 | 放在家目錄下的狀態資料夾，不放 `/tmp` | `/tmp` 會被系統清掉 |
+| 上限 | 全部檔合計 100 塊（PDF 一頁、圖一張、長網頁每 4000 CSS px 各算一塊） | 超過就分幾次開 |
+| 沒意見 | 按「不送了」，不另做「沒問題」按鈕 | 呼叫端分不出滿意還是沒看，要問使用者 |
+| 分頁關掉 | 30 秒沒接回來視同「不送了」 | |
+| 同一個檔開兩次 | 後開的接手，不用鎖檔 | 見第 10 節 |
+
+**不支援（第一版）**：DOCX／XLSX（沒有需求）、SVG（可帶程式，請包進 HTML）、HEIC（Chrome 解不了）、舊 `.ppt`、拖拉或貼上開檔、整批重設、程式碼上色。
+
+**需要的外部工具**：Google Chrome（一定要）；`pdftoppm`＋`pdftotext`（PDF、PPTX）；`soffice`（PPTX）。缺了就結束碼 1 並說明怎麼裝；只開圖片不需要後兩者。路徑可用環境變數指定。
+
+## 2. 模組與依賴
+
+```
+redpen/
+  redpen.mjs      進入點：參數、子指令、訊號、結束碼、發布點
+  core/           共用塊（core.js、core.d.ts、vectors.json；不 import 任何東西）
+  lib/store.mjs   資料夾、權限、快照、草稿版號、清理、原子寫入
+  lib/chrome.mjs  找 Chrome、pipe CDP、隔離旗標
+  lib/render/     檔型判斷；html（含文字檔）、image、pdf、pptx
+  lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
+  lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
+  lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
+  ui/             index.html、app.js、style.css
+  test/  README.md  AI-USAGE.md  DESIGN.md
+```
+
+| 模組 | 負責 | 不做 |
+|---|---|---|
+| `redpen.mjs` | 流程順序、結束碼、訊號、改名 `feedback.json`、唯一寫 stdout 的地方 | 解析檔案、HTTP |
+| `render` | 輸入快照 → `{kind, warnings, pages:[{width, height, tiles:[{png, y, height}], items}]}`，頁面圖放記憶體 | 知道 UI、草稿、JSON |
+| `server` | 傳輸與驗身分；把請求交給傳進來的回呼 | 存檔、組 JSON、拍圖 |
+| `store` | 本機資料（草稿、輸出、工作資料夾） | 知道 HTTP、碰 skill 位置 |
+| `result` | 驗證、送出計畫、組最後結果（用 `core`） | 畫圖 |
+| `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
+| `ui` | 畫面、互動、存檔狀態、用 `core` 畫截圖 | 決定存哪、組 JSON、顯示任何原始 HTML |
+
+依賴（無環）：`redpen → {render, server, store, result, skill}`；`render → chrome`；`result → {core, store}`；`ui → core`（經 `server` 供應）。`server` 不 import `render`、`store`、`result`。`core`、`skill` 只用自己與 Node 內建。
+
+| SOLID | 結果 |
+|---|---|
+| S、I | 符合：上表各一件事；`server` 只收用到的回呼 |
+| O | 符合：加檔型＝`render` 加一個轉換器；JSON 只加欄位 |
+| L | 符合：各轉換器回同一個形狀；`element`／`line` 的差別只在 `core.buildFeedback` |
+| D | 部分不符：`render` 直接用 `chrome` 與外部工具，不抽介面（只有一種實作，測試換執行檔就夠） |
+
+## 3. 指令
+
+```
+redpen [--no-open] [--out <資料夾>] [--] <檔案> [<檔案> …]
+redpen skill install | remove | status
+redpen --help | --version
+```
+
+副檔名（不分大小寫）：`.html .htm`／`.pdf`／`.pptx`／`.png .jpg .jpeg .webp .gif`（GIF 取第一格）／`.txt .md .markdown`。第一個參數是 `skill` 時是子指令。
+
+| 結束碼 | 何時 | stdout |
+|---|---|---|
+| 0 | 送出並發布，JSON 寫完 | 一個 JSON＋換行，沒有別的 |
+| 2 | **發布前**按「不送了」、Ctrl-C、SIGTERM、SIGHUP、分頁關掉 30 秒沒回來 | 空 |
+| 1 | 用法錯、檔案打不開／不支援／重複、`--out` 不能用、缺工具、轉檔或拍圖失敗、超過上限 | 空 |
+| 1 | 已發布但 stdout 寫不完；`feedback.json` 是完整的 | 可能不完整 |
+
+- 順序：檢查參數與檔案 → 佔好輸出資料夾 → 轉好**所有**檔 → 接手草稿 → 開瀏覽器。任一步失敗整批結束。
+- stderr 第一行固定是 `redpen: dir <輸出資料夾真實路徑>`（用法錯、`--help` 沒有這行）；之後是網址、警告、錯誤。檔名裡的控制字元要跳脫。
+- 瀏覽器：macOS `open -a "Google Chrome"`，Linux 找 `google-chrome`。`--no-open` 或開啟失敗就印網址、繼續等。
+- 沒有人打開過網址時一直等。開過又全部斷線：30 秒內任一條接回就繼續。有沒存完的意見或小框裡有字時，離開頁面前瀏覽器先問。頁面在 `pagehide` 主動中斷存活連線、`pageshow` 重連（只導到別頁時不這樣做就偵測不到）。
+- 兩個指令同時跑各用隨機埠。
+- **輸入快照**：啟動時每個檔讀一次，雜湊、轉檔、拍圖都用那一份。送出時重讀原檔，不同或不見就 `changed: true`。HTML 旁邊的素材只在拍圖時讀，之後的變動不追蹤。
+- **一次開很多張圖**：順序同參數（檔名請補零，如 `slide-01.png`）。整批只啟動一次無頭瀏覽器，圖片不重拍。
+
+## 4. 輸出資料夾、工作資料夾、草稿
+
+三個地方。redpen 建的資料夾 0700、寫的檔 0600（不論 umask）；`--out` 指到使用者原有的空資料夾時，它的權限不動（可能是 0755：別的帳號看得到檔名，看不到內容）。
+
+| | 位置 | 內容 | 誰刪 |
+|---|---|---|---|
+| 輸出 | 預設 `/tmp/redpen-XXXXXX`；或 `--out` | 紅框截圖、`feedback.json` | 預設位置：作業系統（重開機或定期清理，時間不保證）；`--out`：使用者。redpen 不刪已發布的結果 |
+| 工作 | 系統暫存下另開一個 | 要給外部工具讀的輸入快照、Chrome 臨時設定檔 | 指令結束時；`kill -9` 後留給系統清 |
+| 草稿 | `${XDG_STATE_HOME:-~/.local/state}/redpen/drafts/`（`REDPEN_STATE_DIR` 可覆寫） | 意見（含已送出的） | 超過 30 天沒動，下次啟動時刪 |
+
+**預設輸出資料夾**：先解開 `/tmp` 的真實路徑（macOS 上 `/tmp` 是指到 `/private/tmp` 的連結），在底下用 `mkdtemp` 新開。名字隨機、每次都新、撞到既有的名稱（含連結）不會沿用。別的帳號看得到資料夾名稱，看不到內容。
+
+**`--out <資料夾>`**（相對路徑以目前位置解析）
+
+| 情況 | 行為 |
+|---|---|
+| 不存在、上一層存在 | 建 0700 |
+| 是空資料夾、自己擁有、群組與其他人不可寫 | 直接用，不改它的權限 |
+| 非空、是檔案、本身是連結、上一層不存在、不能寫、別人的、群組或其他人可寫 | 結束碼 1，什麼都不動 |
+
+- 要求空資料夾，是因為「裡面有 `feedback.json`」代表本次已送出，不能和舊結果混在一起。
+- 開始時以獨占方式建 `.redpen` 佔住資料夾，兩個指令給同一個路徑只有一個成功。
+- **沒發布就結束**：刪掉 redpen 寫的檔；資料夾是它建的也刪掉。刪之前同樣核對身分（下一條）：**資料夾被換掉了，就在那個路徑什麼都不刪**。`kill -9` 會留下，下次同一個 `--out` 會因非空被拒，手動刪。
+- 往裡面寫或刪任何檔之前、以及發布前，確認它仍是佔住時的那一個（是資料夾、不是連結、dev／ino 相同）。不是就不寫不刪，當寫入失敗。
+
+**`/tmp` 被清掉時**
+
+| 時間點 | 結果 |
+|---|---|
+| 圈到一半 | 畫面照常（頁面圖在記憶體）、意見照常存進草稿；送出失敗並說明輸出資料夾不見了。結束後重跑，草稿接得回 |
+| 送出後、AI 還沒讀 | 截圖和 `feedback.json` 沒了；stdout 印過的 JSON 還在呼叫端。要重拿：同樣的檔再跑一次，上次的意見會帶回來（標「已送出過」），按「全部再送」再送出 |
+
+**草稿**：以「檔案真實路徑＋內容雜湊」為單位，不認批次：同一個檔、同樣內容就接回，換一組檔案一起開也一樣。內容改過不套用舊圈選（框會對錯地方），stderr 說沒帶過來的裡面有幾則**沒送出過**（逐則算）。輸入檔換了位置也接不回。
+
+- 接回時畫面固定提示「這些是上次寫的，請看框的位置」；框照存的不動；`element` 只在元素還在、中心仍在框裡、名稱相符時保留，否則清成 null（`core.rebind`）。
+- **`sent` 記在每一則**。發布後草稿不清空，本次送出的那幾則標 `sent: true`（第 10 節）。使用者改了那一則的字或框就拿掉；`rebind` 清 `element` 不算改。
+- **送出過的預設不再送**：畫面標「已送出過」、框用灰色虛線，不算進本次；可逐則或全部按「再送」（即拿掉 `sent`）。理由：重開時常有一批裡某些檔沒改，預設重送會讓 AI 把同一件事再做一次；要重拿結果的情況少，多按一下就好。
+- 啟動時先接手這次要開的草稿，**之後**才做 30 天清理。
+
+## 5. 安裝 AI 工具的 skill
+
+`redpen skill install` 把使用說明裝成 skill。只在明確執行這個子指令時寫到家目錄；沒有安裝腳本，其他指令不碰這些位置。
+
+| 裝到 | 讀它的工具 | 依據 |
+|---|---|---|
+| `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/redpen/SKILL.md` | Claude Code | [skills](https://code.claude.com/docs/en/skills)：個人 skill 在 `~/.claude/skills/<name>/SKILL.md`。`CLAUDE_CONFIG_DIR` [改的是設定資料夾](https://code.claude.com/docs/en/env-vars)；skills 跟著搬是推論 |
+| `~/.agents/skills/redpen/SKILL.md` | Codex、Antigravity（`agy`） | [Codex](https://learn.chatgpt.com/docs/build-skills)：使用者層是 `$HOME/.agents/skills`。[Antigravity](https://antigravity.google/docs/customization-discovery/)：全域位置含 `~/.agents/skills/`（App 與 CLI） |
+
+- 兩個位置一起裝，沒有選工具的旗標。安裝後用各工具的 skill 清單確認看得到；看不到就重開該工具。
+- Antigravity 中 `~/.gemini/config/skills/` 等位置優先序較高，那裡有同名 skill 會蓋過這一份。`agy` CLI 實際有沒有讀 `~/.agents/skills` 要實測；沒有的話再加一個位置。
+- **內容**：唯一來源是 `redpen/AI-USAGE.md`（frontmatter 有 `name`、`description`，內文只有一處 `{{REDPEN}}`）。安裝時代入 `node '<目前 redpen.mjs 的絕對路徑>'`（單引號跳脫），所以不必在 PATH。路徑含反引號或換行就拒絕、什麼都不寫（會弄壞 Markdown 裡的指令）。代入時路徑裡的 `$` 不可被當成取代語法。搬了 repo 要重裝。
+- **版本與歸屬**：檔尾加一行 `<!-- redpen-skill v=<版本> sha256=<這行之前內容的雜湊> -->`。
+
+| 既有狀態 | 判斷 | `install` | `remove` |
+|---|---|---|---|
+| 沒有檔（資料夾不存在或是空的） | 未安裝 | 寫入 | 沒事做 |
+| 標記雜湊相符、內容等於這次會產生的 | 最新 | 不動 | 刪 |
+| 標記雜湊相符、內容不同 | 舊版 | 更新 | 刪 |
+| 有標記但雜湊不符 | 被改過 | 不動、結束碼 1 | 不動、1 |
+| 沒有標記；`redpen/` 有別的東西而沒有 `SKILL.md`；`redpen/` 或 `SKILL.md` 是連結 | 別人的 | 不動、1 | 不動、1 |
+
+- 沒有 `--force`；要換掉就自己先移走。
+- 一個位置被跳過或寫入失敗不影響另一個，逐位置報結果。寫入用暫存檔＋改名；原本沒有檔時用 `link()`，不蓋掉剛出現的檔。`remove` 後 `redpen/` 空了才刪。上一層的 `skills/` 是連結時照常跟隨。
+- `status` 只讀，逐位置印路徑、狀態、已裝版本與目前版本。
+- 移除工具的順序：先 `redpen skill remove`，再刪 repo。
+- skill 檔依一般 umask，不套第 4 節的 0600。
+
+## 6. 本機服務 API
+
+只聽 `127.0.0.1:<系統給的埠>`。網址帶一次性的碼 `#c=…`，頁面換成 token（放 `sessionStorage`）後碼作廢。`/api/*` 除 `/api/session` 外都要 `X-Redpen-Token`；`/api/session` 同樣檢查 `Host` 與 `Origin`。
+
+| 方法 路徑 | 進 | 出 |
+|---|---|---|
+| `GET /`、`/app.js`、`/style.css`、`/core.js` | — | 固定靜態檔 |
+| `POST /api/session` | `{code}` | `{token}`；第二次 403 |
+| `GET /api/doc` | — | 各檔名稱、kind、警告、頁面大小／分塊／元素、`rev`、已存意見、`restored: bool` |
+| `GET /api/page/<f>/<p>/<t>` | — | 該塊 PNG 或原圖 |
+| `GET /api/alive` | — | 不結束的串流 |
+| `PUT /api/draft/<f>` | `{baseRev, marks:[Mark]}`（整份取代） | `{rev}`；409 `stale_page`／`taken_over`／`published` |
+| `POST /api/plan` | `{revs:[…]}` | `{planId, files:[{marks, shots:[{name, page, y0, h, scale, width, height, ns}]}]}`，`marks` 只含沒送出過的；409 |
+| `PUT /api/shot/<planId>/<name>` | PNG（≤20MB） | 204；舊 planId、已發布 409 |
+| `POST /api/submit` | `{planId}` | 204（發布後同一 planId 再送也是 204）；409 `stale_plan`／`missing_shot`／`taken_over`／`published` |
+| `POST /api/cancel` | `{}` | 204；409 `published` |
+
+`Mark = {page, box:[x,y,w,h]|null, itemId:string|null, label, comment, input:"typed"|"phrase", sent?:boolean}`，座標是那一頁圖的像素（整頁，不是分塊的）；`box: null` 是整頁。瀏覽器只送 mark 和像素，**JSON 由 Node 組**。
+
+## 7. 共用塊 `core`
+
+純函式。不做手勢、版面、存檔、傳輸、拍圖、讀時鐘或亂數，不碰 DOM 全域。`core.d.ts` ≤300 行。欄位意義改變才升 `CORE_VERSION`。
+
+```ts
+type Box  = {x:number; y:number; w:number; h:number}
+type Item = {id:string; box:Box; parent:string|null; text:string|null; line:number|null}
+type Page = {width:number; height:number; items:Item[]}
+type Tile = {image:CanvasImageSource; y:number; height:number}
+CORE_VERSION: 1
+PHRASES: readonly string[]                     // 六個短語
+hitTest(page, x, y, tol=0): Item|null          // 容許距離內面積最小者；同面積取清單較後者
+parentOf(page, item): Item|null                // 「選大一塊」
+nameOf(item|null): string                      // 「前 12 字…」／第 N 行／這一塊／這個位置
+markFromItem(page, item|null, x, y, unit=1)    // unit＝一個螢幕 px 等於幾個圖 px
+markFromArea(page, box)
+boundsOf(points): Box
+rebind(page, marks): Mark[]                    // 只可能把 itemId 清成 null
+planShots(page, marks): Shot[]
+drawShot(ctx, tiles, shot, marks): void
+buildFeedback({dir, files}): Feedback
+```
+
+HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.escape(id)`，否則 `body > …:nth-of-type()` 路徑。只列最上層文件的元素；iframe、shadow DOM 整個算一個。PDF 用 `b<序>`，文字檔用 `L<行號>`。
+
+## 8. 各檔型
+
+| 檔型 | 做法 | 元素 |
+|---|---|---|
+| HTML | 寬 1280、2 倍像素；先捲一遍、CSS 動畫跳到結尾、等字型；整份一頁，每 4000 CSS px 拍一塊 | 看得到且有大小的元素 |
+| 文字、Markdown | 原文逐行跳脫後套固定版型，走 HTML 同一條；Markdown 不排版 | 每行一個，帶行號 |
+| 圖片 | 原檔一塊；大小用 Chrome 解碼取得（含 EXIF 轉向） | 無 |
+| PDF | `pdftoppm -png -scale-to 2000 -cropbox`＋`pdftotext -bbox-layout -cropbox` | 文字區塊與行；沒字或圖文長寬比對不上 → 無元素，警告 `no_text_layer` |
+| PPTX | 檢查 zip → `soffice --headless` 轉 PDF（逾時 120 秒）→ 走 PDF | 同 PDF |
+
+警告：`external_blocked`（拍圖時有對外請求被擋）、`clipped_width`（文件寬超過 1280）、`layout_moved`（拍圖前後元素框移動超過 2 CSS px）、`no_text_layer`。
+
+**PPTX 要先驗再收**，分兩件，外部位址都指向只聽本機的假服務：(1) 正式流程拒收（C-23、C-56）：只准超連結是外部關聯；zip 重名條目、加密、單一 rels 超過 1MB → 拒，且不呼叫轉檔器。(2) 轉檔器本身（C-57）：真的 `soffice` 帶正式參數轉代表性假檔，金絲雀 0 次，且要有收得到連線的對照組。通過只代表測過的案例。過不了或做不出對照組，第一版不收 PPTX（請使用者先匯出 PDF）。
+
+## 9. JSON（schema 1）
+
+| 欄位 | 型別 | 意義 | null 與不變式 |
+|---|---|---|---|
+| `schema` | int | 1 | |
+| `dir` | string | 輸出資料夾真實路徑 | |
+| `files[]` | array | 順序同參數 | ≥1；沒意見的檔也列 |
+| `.path` | string | 參數補成絕對路徑（不解連結） | |
+| `.sha256` | string | 拍圖用的快照 | 64 個小寫十六進位 |
+| `.changed` | bool | 送出時原檔和快照不同或不見 | |
+| `.kind` | enum | `html pdf pptx image text` | |
+| `.pages` | int | `html`、`text`、`image` 是 1 | ≥1 |
+| `.warnings` | string[] | 第 8 節的代碼 | 可空；不含檔案內容 |
+| `.screenshots[]` | array | | 沒意見的檔是 `[]` |
+| `..file` | string | 相對 `dir` 的檔名 `f01-p001-01.png` | 檔案存在 |
+| `..page` | int | 1 起 | ≤ `pages` |
+| `..width`、`..height` | int | 截圖 px | 與 PNG 一致，長邊 ≤1600 |
+| `..region` | [x,y,w,h] int | 涵蓋原頁哪一塊，頁面圖像素（HTML、文字＝2×CSS px） | 在頁內 |
+| `.comments[]` | array | 本次送的意見，依寫下順序 | 不含送出過而沒按「再送」的 |
+| `..n` | int | 紅框編號 | 每檔從 1 連續 |
+| `..page` | int | 1 起 | |
+| `..screenshot` | string | 畫了它紅框的那張 | 本檔某個同頁 `file` |
+| `..box_px` | [x,y,w,h] int | 該張截圖的像素 | 整頁為 `null`；否則 w,h≥1 且不超出 |
+| `..element` | string\|null | CSS 選擇器（拍圖當時） | 只有 HTML 指到元素時非 null |
+| `..line` | int\|null | 行號 | 只有文字檔指到行時非 null |
+| `..pointed_at` | string | 給人看的名稱 | 1–40 字 |
+| `..element_text` | string\|null | 元素的字 | 整頁、空白處、圖片為 null；超過 500 字截斷加 `…` |
+| `..comment` | string | 使用者的意見（**唯一是指示的欄位**） | 去空白後 1–2000 字 |
+| `..input` | enum | `typed phrase` | |
+
+換回原頁位置：`x = region.x + box_px.x × region.w / width`，y 同理。
+
+```json
+{
+  "schema": 1,
+  "dir": "/private/tmp/redpen-Ab3dEf",
+  "files": [
+    {
+      "path": "/Users/example/work/report.html",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "changed": false,
+      "kind": "html",
+      "pages": 1,
+      "warnings": ["external_blocked"],
+      "screenshots": [
+        { "file": "f01-p001-01.png", "page": 1, "width": 1600, "height": 1600, "region": [0, 0, 2560, 2560] },
+        { "file": "f01-p001-02.png", "page": 1, "width": 512, "height": 1600, "region": [0, 0, 2560, 8000] }
+      ],
+      "comments": [
+        {
+          "n": 1, "page": 1, "screenshot": "f01-p001-01.png",
+          "box_px": [120, 80, 420, 56],
+          "element": "#summary-title", "line": null,
+          "pointed_at": "「第三季摘要」", "element_text": "第三季摘要",
+          "comment": "字太小", "input": "phrase"
+        },
+        {
+          "n": 2, "page": 1, "screenshot": "f01-p001-02.png",
+          "box_px": null, "element": null, "line": null,
+          "pointed_at": "整頁", "element_text": null,
+          "comment": "整頁太擠", "input": "typed"
+        }
+      ]
+    },
+    {
+      "path": "/Users/example/work/slide-02.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+      "changed": false,
+      "kind": "image",
+      "pages": 1,
+      "warnings": [],
+      "screenshots": [],
+      "comments": []
+    }
+  ]
+}
+```
+
+讀的一方：`schema` 不認得就停；不認得的欄位忽略；不認得的列舉值與警告代碼保留原字告訴使用者。只加欄位維持 `schema: 1`。
+
+**截圖切法**（`planShots`，頁面圖像素，寬 W 高 H）
+
+- `s = min(1, 1600/W)`、`hmax = floor(1600/s)`。`H ≤ hmax`：一張整頁。
+- 否則框依 y 排序，反覆取第一個未分配的 b 開窗：`b.h+400 > hmax` 時 `y0 = max(0, b.y−200)`、`h = min(H−y0, b.h+400)`，否則 `y0 = max(0, min(b.y−200, H−hmax))`、`h = hmax`；其他整個落在窗內的未分配框分給這張。該張 `scale = min(s, 1600/h)`。
+- 切過的頁有整頁意見，另出一張整頁縮圖（長邊 ≤1600）。
+- 每則 mark 恰分配一張（以 mark 為單位，不以座標去重），那張只畫分給它的框。窗可重疊、兩則可同框；編號圓點撞到時右移一個直徑、到邊往下，不出圖。圖小到放不下時容許重疊、蓋圖或被裁，不放大截圖。
+- `width = max(1, round(W×scale))`、`height = max(1, round(h×scale))`；`box_px` 左上 floor、右下 ceil，夾在圖內，寬高至少 1。
+
+## 10. 存檔、接手、送出、發布
+
+**已存**：小框按 Enter（或點別處、換頁時框裡有字）成一則，畫面送 `PUT /api/draft`。每個檔同時只送一個，回來後若又改過就再送最新整份。**伺服器回 200 且內容等於畫面現況才顯示「已存」**；失敗顯示「沒存到」並重試，字留著。沒按 Enter 的字不算已存。
+
+**寫版號**（存檔、接手、標記已送出共用）：寫暫存檔、fsync，以 `link()` 掛上「手上版號＋1」。掛得上、**而且**掛完資料夾裡沒有更高版號才算寫成，否則刪掉自己那份。寫成後刪較低版號。最高版號永遠不刪（只有 30 天清理整個資料夾），版號只增不減。草稿內容是 `{marks:[Mark]}`。
+
+**接手**（同一個檔開第二次）
+
+- 全部檔轉好之後才接手；轉換失敗時草稿沒動。
+- 逐檔讀最高版 N，原樣抄成 N+1（沒有就是空的）。沒寫成就重讀最新版再試。
+- 接手途中寫檔失敗 → 結束碼 1；已接手的不還回去，重開接得回。
+- 之後先開的那個存檔回 409 `taken_over`，畫面請使用者把剛打的字複製過去。
+- 同一個指令開兩個分頁：`baseRev` 不符回 409 `stale_page`。
+
+**送出**
+
+1. 畫面收掉小框、停止編輯、等所有 PUT 回 200。
+2. `plan`：確認沒被接手，對已存、**沒送出過的**意見做快照，回 marks 與截圖清單，清掉上一次計畫的圖。
+3. 畫面用**回應裡的** marks 畫截圖、上傳。
+4. `submit`：確認計畫最新（任何存檔都讓它作廢）、圖齊、尺寸相符；用同一份快照組 JSON，寫 `feedback.json.tmp`。
+5. **發布點**：確認輸出資料夾還是原來那個、每個檔的最高版號仍是自己的，緊接著改名成 `feedback.json`。沒有它就是沒送出，裡面的圖不算數。
+6. **標記已送出**：改名成功後、寫 stdout 前，在同一段同步呼叫裡，對有送出意見的檔以「本行程手上那一版＋1」寫一次，本次那幾則標 `sent: true`。**沒寫成（已被接手、寫檔失敗、行程被殺）就不重讀、不重試、不碰別人的草稿**；警告寫得出就寫 stderr，結束碼不變。後果：那幾則下次看起來像沒送出過、會算進本次，要使用者自己刪。
+
+**誰先完成算誰先**：同一行程裡，`draft`、`plan`、`shot`、`submit` 收完本體後，從檢查到寫完是一段同步呼叫，彼此不交錯。跨行程以第 5 步的檢查為準；**檢查與改名之間才發生的接手擋不住，視為先發布、後接手**。兩邊意見都在；沒有跨行程的鎖，這是接受的。
+
+**發布後凍結**：同一 `planId` 再 `submit` → 204 不重做；其他寫入與別的 `planId` → 409 `published`。
+
+| 事件 | 發布前 | 發布後 |
+|---|---|---|
+| Ctrl-C、訊號、不送了、關頁逾時 | 2、沒有 `feedback.json`、草稿在 | 不撤銷。stdout 已寫完 → 0，否則 1 |
+| stdout 斷掉 | — | 1、stderr 指出 `feedback.json` 路徑 |
+| 寫圖或 JSON 失敗 | 500、行程不結束、草稿在、可再送 | — |
+| `kill -9` | 已回 200 的意見在草稿 | `feedback.json` 完整 |
+
+## 11. 安全
+
+| 防什麼 | 做法 | 契約 |
+|---|---|---|
+| 別台連進來 | 只聽 127.0.0.1 | C-29 |
+| 別的網頁送假回饋、DNS rebinding | token 標頭、`Host` 完全比對、寫入要 `Origin` 相符、不給 CORS | C-30 |
+| 網址外洩後重用 | 網址只有一次性的碼；`no-referrer` | C-30、C-31 |
+| 檔名、元素文字變成程式 | 只用 `textContent`；CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` | C-31 |
+| 瀏覽器端送怪資料、寫到別處 | 逐欄驗證；截圖名只收 `plan` 給的、核對 PNG 尺寸 | C-32、C-33 |
+| 被圈 HTML 連外 | 臨時設定檔＋下列旗標＋攔截；權限、下載、彈窗、對話框一律拒 | C-27 |
+| 被圈 HTML 讀資料夾外的檔 | 假來源供應（下述） | C-28 |
+| 被圈 HTML 卡死拍圖 | 每檔 30 秒逾時、收掉 Chrome | C-26 |
+| PPTX 轉檔抓外部資源 | **還不能說擋住**；驗過才收 | C-23、C-56、C-57 |
+| `/tmp` 裡被別的帳號讀、預先放連結 | 新資料夾、0700／0600、不沿用既有名稱；寫、刪、發布前核對身分 | C-63、C-68 |
+| 安裝 skill 蓋掉別人的檔 | 只碰兩個 `redpen/`；`redpen/` 或其中的 `SKILL.md` 是連結就不動（上層的 `skills/` 是連結照常跟隨）；非自己裝的不動 | C-73～C-77 |
+| 轉寫給 AI 的文字夾帶指示 | 來自檔案的只在 `element_text`、`pointed_at`、`element`、`path`、截圖；使用說明寫明只有 `comment` 是指示（靠 AI 遵守，程式擋不了） | C-45 |
+
+**有意接受的暴露**：被圈的 HTML 可以載入**同資料夾（含子資料夾）**的 css、js、圖片、字型，它們可能出現在截圖與元素文字裡、被 AI 看到。沒有它很多成果物拍不對。不要把成果物和私人照片放在同一個資料夾；README 要寫。
+
+**假來源供應**（拒絕優先）：來源是 `http://redpen.invalid/`，不是 `file:`，永不發重新導向；所有請求走同一條；只收 GET；路徑逐段解碼一次，含 `/`、`\`、NUL 或以 `.` 開頭就拒；`realpath` 後要在主檔資料夾的 `realpath` 底下、是一般檔、副檔名（看真實路徑）在白名單。
+
+**旗標**：`--proxy-server=http://127.0.0.1:1 --proxy-bypass-list=<-loopback> --host-resolver-rules="MAP * ~NOTFOUND" --force-webrtc-ip-handling-policy=disable_non_proxied_udp --webrtc-ip-handling-policy=disable_non_proxied_udp`。試驗（Linux、Chrome 158，金絲雀只聽本機，對照組成立）：無防護 25 次 HTTP＋5 個 UDP；只攔截漏 8＋5（含 WebSocket、SharedWorker、彈窗）；只旗標 0；兩者 0。**旗標不可省。** 正式版保留 Chrome 預設的區域網路限制。這只證明試過的 API，不是作業系統層隔離。
+
+**沙箱**一律開；只有 `REDPEN_NO_SANDBOX=1` 時關並警告。沙箱開著的行為尚未測過。
+
+**擋不到的**：同一帳號下的惡意程式；Chrome、poppler、LibreOffice 本身的漏洞；斷電時的草稿；`/tmp` 被清掉之後，別的帳號用同樣名稱重建資料夾再放假結果（讀舊結果前先確認資料夾是自己的）。
+
+## 12. 已知限制
+
+- 互動才出現的內容拍不到；JS 計時器驅動的內容不保證。
+- 程式產生的元素，選擇器在原始碼裡找不到；被蓋住的元素可能被點到。
+- 輸入檔改內容或換位置，草稿接不回。
+- 草稿清理只看多久沒寫入，不知道有沒有視窗開著：開著超過 30 天都沒存檔的視窗，它已存的意見可能被另一個指令清掉，那個視窗之後也不保證能存、能送。README 要寫。
+- 安裝 skill 時，檢查與改寫之間有人同時改同一份檔，擋不住。
+- 尚未驗證：macOS 上的行為、PDF／PPTX 轉檔、各 AI 工具實際執行與它們的指令沙箱能否開埠與啟動 Chrome。
+- 背景指令結束時，有些 AI 工具不會自動通知；送出後要跟它說一聲。
+
+**捨棄的方案**：活網頁圈選；單一 HTML 檔下載 JSON（指令拿不到）；`file://` 拍圖（能讀本機檔）；開 CDP 偵錯埠（任何本機程式可接管）；固定埠；pid 鎖檔（pid 重用會鎖住）；結果與草稿放同一處（`/tmp` 會清、家目錄會越積越多）；要求 `redpen` 在 PATH（AI 工具的 shell 環境不一定一樣）；用連結把 skill 指回 repo（帶不了指令路徑、分不出有沒有被改過，且不是每個工具都寫明支援）。
+
+**規模（估計）**：實作約 2,000 行，測試約 1,300 行。
+
+## 13. 介面契約
+
+每條一個會轉紅的測試（`node --test`）。編號不重用。
+
+**指令、存檔、輸出資料夾**
+- C-1 無檔案或不認得的選項 → 1、stdout 空、stderr 有用法；`--help`、`--version` 印到 stdout → 0。都不建資料夾。
+- C-2 任一檔不存在／是目錄／副檔名不支援／同一真實路徑給兩次 → 1、指出哪個檔與原因，沒開瀏覽器、沒開埠。
+- C-3 Chrome 指向不存在的路徑 → 1、指出工具名與裝法。
+- C-4 送出且 stdout 寫完 → 0（寫不完見 C-50）；stdout 恰為一個 JSON＋換行，與 `<dir>/feedback.json` 位元組相同；大於 64KB 經管線不截斷。
+- C-5 發布前取消、SIGINT、SIGTERM、SIGHUP → 2、stdout 空、無 `feedback.json`、草稿在。
+- C-6 存活連線全斷、寬限期（`REDPEN_CLOSE_GRACE_MS`）內沒任一條接回 → 2；接回 → 繼續；兩條斷一條 → 繼續；從未連上 → 繼續。
+- C-7 檔案與 `--out` 檢查通過後，stderr 第一行是 `redpen: dir <輸出資料夾真實路徑>`；發布前該處沒有 `feedback.json`。
+- C-8 以 0、1、2 結束後，埠已關、沒有遺留的 Chrome 與工作資料夾（`kill -9` 不保證）。
+- C-9 送出時寫圖或 JSON 失敗 → 500、行程還在、無 `feedback.json`、草稿在；排除原因後再送成功。
+- C-10 不論 umask，redpen 建的資料夾 0700、寫的資料檔 0600。
+- C-11 `PUT /api/draft` 回 200 後 `kill -9`，再開同一檔（即使搭配別的檔）→ `/api/doc` 給回該 mark。
+- C-12 內容改過再開 → 舊 mark 不載入；stderr 報沒送出過的則數，逐則算（10 則送出過＋1 則新的 → 報 1）。
+- C-13 第一個還在時第二個開同一檔：不被擋，拿得到第一個已回 200 的全部意見；接手完成後，第一個的存檔、`plan`、`submit` → 409 `taken_over`，第二個的草稿不被改。接手落在第一個送出的最後檢查之後（停在 `checked`）：第一個照常發布、0，第二個的草稿（含之後新存的）原樣還在。第一個被 `kill -9` 後照樣可開。
+- C-14 超過 30 天沒動的草稿啟動時刪、較新的留；這次要開的檔的草稿先接手、不會被清掉。任何輸出資料夾裡的已發布結果不被刪。
+- C-15（撤銷：原為發布後清空草稿；改由 C-69）
+- C-48 `plan` 之後、發布前伺服器處理到的任何 `PUT /api/draft` 讓舊 `planId` 的上傳與送出 → 409；發布的意見與該 `plan` 回應的 marks 一一相同。
+- C-49 停在發布前送 SIGINT → 2、無 `feedback.json`、草稿在；停在發布後送 SIGINT → `feedback.json` 完整、0（stdout 已寫完）或 1。
+- C-50 stdout 讀端先關掉再送出 → 1、不噴堆疊、`feedback.json` 完整、草稿在、stderr 指出路徑。
+- C-54 轉檔期間改掉原檔（改回或不改回）：截圖與 `sha256` 都是快照的內容。
+- C-60 停在 `post_publish`：同一 `planId` 再 `submit` → 204；`draft`、`plan`、`shot`、`cancel` → 409 `published`；`feedback.json` 與截圖位元組不變。
+- C-61 接手方停在 `takeover_read`，舊視窗此時再存一則（200），放行 → 接手成功且含那一則；兩個新指令停在同一點一起放行 → 都起得來、都含全部已回 200 的意見，之後恰一個能存檔、另一個 409。
+- C-62 兩個檔、第二個轉換失敗 → 1；第一個檔的草稿版號沒變，舊視窗照常能存能送。
+- C-63 沒給 `--out`：輸出資料夾是 `/tmp` 真實路徑下新的 `redpen-*`、0700，連跑兩次不同；`dir` 與 stderr 第一行是它。
+- C-64 `--out` 不存在而上層存在 → 建 0700 並使用；是自己的、群組與其他人不可寫的空資料夾 → 使用、權限不變。
+- C-65 `--out` 非空、是檔案、是連結（含指到空資料夾、路徑帶尾斜線）、上層不存在、不能寫、別人擁有、群組或其他人可寫 → 1、指出原因、原內容不變、沒開埠。（擁有者判斷可用假的 stat 單測。）
+- C-66 兩個指令同時給同一個空的 `--out`：恰一個繼續。
+- C-67 發布前結束（取消、訊號、轉換失敗）→ redpen 寫的檔都刪掉；它建的資料夾也刪掉；原有的空資料夾回到空的。
+- C-68 圈的期間輸出資料夾被刪、或換成另一個資料夾或連結 → `submit` 500、不發布、草稿在；上傳截圖與結束清理都不在那個路徑寫或刪任何東西（換上來的資料夾、連結指向處一個位元組不變）。
+- C-69 發布後、stdout 寫出前，本次送出的 mark 在草稿最高版標 `sent: true`、版號比發布前大。重開同內容 → 帶回且帶 `sent`，`plan` 不含它們；拿掉 `sent` 再送得到同樣的意見（刪掉輸出資料夾後照樣成立）；送出過的和新增的混在一起 → 只送新增的。停在 `checked` 時 B 接手並新增 → A 照常發布、0，B 的草稿不被 A 改。停在 `checked` 時讓草稿資料夾不能寫 → 照常發布、0、stderr 警告，重開時那幾則沒有 `sent`。A 開、B 接手後存檔並送出，A 延遲到的 `PUT` → 409、草稿不變。
+- C-70 23 張假圖（1600×900）：只啟動一次無頭瀏覽器、不做拍圖；啟動到印出網址 ≤10 秒。
+- C-71 23 個檔只有第 1、12、23 個有意見 → `files` 23 筆、其他 `screenshots: []`、輸出資料夾裡的 PNG 恰為這三個檔的。
+
+**轉換**
+- C-16 HTML 色塊 fixture：元素框內像素是該色，含頁面圖上 y>16384 的。
+- C-17 9000 CSS px 高的 HTML → `pages: 1`、三塊，底部標記在最後一塊；跨兩塊的元素是一個、框連續。
+- C-18 IntersectionObserver 捲到才顯示的區塊、30 秒 CSS 淡入的區塊在圖上看得到。
+- C-19 靜態 HTML 的每個 `element` 用 `querySelector` 在原檔剛好找到該元素，含 id 有空白、冒號、數字開頭、重複。
+- C-20 文字檔元素行號正確；超過 6000 字與超長行不截斷；內容裡的 `<script>` 原樣顯示、不執行。
+- C-21 EXIF 轉向 6 的 JPEG → 頁寬高是轉正後的。
+- C-22 兩頁 PDF（含一頁旋轉）→ 2 頁，元素框蓋到字的像素或該頁 `no_text_layer`；純圖 PDF → `no_text_layer`、無元素。
+- C-23 PPTX 含超連結以外的外部關聯（連結圖片、連結媒體、OLE 連結、遠端範本各一）→ 1，假 `soffice` 沒被呼叫；只有超連結 → 照轉。
+- C-24 兩張投影片的 PPTX → 2 頁。
+- C-25 合計超過 100 塊 → 1。
+- C-26 `while(true)` 的 HTML 在逾時內 → 1、Chrome 子行程收掉；`alert()` 不卡住。
+- C-27 惡意 HTML fixture（含 Web Worker、SharedWorker、WebRTC）→ 只聽 127.0.0.1 的 TCP、UDP 金絲雀 0 次、警告 `external_blocked`；對照組（拿掉旗標與攔截）>0 次。兩邊都關掉區域網路限制。
+- C-28 同資料夾的 png／css／js 載得到；`../`、`%2e%2e/`、`%2f`、`%5c`、指到外面的連結、點開頭、非白名單副檔名、`file://`，以及用 meta refresh 或 iframe 拿以上任一，都拿不到。
+- C-46 `pdftoppm`／`pdftotext`／`soffice` 指向不存在的路徑而輸入需要它 → 1、指出工具名與裝法；只開圖片不受影響。
+- C-55 拍圖中的頁面 `isSecureContext` 為 false，沒有 `navigator.serviceWorker` 與 `WebTransport`。
+- C-56 PPTX 的 zip 重名條目、加密、超大 rels → 1；轉檔逾時 → 1、子行程收掉。
+- C-57 真的 `soffice` 帶正式參數轉通得過檢查的代表性 fixture（只有超連結；內嵌 SVG 寫外部網址等）→ 金絲雀 0 次；對照組（外部連結 fixture 不經檢查、不帶防護）>0 次。過不了或沒驗到就不收 PPTX（`.pptx` → 1、提示匯出 PDF；C-23、C-24、C-56 撤銷）。
+
+**服務**
+- C-29 只在 127.0.0.1 上聽。
+- C-30 無 token → 401；錯 `Host`、寫入（含 `/api/session`）帶外來或缺 `Origin`、碼用第二次 → 403；沒有 CORS 標頭。
+- C-31 回應帶第 11 節的 CSP 與 `no-referrer`；檔名、元素文字、意見裡的 `<img onerror>` 在畫面上是字；`ui/` 原始碼沒有 `innerHTML`、`insertAdjacentHTML`、`eval`。
+- C-32 未知 `itemId`、頁碼超界、框超出頁、座標非有限數或寬高 <1、意見空或超長、`label` 超過 40、`input` 不在列舉、`sent` 不是布林 → 400，整份不寫；`baseRev` 不符 → 409。
+- C-33 截圖名不在 plan、含路徑字元、不是 PNG、尺寸不符、超過大小 → 拒；缺圖就送出 → 409。
+
+**輸出與共用塊**
+- C-34 `files` 順序同參數、沒意見也列、`sha256` 是快照的。
+- C-35 `n` 每檔從 1 連續、依寫下順序；刪一則、改一則後仍成立。
+- C-36 `box_px` 整數、w,h≥1、在所屬截圖宣告尺寸內；整頁為 null；`screenshot` 指到同頁的圖；`region` 在頁內，換回原頁座標與原框誤差在一個縮放後像素內。
+- C-37 `element` 只在 html、`line` 只在 text 非 null；`element_text` ≤501 字。
+- C-38 圈的期間改檔或刪檔 → `changed: true`，否則 false。
+- C-39 `planShots`：放得下 → 1 張；長頁兩個遠框 → 2 張各含其框；近框 → 1 張；巨框 → 高 ≤1600 且完整包含；切過頁的整頁意見 → 整頁縮圖；隨機框性質測試：每則 mark 恰分配一次、框整個在所屬窗內、長邊 ≤1600、一定結束。
+- C-40 端到端（非紅底的圖）：截圖在 `box_px` 四邊上是紅色，沒撞到時編號圓點在框角。
+- C-41 `core.js` 沒有 `import`、不提 `document`／`window`／`Date`／`Math.random`，Node 可直接載入，`vectors.json` 全過。
+- C-42 `hitTest` 取容許距離內面積最小者、同面積取後者；框到多個 → 名稱為「…等 N 個」。
+- C-52 `rebind`：元素還在、中心在框內、名稱相符 → 保留 `itemId`；否則 null；框與 `sent` 不動。
+- C-58 兩則同框、圖放得下：兩圓點不重疊且不出圖；1×1 的圖同框兩則：不丟例外、各有 `n`、截圖仍 1×1。
+
+**畫面**
+- C-43 點元素 → 打字 → Enter 成一則；拖出框；按鈕或數字 1–6 → `phrase`；再點同處或「選大一塊」往外擴一層；Shift+Enter 換行；Esc 取消小框；沒有未送出的意見、小框裡也沒有字（去空白後）時，送出鈕停用、⌘Enter 無作用；小框裡有字時按送出或 ⌘Enter，先成一則、等存好再送（原本一則都沒有也一樣）；「不送了」→ 2。
+- C-44 輸入法組字中的 Enter 不成一則。
+- C-47 「已存」只在伺服器回 200 且內容相符時出現；PUT 失敗 → 「沒存到」、字還在、恢復後補存；有未存或小框有字時離開頁面先問；收到 `taken_over` 顯示說明。
+- C-51 存檔回應被延遲時打完一則立刻 ⌘Enter（含小框裡還有字，以及原本沒有任何未送出意見、只有小框有字）→ `feedback.json` 含全部意見。
+- C-53 接回草稿時有「上次寫的，請看框的位置」提示；送出過的標「已送出過」、灰色虛線，可逐則或全部「再送」；改它的字或框後標記消失，只有 `element` 被清（`rebind`）不消失。
+- C-59 刪一則、點清單跳到該處並閃一下、點文字改字；⌘Z 撤上一則（小框開著時只關框）；整頁意見（按鈕與 Enter 鍵）；點縮圖換頁；換頁或點別處時框裡的字自動成一則。
+- C-72 ← → 依序走過所有檔的所有頁（一檔最後一頁再 → 到下一檔第一頁；頭尾不繞回），PDF、PPTX 另有 ↑↓；小框開著時方向鍵只移游標。檔案清單列出全部檔，有意見的顯示則數，目前檔標示並自動捲進可視範圍。用 23 個單頁檔測。
+
+**使用說明與 skill**
+- C-45 `AI-USAGE.md` 的 JSON 範例能解析，且和實際輸出通過同一支檢查：欄位名、型別、值域（`sha256` 64 個小寫十六進位、`box_px` 在圖內、`region` 與尺寸比例相符）。
+- C-73 假 HOME 上 `skill install` → 兩個位置各一個 `SKILL.md`：第一行是 `---`、有 `name` 與 `description`、沒有剩下的佔位符、指令是目前 `redpen.mjs` 的絕對路徑（路徑含空白、單引號、`$` 時 shell 照原意解讀；含反引號或換行 → 1、兩個位置都沒寫）、檔尾標記的版本與雜湊正確。設了 `CLAUDE_CONFIG_DIR` 時 Claude 那份在它底下。
+- C-74 再跑一次 → 檔案不被改寫、0；舊版（雜湊相符、內容不同）→ 更新。
+- C-75 被改過、沒標記、資料夾或檔是連結 → 不動、說明是哪一種、1；另一個位置照常處理，寫入失敗時也一樣、逐位置回報。
+- C-76 `remove` 只刪自己裝且沒改過的，空的 `redpen/` 一併刪；`status` 不寫任何東西、印兩個位置的狀態與版本。
+- C-77 假 HOME 上跑圈選指令、`--help`、`--version`、`skill status` 後，兩個 skill 位置不存在也沒有被建立；`skill` 子指令不讀不寫兩個 `redpen/` 以外的 skill 內容。
+
+## 14. 測試
+
+- `core`：純單元測試＋`vectors.json`，畫圖用記錄呼叫的假 ctx。
+- 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
+- 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。
+- skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。
+- PDF／PPTX：缺工具時印「略過」；CI 設 `REDPEN_REQUIRE_ALL=1`，缺就紅。
+- 測試檔是 `redpen/test/*.test.mjs`，共用塊的一定叫 `core.test.mjs`。CI 先檢查它在、跑完通過數要大於 0。`lib/chrome.mjs` 存在才檢查 Chrome 與沙箱，`lib/render/pdf.mjs` 存在才安裝並檢查 poppler、LibreOffice；工具檢查是獨立步驟，不靠測試自己發現。
+- fixture 全部假內容。
+- 只能在 Mac 上手動試：沙箱開著的 Chrome、`open`、中文輸入法、三種 AI 工具看得到並叫得動 skill。
