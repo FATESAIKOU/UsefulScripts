@@ -31,7 +31,7 @@ redpen/
   core/           共用塊（core.js、core.d.ts、vectors.json；不 import 任何東西）
   lib/store.mjs   資料夾、權限、快照、草稿版號、清理、原子寫入
   lib/chrome.mjs  找 Chrome、pipe CDP、隔離旗標
-  lib/render/     檔型判斷；html（含文字檔）、image、pdf、pptx；shot（在無頭 Chrome 裡畫紅框）
+  lib/render/     檔型判斷；html（含文字檔）、image（含 `render` 的畫紅框）、pdf、pptx
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
   lib/reply.mjs   讀手機回覆的 redpen.json
@@ -82,7 +82,7 @@ redpen --help | --version
 | 1 | 已發布但 stdout 寫不完；`feedback.json` 是完整的 | 可能不完整 |
 
 - 順序：檢查參數與檔案 → 佔好輸出資料夾 → 轉好**所有**檔 → 接手草稿 → 開瀏覽器。任一步失敗整批結束。
-- stderr 第一行固定是 `redpen: dir <輸出資料夾真實路徑>`（用法錯、`--help` 沒有這行）；之後是網址、警告、錯誤。檔名裡的控制字元要跳脫。
+- 佔好輸出資料夾時固定先印 `redpen: dir <輸出資料夾真實路徑>`，之後是網址、警告、錯誤；在那之前就失敗的（用法、圖檔或回覆檔檢查）和 `--help` 沒有這行。檔名裡的控制字元要跳脫。
 - 瀏覽器：macOS `open -a "Google Chrome"`，Linux 找 `google-chrome`。`--no-open` 或開啟失敗就印網址、繼續等。
 - 沒有人打開過網址時一直等。開過又全部斷線：30 秒內任一條接回就繼續。有沒存完的意見或小框裡有字時，離開頁面前瀏覽器先問。頁面在 `pagehide` 主動中斷存活連線、`pageshow` 重連（只導到別頁時不這樣做就偵測不到）。
 - 兩個指令同時跑各用隨機埠。
@@ -99,12 +99,19 @@ redpen --help | --version
    "marks":[{"box":[120,340,200,80],"itemId":null,"label":"這個位置","comment":"字太小","input":"phrase"}]}]}
 ```
 
-不送了：`{"v":1,"cancelled":true,"pages":[]}`。
+不送了：`{"v":1,"cancelled":true,"pages":[]}`。平常的回覆沒有 `cancelled`，省略＝沒取消。
 
 - `count` 是那一批的張數；`pages` 只列有意見的圖，`i` 是第幾張（從 1）。
-- `width`、`height`、`box` 是 **EXIF 轉正後**的原圖像素；`box: null` 是整張。`itemId` 省略或 null。意見的其他限制同第 6 節。`n` 照 `marks` 順序。不認得的欄位忽略。
-- 順序：讀回覆並檢查（不送了 → 2）→ 檢查圖檔、張數、`sha256`、每則意見 → 佔好輸出資料夾 → 無頭 Chrome 解碼全部圖、核對寬高、畫紅框 → 寫檔、發布、stdout。不開埠、不開視窗、不碰草稿。
-- 只有**有意見的圖**核對內容；沒意見的只靠張數。有意見的圖在回覆回來前改過就整批失敗（意見文字仍在 `redpen.json` 裡）。
+- `width`、`height`、`box` 是 **EXIF 轉正後**的原圖像素；`box: null` 是整張。`itemId` 省略或 null（`reply` 補成 null；每則只取 `box`、`itemId`、`label`、`comment`、`input`）。意見的其他限制同第 6 節。`n` 照 `marks` 順序。不認得的欄位忽略。
+- 順序：
+  1. 讀回覆：超過 5MB 就停（邊讀邊算，不整份讀完才檢查）。
+  2. 解析 JSON，看 `v` 與 `cancelled` 的型別；`cancelled: true` → 2，其他欄位不看。
+  3. 檢查 `count`、`pages` 外形、圖檔、張數、有意見的圖的 `sha256`、每則意見。
+  4. 佔好輸出資料夾、啟動無頭 Chrome。
+  5. 逐張照參數順序：沒意見的只解碼（`renderImage`，確認解得開）；有意見的先用回覆的寬高規劃（`planFile`），再交 `renderShots(browser, bytes, ext, {width, height, shots, marks})`，在**同一個分頁**解碼、核對寬高、畫紅框（不符就拋錯）。每張圖只送進 Chrome 一次。
+  6. 全部通過才寫檔；發布前做和圈選相同的 `changed` 檢查（重讀每張原圖，不同或不見就 `true`）；發布、stdout。
+- 不監聽埠、不開視窗、不碰草稿。
+- 只有**有意見的圖**核對內容（`sha256`、寬高）；沒意見的只靠張數（仍要解得開）。有意見的圖在回覆回來前改過就整批失敗（意見文字仍在 `redpen.json` 裡）。
 
 ## 4. 輸出資料夾、工作資料夾、草稿
 
@@ -588,13 +595,13 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 **手機回覆（`render`）**
 - C-82 合法回覆 → 0；stdout 恰為 `feedback.json` 的位元組，stderr 第一行是 `redpen: dir …`；`files` 順序同參數、沒意見的也列。`--marks -` 從標準輸入讀，結果相同。
-- C-83 同一組圖、同一批意見，`render` 和圈選送出的 `feedback.json` 除 `dir` 外相同（含截圖檔名、寬高、`region`、`box_px`、`n`）；不保證像素逐位元組相同。
-- C-84 `cancelled: true` → 2、stdout 空、不建輸出資料夾、不啟動 Chrome、不讀圖。
-- C-85 回覆讀不到、超過 5MB、不是 JSON、`v` 不是 1、`cancelled` 不是布林；或（沒取消時）`count` 不是正整數或不等於圖數、`pages` 不是非空陣列、`i` 超出 1…`count` 或重複、`sha256` 格式錯、`width`／`height` 不是正整數、某筆沒有意見、`itemId` 非 null、任一則違反 C-32 的意見規則（含框超出寬高）→ 1、不啟動 Chrome、不建輸出資料夾；問題在某一張時 stderr 指出第幾張。
+- C-83 同一組圖、同一批意見，`render` 和圈選送出的 `feedback.json` 除 `dir` 外相同（含截圖檔名、寬高、`region`、`box_px`、`n`）；不保證像素逐位元組相同。`changed` 同圈選：發布前原圖（含沒意見的）被換掉或刪掉 → 該檔 `true`。
+- C-84 `v` 是 1 且 `cancelled: true` → 2、stdout 空、不建輸出資料夾、不啟動 Chrome、不讀圖、不檢查其他欄位。
+- C-85 回覆讀不到、超過 5MB、不是 JSON、`v` 不是 1、有 `cancelled` 而不是布林（省略＝沒取消）；或（沒取消時）`count` 不是正整數或不等於圖數、`pages` 不是非空陣列、`i` 超出 1…`count` 或重複、`sha256` 格式錯、`width`／`height` 不是正整數、某筆沒有意見、`itemId` 有給而不是 null、任一則違反 C-32 的意見規則（含框超出寬高）→ 1、不啟動 Chrome、不建輸出資料夾；問題在某一張時 stderr 指出第幾張。
 - C-86 有意見的圖 `sha256` 不符 → 1、指出第幾張、不啟動 Chrome、不建輸出資料夾；寬高與解碼結果不符 → 1、指出第幾張、不留下任何檔（含它建的資料夾）。
-- C-87 圖檔檢查同 C-2；`.html`、`.pdf` 等非圖片 → 1；解碼失敗、超過 100 張 → 1、不留下任何檔。缺 `--marks`、沒有圖、`--no-open` 或不認得的選項 → 1、stderr 有用法。
+- C-87 圖檔檢查同 C-2；`.html`、`.pdf` 等非圖片 → 1；解碼失敗（含沒意見的圖）、超過 100 張 → 1、不留下任何檔。缺 `--marks`、沒有圖、`--no-open` 或不認得的選項 → 1、stderr 有用法。
 - C-88 `--out` 的規則同 C-63～C-67。讀完回覆之後、發布前收到訊號 → 2、不留下任何檔；stdout 寫不完 → 1、`feedback.json` 完整。
-- C-89 `render` 不開埠、不開視窗，不讀寫草稿（不建立草稿資料夾）與 skill 位置。
+- C-89 `render` 不監聽任何埠；Chrome 只以無頭方式啟動、不另開瀏覽器視窗；不讀寫草稿（不建立草稿資料夾）與 skill 位置。
 - C-90 截圖的 `box_px` 四邊是紅色；EXIF 轉向 6 的 JPEG 配轉正後的座標，框落在轉正後的位置。
 
 **使用說明與 skill**
@@ -610,6 +617,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - `core`：純單元測試＋`vectors.json`，畫圖用記錄呼叫的假 ctx。
 - 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish|teardown` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
 - 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。
+- `render`：不監聽埠＝stderr 沒有 `redpen: http` 行，且用 `--import` 讓 `listen` 一呼叫就拋錯時仍回 0；不開視窗＝`CHROME` 指向「記下參數再轉給真 Chrome」的包裝，只被呼叫一次、帶 `--headless`、沒有 `http` 網址。停點靠標準輸入放行，所以停點測試的 `--marks` 用檔案。
 - skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。
 - PDF／PPTX：缺工具時印「略過」；CI 設 `REDPEN_REQUIRE_ALL=1`，缺就紅。
 - 測試檔是 `redpen/test/*.test.mjs`，共用塊的一定叫 `core.test.mjs`。CI 先檢查它在、跑完通過數要大於 0。`lib/chrome.mjs` 存在才檢查 Chrome 與沙箱，`lib/render/pdf.mjs` 存在才安裝並檢查 poppler、LibreOffice；工具檢查是獨立步驟，不靠測試自己發現。
