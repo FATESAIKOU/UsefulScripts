@@ -35,6 +35,7 @@ redpen/
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
   lib/hold.mjs    只供測試的停點（沒設 REDPEN_TEST_HOLD 就不動作）
+  lib/safe.mjs    印到 stderr 或錯誤訊息前，把控制字元跳脫掉
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
   ui/             index.html、app.js、style.css
   package.json    只有 `"type": "module"`
@@ -51,7 +52,7 @@ redpen/
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
 | `ui` | 畫面、互動、存檔狀態、用 `core` 畫截圖 | 決定存哪、組 JSON、顯示任何原始 HTML |
 
-依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold}`；`render → chrome`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold` 只用自己與 Node 內建。
+依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold, safe}`；`render → chrome`（用 `redpen` 開好傳進來的瀏覽器）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe` 只用自己與 Node 內建。
 
 | SOLID | 結果 |
 |---|---|
@@ -416,7 +417,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 **送出**
 
-1. 畫面收掉小框、停止編輯、等所有 PUT 回 200。
+1. 使用者按「送出」、再在確認框按「送出」（C-79；沒有送出的快捷鍵）。畫面收掉小框、停止編輯、等所有 PUT 回 200。
 2. `plan`：確認沒被接手，對已存、**沒送出過的**意見做快照，回 marks 與截圖清單，清掉上一次計畫的圖。
 3. 畫面用**回應裡的** marks 畫截圖、上傳。
 4. `submit`：確認計畫最新（任何存檔都讓它作廢）、圖齊、尺寸相符；用同一份快照組 JSON，寫 `feedback.json.tmp`。
@@ -477,7 +478,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 ## 13. 介面契約
 
-每條一個會轉紅的測試（`node --test`）。編號不重用。
+每條要有會轉紅的測試（`node --test`），可以分成多個同號測試；每一句都測到才算驗到。編號不重用。
 
 **指令、存檔、輸出資料夾**
 - C-1 無檔案或不認得的選項 → 1、stdout 空、stderr 有用法；`--help`、`--version` 印到 stdout → 0。都不建資料夾。
@@ -524,7 +525,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-24 兩張投影片的 PPTX → 2 頁。
 - C-25 合計超過 100 塊 → 1。
 - C-26 `while(true)` 的 HTML 在逾時內 → 1、Chrome 子行程收掉；`alert()` 不卡住。
-- C-27 惡意 HTML fixture（含 Web Worker、SharedWorker、WebRTC）→ 只聽 127.0.0.1 的 TCP、UDP 金絲雀 0 次、警告 `external_blocked`；對照組（拿掉旗標與攔截）>0 次。兩邊都關掉區域網路限制。
+- C-27 惡意 HTML fixture（含 Web Worker、SharedWorker、WebRTC）→ 只聽 127.0.0.1 的 TCP、UDP 金絲雀 0 次、警告 `external_blocked`；對照組（拿掉旗標與攔截）>0 次。兩邊都關掉區域網路限制。（啟動參數的測試只看有沒有帶封網 proxy 與 WebRTC 限制，不代表這一條已驗到。）
 - C-28 同資料夾的 png／css／js 載得到；`../`、`%2e%2e/`、`%2f`、`%5c`、指到外面的連結、點開頭、非白名單副檔名、`file://`，以及用 meta refresh 或 iframe 拿以上任一，都拿不到。
 - C-46 `pdftoppm`／`pdftotext`／`soffice` 指向不存在的路徑而輸入需要它 → 1、指出工具名與裝法；只開圖片不受影響。
 - C-55 拍圖中的頁面 `isSecureContext` 為 false，沒有 `navigator.serviceWorker` 與 `WebTransport`。
@@ -552,13 +553,17 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-58 兩則同框、圖放得下：兩圓點不重疊且不出圖；1×1 的圖同框兩則：不丟例外、各有 `n`、截圖仍 1×1。
 
 **畫面**
-- C-43 點元素 → 打字 → Enter 成一則；拖出框；按鈕或數字 1–6 → `phrase`；再點同處或「選大一塊」往外擴一層；Shift+Enter 換行；Esc 取消小框；沒有未送出的意見、小框裡也沒有字（去空白後）時，送出鈕停用、⌘Enter 無作用；小框裡有字時按送出或 ⌘Enter，先成一則、等存好再送（原本一則都沒有也一樣）；「不送了」→ 2。
+- C-43 點元素 → 打字 → Enter 成一則；拖出框；按鈕或數字 1–6 → `phrase`；再點同處或「選大一塊」往外擴一層；Shift+Enter 換行；Esc 取消小框；沒有未送出的意見、小框裡也沒有字（去空白後）時，送出鈕停用；小框裡有字時按送出，先成一則再出現確認（原本一則都沒有也一樣），確認後等存好再送；「不送了」→ 2。
 - C-44 輸入法組字中的 Enter 不成一則。
 - C-47 「已存」只在伺服器回 200 且內容相符時出現；PUT 失敗 → 「沒存到」、字還在、恢復後補存；有未存或小框有字時離開頁面先問；收到 `taken_over` 顯示說明。
-- C-51 存檔回應被延遲時打完一則立刻 ⌘Enter（含小框裡還有字，以及原本沒有任何未送出意見、只有小框有字）→ `feedback.json` 含全部意見。
+- C-51 存檔回應被延遲時打完一則立刻按送出並確認（含小框裡還有字，以及原本沒有任何未送出意見、只有小框有字）→ `feedback.json` 含全部意見。
 - C-53 接回草稿時有「上次寫的，請看框的位置」提示；送出過的標「已送出過」、灰色虛線，可逐則或全部「再送」；改它的字或框後標記消失，只有 `element` 被清（`rebind`）不消失。
 - C-59 刪一則、點清單跳到該處並閃一下、點文字改字；⌘Z 撤上一則（小框開著時只關框）；整頁意見（按鈕與 Enter 鍵）；點縮圖換頁；換頁或點別處時框裡的字自動成一則。
 - C-72 ← → 依序走過所有檔的所有頁（一檔最後一頁再 → 到下一檔第一頁；頭尾不繞回），PDF、PPTX 另有 ↑↓；小框開著時方向鍵只移游標。檔案清單列出全部檔，有意見的顯示則數，目前檔標示並自動捲進可視範圍。用 23 個單頁檔測。
+- C-78 ⌘Enter、Ctrl+Enter 不送出（小框開著與沒開著都是），畫面上沒有這個提示。
+- C-79 按「送出」只出現確認「送出 N 則意見？」：N 是這次會送的則數（含剛由小框成的那一則，不含送出過而沒按「再送」的）；最後一個有意見（含送出過的）的頁之後還有頁時，加一句「第 a～b 張還沒有意見」（張＝跨檔的頁流水號，只剩一張寫「第 a 張」）。鈕是「送出」「再看看」，焦點在「再看看」；Esc 同「再看看」，意見都在。只有確認框的「送出」會送，雙擊或按住 Enter 不會送出。確認開著時其他快捷鍵（方向鍵、數字鍵、⌘Z 等）不作用。
+- C-80 開啟時有接回「已送出過」的意見 → 停在最後一個有意見的頁的下一頁（已是最後一頁就停在它）；沒有送出過的 → 第一頁。
+- C-81 送出成功的畫面說明：要接著圈，請 AI 用同樣的檔再開一次；改過內容的檔不會記得之前的意見。
 
 **使用說明與 skill**
 - C-45 `AI-USAGE.md` 的 JSON 範例能解析，且和實際輸出通過同一支檢查：欄位名、型別、值域（`sha256` 64 個小寫十六進位、`box_px` 在圖內、`region` 與尺寸比例相符）。
@@ -571,7 +576,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 ## 14. 測試
 
 - `core`：純單元測試＋`vectors.json`，畫圖用記錄呼叫的假 ctx。
-- 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
+- 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish|teardown` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
 - 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。
 - skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。
 - PDF／PPTX：缺工具時印「略過」；CI 設 `REDPEN_REQUIRE_ALL=1`，缺就紅。
