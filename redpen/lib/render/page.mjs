@@ -56,33 +56,61 @@ export async function readAsset(folder, parts) {
 
 // 文件裡的元素（只列最上層文件、看得到且有大小的）。id 用 CSS 選擇器（標籤名也要跳脫）；text 最多 501 碼點。
 const COLLECT = `(mode => {
+  // 讀 DOM 一律走原型上的 getter 或方法：表單（HTMLFormElement）的具名控制項會蓋掉 children、tagName 這類屬性（審查 warning 4）
+  const getter = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).get;
+  const kidsOf = getter(Element.prototype, 'children');
+  const tagOf = getter(Element.prototype, 'tagName');
+  const idOf = getter(Element.prototype, 'id');
+  const parentOf = getter(Node.prototype, 'parentElement');
+  const textOf = getter(Node.prototype, 'textContent');
+  const rectOf = Element.prototype.getBoundingClientRect;
+  const qsa = Document.prototype.querySelectorAll;   // 只給 document 用
+  const qsaEl = Element.prototype.querySelectorAll;
+  const one = Element.prototype.querySelector;
   const cap = s => { const t = (s ?? '').trim(); return t === '' ? null : [...t].slice(0, ${NAME_MAX}).join(''); };
-  const box = el => { const r = el.getBoundingClientRect(); const x = r.left + scrollX, y = r.top + scrollY;
+  const box = el => { const r = rectOf.call(el); const x = r.left + scrollX, y = r.top + scrollY;
     return [Math.floor(x * 2), Math.floor(y * 2), Math.ceil((x + r.width) * 2) - Math.floor(x * 2), Math.ceil((y + r.height) * 2) - Math.floor(y * 2)]; };
   if (mode === 'text') {
-    const els = [...document.querySelectorAll('.line')];
+    const els = [...qsa.call(document, '.line')];
     globalThis.__redpenEls = els;
-    return els.map(el => ({ id: 'L' + el.dataset.line, box: box(el), parent: null, text: cap(el.querySelector('.t').textContent), line: Number(el.dataset.line) }));
+    return els.map(el => ({ id: 'L' + el.dataset.line, box: box(el), parent: null, text: cap(textOf.call(one.call(el, '.t'))), line: Number(el.dataset.line) }));
   }
+  // 同一個父節點的兄弟序號只算一次（每個子元素都重算就是兄弟數的平方，審查 warning 3）
+  const nth = new Map();
+  const counted = new Set();
+  const nthOf = el => {
+    const p = parentOf.call(el);
+    if (!counted.has(p)) {
+      counted.add(p);
+      const seen = new Map();
+      for (const c of kidsOf.call(p)) {
+        const t = tagOf.call(c);
+        const k = (seen.get(t) ?? 0) + 1;
+        seen.set(t, k);
+        nth.set(c, k);
+      }
+    }
+    return nth.get(el);
+  };
   const selector = el => {
-    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
+    const id = idOf.call(el);
+    if (id && qsa.call(document, '#' + CSS.escape(id)).length === 1) return '#' + CSS.escape(id);
     const parts = []; let node = el;
     while (node && node !== document.body) {
-      const same = [...node.parentElement.children].filter(c => c.tagName === node.tagName);
-      parts.unshift(CSS.escape(node.tagName.toLowerCase()) + ':nth-of-type(' + (same.indexOf(node) + 1) + ')');
-      node = node.parentElement;
+      parts.unshift(CSS.escape(tagOf.call(node).toLowerCase()) + ':nth-of-type(' + nthOf(node) + ')');
+      node = parentOf.call(node);
     }
     return 'body > ' + parts.join(' > ');
   };
-  const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+  const visible = el => { const r = rectOf.call(el); const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const els = [...document.body.querySelectorAll('*')].filter(visible);
+  const els = [...qsaEl.call(document.body, '*')].filter(visible);
   const ids = new Map(els.map(el => [el, selector(el)]));
   globalThis.__redpenEls = els;
   return els.map(el => {
-    let parent = el.parentElement, up = null;
-    while (parent && parent !== document.documentElement) { if (ids.has(parent)) { up = ids.get(parent); break; } parent = parent.parentElement; }
-    return { id: ids.get(el), box: box(el), parent: up, text: cap(el.textContent), line: null };
+    let parent = parentOf.call(el), up = null;
+    while (parent && parent !== document.documentElement) { if (ids.has(parent)) { up = ids.get(parent); break; } parent = parentOf.call(parent); }
+    return { id: ids.get(el), box: box(el), parent: up, text: cap(textOf.call(el)), line: null };
   });
 })`;
 
@@ -110,7 +138,7 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
   const send = (method, params = {}) => browser.send(method, params, sessionId);
-  let worldId;   // 量測用的獨立 JS 世界（頁面的腳本碰不到，C-?/審查5）
+  let worldId;   // 量測用的獨立 JS 世界（頁面的腳本碰不到，審查5）
   const evaluate = async expression => {
     const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, contextId: worldId });
     if (result.exceptionDetails) throw new Error('拍圖時頁面出錯');
@@ -128,6 +156,8 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
     requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: type }, { name: 'Cache-Control', value: 'no-store' }],
     body: bytes.toString('base64'),
   }, sessionId);
+  // 主文件只供應一次（C-115）：之後任何文件請求（含指向自己的重新整理、location.reload()）都回 204，目前的文件保留。
+  let mainServed = false;
   const off = browser.on(async event => {
     if (event.sessionId === sessionId && event.method === 'Fetch.requestPaused') {
       const { requestId, request, resourceType } = event.params;
@@ -136,14 +166,14 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
         if (url.protocol === 'data:' || url.protocol === 'blob:') return await browser.send('Fetch.continueRequest', { requestId }, sessionId);
         const parts = url.origin === ORIGIN ? decodeParts(url.pathname) : null;
         const isMain = parts?.length === 1 && parts[0] === main.name;
-        if (resourceType === 'Document' && !isMain) {
+        if (resourceType === 'Document' && (!isMain || mainServed)) {
           if (url.origin !== ORIGIN) warnings.add('external_blocked');
           return await keep(requestId);
         }
         if (request.method !== 'GET') return await block(requestId);
         if (url.origin !== ORIGIN) return await block(requestId);
         if (!parts) return await missing(requestId);
-        if (isMain) return await fulfill(requestId, main.bytes, main.type);
+        if (isMain) { mainServed = true; return await fulfill(requestId, main.bytes, main.type); }
         const safe = assetParts(parts);
         const asset = folder && safe ? await readAsset(folder, safe) : null;
         if (!asset) return await missing(requestId);
@@ -189,7 +219,7 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
       const tileCount = Math.ceil(pageHeight / TILE_PX);
       if (tileCount > MAX_TILES) throw new Error(`超過 100 塊上限（這個檔有 ${tileCount} 塊）`);
       const items = checkItems(await evaluate(`${COLLECT}(${JSON.stringify(mode)})`));
-      const locate = `globalThis.__redpenEls.map(el => { const r = el.getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY]; })`;
+      const locate = `(() => { const rectOf = Element.prototype.getBoundingClientRect; return globalThis.__redpenEls.map(el => { const r = rectOf.call(el); return [r.left + scrollX, r.top + scrollY]; }); })()`;
       const before = await evaluate(locate);
       return { pageHeight, items, before, locate };
     })();

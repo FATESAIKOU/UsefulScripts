@@ -7,8 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { hold } from './lib/hold.mjs';
 import { launch } from './lib/chrome.mjs';
 import { renderImage, renderShots, MAX_SIDE } from './lib/render/image.mjs';
-import { render, EXTENSIONS } from './lib/render/index.mjs';
-import { textPage } from './lib/render/page.mjs';
+import { render, check, EXTENSIONS } from './lib/render/index.mjs';
 import { createServer } from './lib/server.mjs';
 import { createResult, planFile, validateMarks, writeResult } from './lib/result.mjs';
 import { reserveOutput, cleanupOutput, snapshot, openDraft, takeoverDraft, cleanDrafts, countUnsaved } from './lib/store.mjs';
@@ -18,7 +17,7 @@ import { parseReply, readReply } from './lib/reply.mjs';
 import { runSkill } from './lib/skill.mjs';
 
 const VERSION = '0.2.0';
-const usage = '用法: redpen [--no-open] [--out <資料夾>] [--] <圖片...>';
+const usage = '用法: redpen [--no-open] [--out <資料夾>] [--] <檔案...>';
 const renderUsage = '用法: redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片...>';
 const skillUsage = '用法: redpen skill install | remove | status';
 const skillActions = ['install', 'remove', 'status'];
@@ -38,7 +37,7 @@ const redpenPath = realpathSync(fileURLToPath(import.meta.url));
 const usagePath = path.join(path.dirname(redpenPath), 'AI-USAGE.md');
 const supported = EXTENSIONS;
 // render 用自己的清單：圈選之後會加入的檔型不會自動跟著開放。
-const renderImages = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.gif', 'image/gif']]);
+const renderImages = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
 function parse(args) {
   if (args.length === 1 && args[0] === '--help') return { text: help };
@@ -172,7 +171,7 @@ async function main() {
         if (seen.has(snap.realpath)) throw new Error('重複檔案');
         seen.add(snap.realpath);
         // 純文字在佔輸出資料夾、開 Chrome 之前就要是 UTF-8（C-96）
-        if (exts.get(ext) === 'text') textPage(snap.data);
+        check(snap, ext);
         return { snap, ext };
       } catch (error) { throw new Error(`${display(input)}: ${error.message}`); }
     });
