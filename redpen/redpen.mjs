@@ -58,7 +58,7 @@ async function main() {
       try {
         const ext = path.extname(input).toLowerCase();
         if (!supported.has(ext)) throw new Error('目前只支援 PNG、JPEG、WebP、GIF 圖片');
-        if (!statSync(input).isFile()) throw new Error('不是一般檔案');
+        if (!statSync(input, { throwIfNoEntry: false })?.isFile()) throw new Error('不是一般檔案或不存在');
         const snap = snapshot(input);
         if (seen.has(snap.realpath)) throw new Error('重複檔案');
         seen.add(snap.realpath);
@@ -67,7 +67,6 @@ async function main() {
     });
     await hold('after_snapshot');
     if (finished) return 2;
-    if (snaps.length > 100) throw new Error('超過 100 塊上限');
     output = reserveOutput(options.out);
     console.error(`redpen: dir ${output.dir}`);
     browser = await launch();
@@ -78,6 +77,7 @@ async function main() {
       if (finished) return 2;
       files.push({ ...rendered, snap, type: supported.get(ext) });
     }
+    if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
     const stateDir = process.env.REDPEN_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'redpen', 'drafts');
     for (const file of files) {
       const old = countUnsaved(stateDir, file.snap.realpath, file.snap.sha256);
@@ -92,12 +92,22 @@ async function main() {
     }
     cleanDrafts(stateDir, files.map(file => file.draft.dir));
     const result = createResult(files, output, {
-      onPublished: json => { publishedJson = json; hold('post_publish').then(() => { if (!finished) { finished = true; resolveDone({ code: 0, json }); } }); },
+      onPublished: json => {
+        publishedJson = json;
+        hold('post_publish').then(() => stop(0));
+      },
       onCancel: () => stop(2),
     });
     const callbacks = {
       ...result,
-      submit: async input => { await hold('pre_publish'); if (finished) throw Object.assign(new Error('cancelled'), { status: 409, code: 'stale_plan' }); return result.submit(input); },
+      // 發布後同一 planId 的 submit 要照樣 204，所以只有發布前才擋停止中的請求。
+      submit: async buf => {
+        if (!publishedJson) {
+          await hold('pre_publish');
+          if (finished) throw Object.assign(new Error('cancelled'), { status: 409, code: 'stale_plan' });
+        }
+        return result.submit(buf);
+      },
       doc: () => ({ files: files.map(file => ({ name: path.basename(file.snap.path), kind: file.kind, warnings: file.warnings, pages: file.pages.map(page => ({ width: page.width, height: page.height, items: page.items, tiles: page.tiles.map(({ y, height }) => ({ y, height })) })), rev: file.draft.rev, marks: file.draft.marks, restored: file.restored })) }),
       page: (f, p, t) => {
         const file = files[f];
@@ -109,9 +119,9 @@ async function main() {
     server = await createServer(callbacks, { graceMs: Number(process.env.REDPEN_CLOSE_GRACE_MS || 30000) });
     console.error(`redpen: ${server.url}`);
     if (!options.noOpen) {
-      const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-      const args = process.platform === 'darwin' ? ['-a', 'Google Chrome', server.url] : [server.url];
-      const opener = spawn(cmd, args, { stdio: 'ignore', detached: true });
+      const opener = process.platform === 'darwin'
+        ? spawn('open', ['-a', 'Google Chrome', server.url], { stdio: 'ignore', detached: true })
+        : spawn(process.env.CHROME || 'google-chrome', [server.url], { stdio: 'ignore', detached: true });
       opener.on('error', () => {});
       opener.unref();
     }

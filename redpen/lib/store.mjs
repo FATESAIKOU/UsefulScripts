@@ -52,9 +52,11 @@ export function reserveOutput(out) {
     }
   }
   const initial = fs.lstatSync(dir);
+  // 佔住期間持有 fd：資料夾的 inode 不會被別的目錄重用，核對時才分得出「換了一個新夾」。
+  const held = fs.openSync(dir, 'r');
   try {
-    const st = fs.lstatSync(dir);
-    if (!st.isDirectory() || st.isSymbolicLink() || (typeof process.getuid === 'function' && st.uid !== process.getuid()) || (st.mode & 0o022)) {
+    const st = fs.fstatSync(held);
+    if (!st.isDirectory() || (typeof process.getuid === 'function' && st.uid !== process.getuid()) || (st.mode & 0o022)) {
       throw fail('invalid_output', '輸出資料夾的身分或權限不符');
     }
     fs.accessSync(dir, fs.constants.W_OK);
@@ -63,8 +65,9 @@ export function reserveOutput(out) {
     if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== st.dev || current.ino !== st.ino) throw fail('output_changed', '輸出資料夾已被替換');
     const fd = fs.openSync(path.join(dir, '.redpen'), 'wx', 0o600);
     try { fs.fchmodSync(fd, 0o600); } finally { fs.closeSync(fd); }
-    return {dir:fs.realpathSync(dir), created, dev:st.dev, ino:st.ino, published:false, files:new Set(['.redpen'])};
+    return {dir:fs.realpathSync(dir), created, dev:st.dev, ino:st.ino, held, published:false, files:new Set(['.redpen'])};
   } catch (err) {
+    fs.closeSync(held);
     if (created) {
       try {
         const current = fs.lstatSync(dir);
@@ -121,7 +124,13 @@ export function publishOutput(output) {
   output.published = true;
 }
 export function cleanupOutput(output) {
-  if (output.published) return;
+  try {
+    if (!output.published) discardOutput(output);
+  } finally {
+    try { fs.closeSync(output.held); } catch {}
+  }
+}
+function discardOutput(output) {
   try { assertOutput(output); } catch { return; }
   for (const name of output.files) {
     try {
@@ -149,7 +158,7 @@ export function makeWorkDir() {
 export function cleanupWorkDir(dir) { fs.rmSync(dir, {recursive:true, force:true}); }
 export function snapshot(input) {
   const name = path.resolve(input);
-  const realpath = fs.realpathSync(name);
+  const realpath = fs.realpathSync.native(name);
   const data = fs.readFileSync(name);
   return {path:name, realpath, data, sha256:hash(data)};
 }
@@ -204,13 +213,12 @@ function writeRevision(draft, baseRev, marks) {
       try { fs.unlinkSync(target); } catch (err) { if (err.code !== 'ENOENT') throw err; }
       return false;
     }
+    // 寫成之後才清舊版與暫存；清不掉只留著（讀取永遠取最高版），不往外丟。
     for (const rev of revisions(draft.dir)) {
-      if (rev < next) {
-        try { fs.unlinkSync(path.join(draft.dir, revName(rev))); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-      }
+      if (rev < next) try { fs.unlinkSync(path.join(draft.dir, revName(rev))); } catch {}
     }
     return true;
-  } finally { try { fs.unlinkSync(temp); } catch (err) { if (err.code !== 'ENOENT') throw err; } }
+  } finally { try { fs.unlinkSync(temp); } catch {} }
 }
 export function takeoverDraft(draft, afterRead) {
   for (;;) {
@@ -241,22 +249,25 @@ export function markSent(draft, indexes) {
   draft.marks = marks;
   return true;
 }
+// 清理是順手做的：列不到、刪不掉就略過，不擋啟動。
 export function cleanDrafts(stateDir, keepDirs = [], now = Date.now()) {
   const keep = new Set(keepDirs.map(p=>path.resolve(p)));
   let parents;
-  try { parents = fs.readdirSync(stateDir, {withFileTypes:true}); } catch (err) { if (err.code === 'ENOENT') return; throw err; }
+  try { parents = fs.readdirSync(stateDir, {withFileTypes:true}); } catch { return; }
   for (const parent of parents) {
     if (!parent.isDirectory() || !/^[a-f0-9]{64}$/.test(parent.name)) continue;
     const parentDir = path.join(stateDir, parent.name);
-    for (const entry of fs.readdirSync(parentDir, {withFileTypes:true})) {
+    let entries;
+    try { entries = fs.readdirSync(parentDir, {withFileTypes:true}); } catch { continue; }
+    for (const entry of entries) {
       if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
       const dir = path.join(parentDir, entry.name);
       if (keep.has(path.resolve(dir))) continue;
       try {
         if (now - fs.statSync(dir).mtimeMs > 30*24*60*60*1000) fs.rmSync(dir, {recursive:true, force:true});
-      } catch (err) { if (err.code !== 'ENOENT') throw err; }
+      } catch {}
     }
-    try { fs.rmdirSync(parentDir); } catch (err) { if (err.code !== 'ENOTEMPTY' && err.code !== 'ENOENT') throw err; }
+    try { fs.rmdirSync(parentDir); } catch {}
   }
 }
 export function countUnsaved(stateDir, realpath, sha256) {

@@ -97,7 +97,7 @@ test('C-67 C-68 C-69 清理身分核對與發布', t=>{
   store.cleanupOutput(out);
   assert.equal(fs.readFileSync(path.join(dest,'feedback.json'),'utf8'),'{}');
   const other = store.reserveOutput(path.join(dir,'other'));
-  fs.renameSync(other.dir,other.dir+'-old');
+  fs.rmSync(other.dir,{recursive:true});
   fs.mkdirSync(other.dir);
   fs.writeFileSync(path.join(other.dir,'keep'),'假');
   assert.throws(()=>store.writeOutput(other,'shot.png','x'),{code:'output_changed'});
@@ -244,4 +244,166 @@ test('C-61 接手讀完時舊行程存檔，接手重讀', async t=>{
   await done;
   assert.deepEqual(JSON.parse(stdout.split('\n')[1]).marks,marks);
   assert.throws(()=>store.saveDraft(draft,draft.rev,[]),{code:'taken_over'});
+});
+
+const day = 24*60*60*1000;
+const versions = draft => fs.readdirSync(draft.dir).filter(n=>/^v\d{16}\.json$/.test(n));
+
+test('C-14 草稿 29 天內留著、超過 30 天才刪', t=>{
+  const dir = root(t);
+  const now = Date.parse('2020-03-01T00:00:00Z');
+  const fresh = store.openDraft(dir,'/fresh',sha);
+  const stale = store.openDraft(dir,'/stale',sha);
+  store.takeoverDraft(fresh);
+  store.takeoverDraft(stale);
+  fs.utimesSync(fresh.dir,(now-29*day)/1000,(now-29*day)/1000);
+  fs.utimesSync(stale.dir,(now-31*day)/1000,(now-31*day)/1000);
+  store.cleanDrafts(dir,[],now);
+  assert.equal(fs.existsSync(fresh.dir),true);
+  assert.equal(fs.existsSync(stale.dir),false);
+});
+
+test('C-14 清理列不到或刪不掉的草稿就略過，不擋啟動', t=>{
+  const dir = root(t);
+  const now = Date.parse('2020-03-01T00:00:00Z');
+  const then = new Date('2020-01-01T00:00:00Z');
+  const locked = store.openDraft(dir,'/locked',sha);
+  const unreadable = store.openDraft(dir,'/unreadable',sha);
+  const old = store.openDraft(dir,'/old',sha2);
+  for (const draft of [locked,unreadable,old]) { store.takeoverDraft(draft); fs.utimesSync(draft.dir,then,then); }
+  const unreadableParent = path.dirname(unreadable.dir);
+  fs.chmodSync(locked.dir,0o500);
+  fs.chmodSync(unreadableParent,0o000);
+  try {
+    assert.doesNotThrow(()=>store.cleanDrafts(dir,[],now));
+    assert.equal(fs.existsSync(old.dir),false);
+    assert.equal(fs.existsSync(locked.dir),true);
+  } finally {
+    fs.chmodSync(unreadableParent,0o700);
+    fs.chmodSync(locked.dir,0o700);
+  }
+});
+
+test('C-11 接手寫版時若已有更高版號，重讀後接在它上面', t=>{
+  const dir = root(t);
+  const a = store.openDraft(dir,'/sample',sha);
+  store.takeoverDraft(a);
+  const b = store.openDraft(dir,'/sample',sha);
+  const c = store.openDraft(dir,'/sample',sha);
+  const later = [{comment:'丙'}];
+  const newest = [{comment:'丁'}];
+  let raced = false;
+  const r = store.takeoverDraft(b,()=>{
+    if (raced) return;
+    raced = true;
+    store.takeoverDraft(c);
+    store.saveDraft(c,c.rev,later);
+    store.saveDraft(c,c.rev,newest);
+  });
+  assert.deepEqual(r,{rev:5,marks:newest});
+  assert.deepEqual(store.readDraft(b),{rev:5,marks:newest});
+});
+
+test('C-11 寫成新版後只留最高版', t=>{
+  const dir = root(t);
+  const draft = store.openDraft(dir,'/sample',sha);
+  store.takeoverDraft(draft);
+  store.saveDraft(draft,draft.rev,marks);
+  store.saveDraft(draft,draft.rev,[]);
+  assert.deepEqual(versions(draft),['v0000000000000003.json']);
+});
+
+test('C-11 寫成新版後清舊版失敗不往外丟，新版已寫成', t=>{
+  const dir = root(t);
+  const draft = store.openDraft(dir,'/sample',sha);
+  store.takeoverDraft(draft);
+  const old = path.join(draft.dir,'v0000000000000000.json');
+  fs.mkdirSync(old);
+  assert.equal(store.saveDraft(draft,draft.rev,marks).rev,2);
+  assert.deepEqual(store.readDraft(draft),{rev:2,marks});
+  assert.equal(fs.statSync(old).isDirectory(),true);
+});
+
+test('C-65 非空的輸出夾拒絕，原內容不動', t=>{
+  const dir = root(t);
+  const full = path.join(dir,'full');
+  fs.mkdirSync(full);
+  fs.writeFileSync(path.join(full,'feedback.json'),'{}');
+  assert.throws(()=>store.reserveOutput(full),{code:'invalid_output'});
+  assert.deepEqual(fs.readdirSync(full),['feedback.json']);
+});
+
+test('C-65 群組或其他人可寫的輸出夾拒絕', t=>{
+  const dir = root(t);
+  for (const mode of [0o770,0o707]) {
+    const writable = path.join(dir,`w${mode}`);
+    fs.mkdirSync(writable);
+    fs.chmodSync(writable,mode);
+    assert.throws(()=>store.reserveOutput(writable),{code:'invalid_output'},`mode ${mode.toString(8)}`);
+    assert.deepEqual(fs.readdirSync(writable),[]);
+  }
+});
+
+test('C-65 指到空夾的連結（含尾端斜線）拒絕，目標不動', t=>{
+  const dir = root(t);
+  const empty = path.join(dir,'empty');
+  fs.mkdirSync(empty,{mode:0o700});
+  const link = path.join(dir,'link');
+  fs.symlinkSync(empty,link);
+  assert.throws(()=>store.reserveOutput(link),{code:'invalid_output'});
+  assert.throws(()=>store.reserveOutput(link+'/'),{code:'invalid_output'});
+  assert.deepEqual(fs.readdirSync(empty),[]);
+});
+
+test('C-66 佔住的空夾第二次拿會被拒，且 .redpen 存在', t=>{
+  const dir = root(t);
+  const dest = path.join(dir,'slot');
+  const first = store.reserveOutput(dest);
+  assert.equal(fs.statSync(path.join(dest,'.redpen')).mode & 0o777,0o600);
+  assert.throws(()=>store.reserveOutput(dest),{code:'invalid_output'});
+  store.cleanupOutput(first);
+});
+
+test('C-67 寫檔前核對：替換後不在新夾留暫存檔', t=>{
+  const dir = root(t);
+  const dest = path.join(dir,'out');
+  const out = store.reserveOutput(dest);
+  fs.rmSync(dest,{recursive:true});
+  fs.mkdirSync(dest);
+  fs.writeFileSync(path.join(dest,'keep'),'假');
+  assert.throws(()=>store.writeOutput(out,'shot.png','x'),{code:'output_changed'});
+  assert.deepEqual(fs.readdirSync(dest),['keep']);
+  store.cleanupOutput(out);
+  assert.equal(fs.readFileSync(path.join(dest,'keep'),'utf8'),'假');
+});
+
+test('C-67 不覆蓋輸出夾裡不是自己寫的既有檔', t=>{
+  const dir = root(t);
+  const dest = path.join(dir,'out');
+  const out = store.reserveOutput(dest);
+  fs.writeFileSync(path.join(dest,'shot.png'),'別人的');
+  assert.throws(()=>store.writeOutput(out,'shot.png','新'),{code:'invalid_name'});
+  assert.equal(fs.readFileSync(path.join(dest,'shot.png'),'utf8'),'別人的');
+  store.cleanupOutput(out);
+  assert.equal(fs.readFileSync(path.join(dest,'shot.png'),'utf8'),'別人的');
+});
+
+test('C-67 清理前核對身分：換掉的夾不刪檔、不 rmdir', t=>{
+  const dir = root(t);
+  const dest = path.join(dir,'out');
+  const out = store.reserveOutput(dest);
+  fs.rmSync(dest,{recursive:true});
+  fs.mkdirSync(dest);
+  fs.writeFileSync(path.join(dest,'.redpen'),'新');
+  store.cleanupOutput(out);
+  assert.equal(fs.readFileSync(path.join(dest,'.redpen'),'utf8'),'新');
+});
+
+test('C-54 快照的 realpath 用原生版本（解開連結）', t=>{
+  const dir = root(t);
+  const real = path.join(dir,'real.png');
+  fs.writeFileSync(real,'x');
+  const link = path.join(dir,'link.png');
+  fs.symlinkSync(real,link);
+  assert.equal(store.snapshot(link).realpath,fs.realpathSync.native(real));
 });
