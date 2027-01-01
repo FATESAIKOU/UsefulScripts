@@ -1,12 +1,12 @@
 // 輸入（view）：指標（圈選、點元素）、鍵盤、按鈕與短語的接線。決定（能不能圈、要不要換頁）在 logic 與其他 view 檔。
 import { PHRASES, parentOf, markFromItem, markFromArea, boundsOf } from '../../core/core.js';
 import { s, current, page, typed, undoLast, resendAll, innermost } from '../logic/state.js';
-import { narrow } from './layout.js';
+import { narrow, availHeight } from './layout.js';
 import { touch } from './touch.js';
 import { toggleDrawer, closeDrawer } from './drawer.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
-import { live, point, unit, visibleReady, scheduleDraw, sheet, stage, resetZoom } from './canvas.js';
+import { live, point, unit, visibleReady, scheduleDraw, sheet, stage, resetZoom, openingPending } from './canvas.js';
 import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText, adjustForKeyboard, selectPoint } from './editor.js';
 import { render, refresh, step, watchBand } from './screen.js';
 import { requestSubmit, requestCancel, confirmSend, closeConfirm } from './submit.js';
@@ -150,6 +150,13 @@ export function attach() {
   addEventListener('keydown', onKey);
   let orientation = `${screen.orientation?.angle ?? ''}/${innerWidth > innerHeight}`;
   let viewportWidth = innerWidth;
+  // 可用高度變高（鍵盤收起）：開啟倍率待重算，使用者的縮放不動；變矮（鍵盤出現）不算
+  let viewportHeight = availHeight();
+  const viewportResized = () => {
+    const now = availHeight();
+    if (deps.touch && now > viewportHeight) openingPending();
+    viewportHeight = now;
+  };
   addEventListener('resize', () => {
     const now = `${screen.orientation?.angle ?? ''}/${innerWidth > innerHeight}`;
     if (innerWidth !== viewportWidth) {
@@ -157,13 +164,14 @@ export function attach() {
       orientation = now;
       viewportWidth = innerWidth;
     }
+    viewportResized();
     if (!narrow()) s.drawer = '';   // 變寬了就沒有抽屜（電腦寬度用不到）
     if (!s.files.length) return;    // 還沒載好：畫面還沒有東西可以重排
     refresh();
     scheduleDraw();
     if (deps.touch) requestAnimationFrame(adjustForKeyboard);
   });
-  visualViewport?.addEventListener('resize', () => { placeEditor(); if (s.files.length) { refresh(); requestAnimationFrame(adjustForKeyboard); } });
+  visualViewport?.addEventListener('resize', () => { viewportResized(); placeEditor(); if (s.files.length) { refresh(); requestAnimationFrame(adjustForKeyboard); } });
   stage.addEventListener('scroll', scheduleDraw);
 
   $('parent').onclick = () => {

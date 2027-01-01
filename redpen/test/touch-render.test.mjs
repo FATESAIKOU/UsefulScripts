@@ -83,7 +83,18 @@ async function touchPage(query, w, h, angle = 0) {
     await send('touchStart', [tp(7, r.x + r.w / 2, r.y + r.h / 2)]); await send('touchEnd', []);
     await p.waitFor("!document.querySelector('#editor').hidden"); await frames();
   };
-  return { p, metrics, frames, rect, pinch, tap, evaluate: p.evaluate.bind(p), async close() { await p.close(); await server.close(); } };
+  // tapAt：舞台中心加上偏移點一下（小框已開著時會換框）；panBy：雙指同時平移（距離不變，倍率不變）
+  const tapAt = async (dx, dy) => {
+    const b = await p.evaluate("(() => { const r = document.querySelector('#stage').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+    await send('touchStart', [tp(7, b.x + dx, b.y + dy)]); await send('touchEnd', []); await frames();
+  };
+  const panBy = async (dx, dy) => {
+    const b = await p.evaluate("(() => { const r = document.querySelector('#stage').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+    await send('touchStart', [tp(1, b.x - 20, b.y)]); await send('touchStart', [tp(1, b.x - 20, b.y), tp(2, b.x + 20, b.y)]);
+    await send('touchMove', [tp(1, b.x - 20 + dx, b.y + dy), tp(2, b.x + 20 + dx, b.y + dy)]);
+    await send('touchEnd', [tp(1, b.x - 20 + dx, b.y + dy)]); await send('touchEnd', []); await frames();
+  };
+  return { p, metrics, frames, rect, pinch, tap, tapAt, panBy, evaluate: p.evaluate.bind(p), async close() { await p.close(); await server.close(); } };
 }
 test('C-259 小框開著（鍵盤在）換方向，開啟倍率不用被壓矮的高算；關框後是正確的開啟倍率', async () => {
   const t = await touchPage('touch&wide&multi', 844, 390, 90);   // 橫拿、鍵盤收起：參考值
@@ -137,5 +148,67 @@ test('C-266 提示列高變了，開啟倍率用實際的提示列高：重算�
     assert.ok(await t.evaluate("document.querySelector('#band').offsetHeight") > 60, '警告換了，提示列應該變多行');
     const got = await sheetH(t);
     assert.ok(Math.abs(got - want) < 2, `重算的圖高 ${got}，同樣內容的新頁是 ${want}`);
+  } finally { await t.close(); }
+});
+test('C-267 小框開著（鍵盤在）換方向後，三條路徑收起鍵盤並關框，圖寬都等於沒開框的同尺寸（橫拿 844×390）', async () => {
+  const ref = await touchPage('touch&wide&multi', 844, 390, 90);
+  const want = (await ref.rect()).w; await ref.close();
+  // 起點：直拿開框 → 鍵盤出現（高 544）→ 橫拿並鍵盤在（可用高 180）
+  const start = async () => {
+    const t = await touchPage('touch&wide&multi', 390, 844, 0);
+    await t.tap(); await t.metrics(390, 544, 0); await t.frames();
+    await t.metrics(844, 180, 90); await t.frames(4);
+    return t;
+  };
+  const check = (t, label, got) => assert.ok(Math.abs(got - want) < 1, JSON.stringify({ path: label, want, got }));
+  // A：關框，再收鍵盤
+  const a = await start();
+  try {
+    await a.evaluate("document.querySelector('#close').click()"); await a.frames(4);
+    await a.metrics(844, 390, 90); await a.frames(4);
+    check(a, 'A', (await a.rect()).w);
+  } finally { await a.close(); }
+  // B：點別處（換成另一則意見）、關框，再收鍵盤
+  const b = await start();
+  try {
+    const kb = (await b.rect()).w;
+    await b.tapAt(100, 0);
+    assert.ok(Math.abs((await b.rect()).w - kb) < 1, '鍵盤還在、小框開著時點別處，圖不該重算');
+    await b.evaluate("document.querySelector('#close').click()"); await b.frames(4);
+    await b.metrics(844, 390, 90); await b.frames(4);
+    check(b, 'B', (await b.rect()).w);
+  } finally { await b.close(); }
+  // C：雙指平移（距離不變）後，關框，再收鍵盤
+  const c = await start();
+  try {
+    await c.panBy(-120, 0);
+    await c.evaluate("document.querySelector('#close').click()"); await c.frames(4);
+    await c.metrics(844, 390, 90); await c.frames(4);
+    check(c, 'C', (await c.rect()).w);
+  } finally { await c.close(); }
+});
+test('C-268 橫拿開框後直拿，雙指平移再關框：倍率是直拿的開啟倍率（不是橫拿時的）', async () => {
+  const ref = await touchPage('touch&wide&multi', 390, 844, 0);
+  const want = (await ref.rect()).w; await ref.close();
+  const t = await touchPage('touch&wide&multi', 844, 390, 90);
+  try {
+    await t.tap(); await t.metrics(390, 844, 0); await t.frames(4);
+    await t.panBy(20, 0);
+    await t.evaluate("document.querySelector('#close').click()"); await t.frames(4);
+    const got = (await t.rect()).w;
+    assert.ok(Math.abs(got - want) < 1, JSON.stringify({ want, got }));
+  } finally { await t.close(); }
+});
+test('C-269 沒旋轉時，鍵盤出現、關框、鍵盤收起，圖寬全程不變', async () => {
+  const t = await touchPage('touch&wide&multi', 390, 844, 0);
+  try {
+    const w0 = (await t.rect()).w;
+    await t.tap(); await t.metrics(390, 544, 0); await t.frames(4);
+    const kb = (await t.rect()).w;
+    await t.evaluate("document.querySelector('#close').click()"); await t.frames(4);
+    const closed = (await t.rect()).w;
+    await t.metrics(390, 844, 0); await t.frames(4);
+    const shown = (await t.rect()).w;
+    assert.ok([kb, closed, shown].every(w => Math.abs(w - w0) < 1), JSON.stringify({ w0, kb, closed, shown }));
   } finally { await t.close(); }
 });

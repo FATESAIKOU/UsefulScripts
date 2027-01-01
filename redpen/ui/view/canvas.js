@@ -29,16 +29,19 @@ let frameReq = 0;
 
 const isLong = pg => ['html', 'text'].includes(current().kind) || (deps.touch ? pg.height >= 3 * pg.width : pg.height > 3 * pg.width);
 let openingScale = 1;
-// 要重算開啟倍率（換頁、旋轉）。觸控的使用者縮放過就清掉，之後不再自動改他的倍率
-let resetScale = true;
+// resetScale：開啟倍率待重算（換頁、換方向，或可用高度變高）；userScaled：使用者縮放過，重算時不丟掉他的倍率
+let resetScale = true, userScaled = false;
 export const opening = () => openingScale;
-export function resetZoom() { resetScale = true; }
-// 觸控的手動縮放：同步畫一次（一個畫格最多一次由呼叫端的畫格保證）
+// 換頁、換方向：開啟倍率與使用者的縮放都重設
+export function resetZoom() { resetScale = true; userScaled = false; }
+// 可用高度變高（鍵盤收起）：只待重算，使用者的縮放不動
+export function openingPending() { resetScale = true; }
+// 觸控的手動縮放：倍率真的改變才算使用者縮放；同步畫一次（一個畫格最多一次由呼叫端的畫格保證）
 export function zoom(scale) {
   cancelAnimationFrame(frameReq);
   frameReq = 0;
+  if (scale !== live.scale) userScaled = true;
   live.scale = scale;
-  resetScale = false;
   drawTiles();
 }
 // 螢幕像素的線寬與虛線（觸控、窄版）；電腦寬度照圖寬算
@@ -111,14 +114,17 @@ function drawCanvas(c, tile, image, shot, numbered) {
   c.dataset.drawn = pageKey();
 }
 
-export function drawTiles() {
+// layoutOnly：只排版（開框前量 --touch-top 用），不重算開啟倍率；換了頁例外，排版要用新頁的倍率
+export function drawTiles(layoutOnly = false) {
   const f = current();
   const pg = page();
+  let pageChanged = false;
   if (layoutKey !== pageKey()) {
     for (const key of [...bitmaps.keys()]) if (!singleTileKey(key)) releaseTile(key);
     setKeep(new Set());
     layoutKey = pageKey();
-    resetScale = true;
+    resetZoom();
+    pageChanged = true;
   }
   const tiles = pg.tiles;
   const numbered = numberMarks(f.marks.filter(m => !m.sent));
@@ -126,11 +132,11 @@ export function drawTiles() {
   const shot = { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns };
   // 警告列先顯示（它的高度影響 Hv）；版面先行：只由分塊資料與 s 決定，不等圖
   renderWarnings(f.warnings || []);
-  // 開啟倍率：提示列高先量（它影響可用高）；小框開著（鍵盤在）時不算，收起後再算；觸控的使用者縮放不動
-  if (!deps.touch || (resetScale && !s.editor)) {
+  // 開啟倍率：提示列高先量（它影響可用高）；小框開著（鍵盤在）時不算，收起後再算；使用者縮放過就保留他的倍率
+  if (!deps.touch || (resetScale && !s.editor && (!layoutOnly || pageChanged))) {
     syncBanner();
-    live.scale = scaleFor(pg);
-    openingScale = live.scale;
+    openingScale = scaleFor(pg);
+    live.scale = userScaled ? Math.max(live.scale, openingScale) : openingScale;
     resetScale = false;
   }
   while (tileCanvases.length < tiles.length) tileCanvases.push(addTileCanvas());

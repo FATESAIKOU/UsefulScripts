@@ -196,3 +196,30 @@ test('C-265 從清單點另一頁的意見：小框的 --touch-top 是那一頁�
     assert.ok(Math.abs(atOpen-natural)<1,JSON.stringify({atOpen,natural}));
   } finally {await s.close();}
 });
+test('C-270 同一頁從清單點遠處的意見，關框回到點之前的捲動位置', async () => {
+  const s=await scene('touch&wide&multi&long&farmark'),p=s.p; try {
+    await p.evaluate("document.querySelector('#stage').scrollTop = 120"); await frames(p);
+    const before=await p.evaluate("document.querySelector('#stage').scrollTop");
+    assert.ok(before > 0, '沒有可捲動的空間，這條測試驗不出東西');
+    await p.evaluate("[...document.querySelectorAll('button.say')].find(b => b.textContent.includes('遠處的意見')).click()");
+    await p.waitFor("!document.querySelector('#editor').hidden"); await frames(p);
+    await p.evaluate("document.querySelector('#close').click()"); await frames(p);
+    const after=await p.evaluate("document.querySelector('#stage').scrollTop");
+    assert.ok(Math.abs(after-before)<1, JSON.stringify({before,after}));
+  } finally {await s.close();}
+});
+test('C-271 放手前排著的移動先套用：第二指放手當下倍率已是移動後的（畫格凍結時也一樣）', async () => {
+  const s=await scene(),p=s.p; try {
+    const a=await rects(p), x=a.s.x+a.s.w/2, y=a.s.y+a.s.h/2;
+    // 凍結畫格：移動只能排著，要等放手當下才套用
+    await p.evaluate("(() => { window.requestAnimationFrame = () => 1; window.cancelAnimationFrame = () => {}; })()");
+    const before=(await rects(p)).c.w;
+    await send(p,'touchStart',[tp(1,x-30,y)]);
+    await send(p,'touchStart',[tp(1,x-30,y),tp(2,x+30,y)]);
+    await send(p,'touchMove',[tp(1,x-60,y-20),tp(2,x+60,y-20)]);
+    assert.equal((await rects(p)).c.w,before,'移動還沒排完就變了，這條測試驗不出東西');
+    await send(p,'touchEnd',[tp(1,x-60,y-20)]);   // 放第二指：排著的移動要先套用
+    const after=(await rects(p)).c.w;
+    assert.ok(after>before*1.8,JSON.stringify({before,after}));
+  } finally {await s.close();}
+});

@@ -36,7 +36,7 @@ const tilePng = await new Promise(resolve => {
 
 const doc = {
   files: [{
-    name: 'a.png', kind: 'image', warnings: query.has('warn') ? ['external_blocked', 'clipped_width', 'layout_moved', 'no_text_layer', 'marks_moved'] : [], rev: 1, marks: [...Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed', ...(query.has('sent') ? { sent: true } : {}) })), ...(query.has('tall') ? [{ id: 'p2', page: 2, box: [100, 100, 200, 80], itemId: null, label: '第二頁', comment: '第二頁的意見', input: 'typed' }] : [])], restored: false,
+    name: 'a.png', kind: 'image', warnings: query.has('warn') ? ['external_blocked', 'clipped_width', 'layout_moved', 'no_text_layer', 'marks_moved'] : [], rev: 1, marks: [...Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed', ...(query.has('sent') ? { sent: true } : {}) })), ...(query.has('tall') ? [{ id: 'p2', page: 2, box: [100, 100, 200, 80], itemId: null, label: '第二頁', comment: '第二頁的意見', input: 'typed' }] : []), ...(query.has('farmark') ? [{ id: 'far', page: 1, box: [100, 3000, 200, 100], itemId: null, label: '遠處', comment: '遠處的意見', input: 'typed' }] : [])], restored: false,
     pages: Array.from({ length: query.has('multi') ? 2 : 1 }, (_, i) => { const h = i === 1 && query.has('tall') ? imageHeight * 2 : imageHeight; return { width: imageWidth, height: h, items: [], tiles: [{ y: 0, height: h }] }; }),
   }],
 };

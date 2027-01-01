@@ -58,8 +58,8 @@ export function openEditor(target, index = null, text = '', id = null) {
   s.wholePending = '';
   if (s.busy || s.finished) return;
   if (deps.touch && !s.editor) {
-    drawTiles();   // 換頁後還沒排版時先排（--touch-top 要是這一頁的位置）
-    savedScroll = { top: stage.scrollTop, left: stage.scrollLeft };
+    savedScroll = { top: stage.scrollTop, left: stage.scrollLeft };   // 先記：排版可能捲到待跳的框
+    drawTiles(true);   // 換頁後還沒排版時先排（--touch-top 要是這一頁的位置）；倍率留到關框後算
     movedByTouch = false;
     stage.style.setProperty('--touch-top', `${sheet.offsetTop}px`);
     stage.classList.add('editing');
