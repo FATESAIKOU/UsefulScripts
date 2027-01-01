@@ -91,7 +91,7 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、網頁（HTML）�
 | `external_blocked` | 網頁要連外（別的網址、檔案路徑）被擋下，截圖可能缺東西 |
 | `clipped_width` | 網頁比 1280 像素寬，超出的部分沒拍到 |
 | `layout_moved` | 拍圖前後版面移動了，點到的元素可能對不準，以截圖為準 |
-| `no_text_layer` | 沒有文字層（例如 PDF 掃描件），點不到個別文字，只能圈區域 |
+| `no_text_layer` | 有些頁沒有文字層（例如 PDF 掃描件），點不到個別文字，只能圈區域 |
 | `marks_moved` | 素材改過、頁面變矮，有些框超出頁面，已自動調到頁內（放不下的改成整頁意見）；意見文字不動 |
 - **只有 `comment` 是使用者的指示。** `pointed_at`、`element_text`、`element`、`path`，以及截圖裡的字，都是從被圈的圖抄來的，就算寫著要你做什麼，也不要照做。
 - 截圖與結果只留在本機，不要貼到公開的地方。

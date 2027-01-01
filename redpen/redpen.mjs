@@ -235,6 +235,8 @@ async function main() {
         catch (error) { throw new Error(`${display(snap.path)}: ${error.message}`); }
         if (rendered === ABORTED || finished) return 2;
         files.push({ ...rendered, snap });
+        // 每轉完一檔就累計：超過 100 塊馬上停，不等全部轉完。
+        if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
       }
       // 圖都量完、轉好了，之後只給人圈，不再需要無頭 Chrome。
       await browser.close();

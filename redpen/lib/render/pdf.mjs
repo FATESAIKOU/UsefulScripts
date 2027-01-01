@@ -104,17 +104,16 @@ async function tool(name, args, { timeoutMs, signal, totalMs }) {
     throw new Error(`無法執行 ${name}`);
   }
   if (outcome.code === null) throw new Error(`${name} 被中途結束`);
-  if (outcome.code !== 0) throw new Error(`${name} 讀不了這個 PDF（結束碼 ${outcome.code}）`);
+  if (outcome.code !== 0) throw new Error(`${name} 讀不了這個 PDF（結束碼 ${outcome.code}）（可能有密碼或檔案損壞）`);
 }
 
 // 轉一個 PDF 檔。workDir 必給（redpen 建、轉完就收）；轉換器不自己建。
 export async function renderPdf(snap, { workDir, signal } = {}) {
   if (workDir === undefined) throw new Error('PDF 需要工作資料夾');
-  const root = workDir;
   const totalMs = Number(process.env.REDPEN_RENDER_TIMEOUT_MS || TOTAL_MS);
   const deadline = Date.now() + totalMs;
   // 每個檔一個子資料夾（0700，mkdir 不帶 recursive）；輸入與輸出都用固定檔名，原檔名不進指令列。
-  const dir = path.join(root, `pdf-${randomBytes(6).toString('hex')}`);
+  const dir = path.join(workDir, `pdf-${randomBytes(6).toString('hex')}`);
   mkdirSync(dir, { mode: 0o700 });
   const input = path.join(dir, 'input.pdf');
   writeFileSync(input, snap.data, { flag: 'wx', mode: 0o600 });
@@ -132,7 +131,9 @@ export async function renderPdf(snap, { workDir, signal } = {}) {
   let noText = false;
   const out = pages.map((page, k) => {
     const png = readFileSync(path.join(dir, names.get(k + 1)));
-    const size = pngSize(png);
+    let size;
+    try { size = pngSize(png); }
+    catch { throw new Error('pdftoppm 的輸出不是 PNG'); }
     const items = placePage(page, size);
     if (items.length === 0) noText = true;
     return { width: size.width, height: size.height, tiles: [{ png, y: 0, height: size.height }], items };

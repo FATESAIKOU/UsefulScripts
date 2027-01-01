@@ -87,3 +87,16 @@ test('C-104 頁數與 PNG 檔頭：pngNames 要 1～N 各一個；pngSize 讀寬
   assert.deepEqual(pngSize(header), { width: 400, height: 600 });
   assert.throws(() => pngSize(Buffer.alloc(24)), /PNG/);
 });
+
+test('C-104 行的序號整頁連續：一頁兩個區塊（第一塊兩行、第二塊一行）→ b1-l1、b1-l2、b2-l3，不隨區塊重來', () => {
+  const box = (a, b, c, d) => `xMin="${a}" yMin="${b}" xMax="${c}" yMax="${d}"`;
+  const word = (x, y, text) => `<word ${box(x, y, x + 20, y + 10)}>${text}</word>`;
+  const html = `<doc><page width="300.000000" height="200.000000"><flow>` +
+    `<block ${box(10, 10, 100, 40)}><line ${box(10, 10, 100, 20)}>${word(10, 10, 'A')}</line><line ${box(10, 25, 100, 35)}>${word(10, 25, 'B')}</line></block>` +
+    `<block ${box(10, 100, 100, 120)}><line ${box(10, 100, 100, 120)}>${word(10, 100, 'C')}</line></block>` +
+    `</flow></page></doc>`;
+  const [page] = parseBbox(html);
+  const items = placePage(page, png(600, 400));
+  assert.deepEqual(items.map(i => i.id), ['b1', 'b1-l1', 'b1-l2', 'b2', 'b2-l3']);
+  assert.equal(items.find(i => i.id === 'b2-l3').parent, 'b2');
+});

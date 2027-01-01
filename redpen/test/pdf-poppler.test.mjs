@@ -97,3 +97,25 @@ test('C-22 純圖 PDF → no_text_layer、無元素（頁仍有圖）', async t 
     assert.equal(result.pages[0].tiles[0].png.readUInt32BE(16) > 0, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('C-22 CropBox 不從原點起：框蓋到字的墨（真 poppler；守 -cropbox）', async t => {
+  if (!ready(t)) return;
+  const dir = mkdtempSync(path.join(tmpdir(), 'redpen-c22-crop-'));
+  try {
+    const data = makeTextPdf([{ w: 300, h: 200, crop: [40, 30, 260, 170], text: [{ x: 60, y: 60, str: 'Crop' }] }]);
+    const result = await renderPdf({ data }, { workDir: dir });
+    assert.equal(result.pages.length, 1);
+    const line = result.pages[0].items.find(i => i.parent !== null);
+    assert.ok(line, '有元素');
+    assert.equal(line.text, 'Crop');
+    const pdfFile = path.join(dir, 'crop.pdf');
+    writeFileSync(pdfFile, data);
+    const prefix = path.join(dir, 'gray');
+    assert.equal(spawnSync('pdftoppm', ['-gray', '-scale-to', '2000', '-cropbox', pdfFile, prefix]).status, 0);
+    const [gray] = readdirSync(dir).filter(name => /^gray-\d+\.pgm$/.test(name));
+    const pgm = readPgm(path.join(dir, gray));
+    assert.equal(pgm.width, result.pages[0].width, '寬與產品的 CropBox 圖一致');
+    assert.equal(pgm.height, result.pages[0].height, '高與產品的 CropBox 圖一致');
+    assert.ok(inkIn(pgm, line.box), '框裡有墨（沒用 -cropbox 時座標會偏）');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

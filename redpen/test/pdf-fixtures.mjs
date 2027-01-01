@@ -20,7 +20,8 @@ export function makeTextPdf(pages) {
     objs.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
     const contentId = objs.length;
     const rotate = page.rotate ? ` /Rotate ${page.rotate}` : '';
-    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.w} ${page.h}]${rotate} /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`);
+    const crop = page.crop ? ` /CropBox [${page.crop.join(' ')}]` : '';
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.w} ${page.h}]${crop}${rotate} /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`);
     kids.push(`${objs.length} 0 R`);
   }
   objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';

@@ -180,3 +180,64 @@ test('C-106 render 子指令收 .pptx 時照原本的「目前只支援…圖片
     assert.doesNotMatch(result.stderr, /匯出/);
   } finally { rmSync(box.dir, { recursive: true, force: true }); }
 });
+
+test('C-102 CLI：工具往 stdout、stderr 寫的字不外洩；讀不了 → 1，stderr 有檔名、stdout 空', () => {
+  const box = sandbox();
+  try {
+    writeFileSync(box.pdfFile, pdf);
+    const leaky = path.join(box.dir, 'leaky-pdftotext');
+    writeFileSync(leaky, '#!/bin/sh\necho LEAK-STDOUT-MARK\necho LEAK-STDERR-MARK >&2\nexit 1\n');
+    chmodSync(leaky, 0o755);
+    const result = spawnSync(process.execPath, [redpen, '--no-open', '--out', box.out, box.pdfFile], { env: { ...box.env, REDPEN_PDFTOTEXT: leaky }, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /deck\.pdf/);
+    assert.equal(result.stdout, '');
+    assert.doesNotMatch(result.stdout + result.stderr, /LEAK-(STDOUT|STDERR)-MARK/);
+    assert.equal(existsSync(box.out), false);
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+test('C-105 第二次訊號由 signal() 同步刪工作資料夾（teardown 被 hold 住，finally 還沒跑，所以不是它刪的）', async () => {
+  const box = sandbox();
+  try {
+    writeFileSync(box.pdfFile, pdf);
+    const env = { ...box.env, REDPEN_PDFTOTEXT: box.hang, REDPEN_TEST_HOLD: 'teardown' };
+    const state = start(['--no-open', '--out', box.out, box.pdfFile], env);
+    assert.equal(await until(() => existsSync(box.hangPid)), true, `工具沒有起來：${state.stderr}`);
+    const tool = Number(readFileSync(box.hangPid, 'utf8'));
+    state.child.kill('SIGINT');
+    assert.equal(await until(() => state.stderr.includes('redpen: hold teardown')), true, state.stderr);
+    assert.equal(leftoverWork(box.tmp).length, 1, 'finally 還沒跑，工作資料夾應該還在');
+    state.child.kill('SIGINT');
+    assert.equal(await exitWithin(state.child), 2);
+    assert.deepEqual(leftoverWork(box.tmp), [], '第二次訊號的 rmSync 要把工作資料夾刪掉');
+    assert.equal(await until(() => !alive(tool)), true, '工具行程沒有收掉');
+  } finally {
+    if (existsSync(box.hangPid)) { const tool = Number(readFileSync(box.hangPid, 'utf8')); if (alive(tool)) process.kill(tool, 'SIGKILL'); }
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+test('C-103 合計超過 100 塊：每轉完一檔就累計，超過就停，第三個檔不再轉（pdftotext 只呼叫兩次）', () => {
+  const box = sandbox();
+  try {
+    const ok = okTools(box);
+    const calls = path.join(box.dir, 'text-calls');
+    const bbox = path.join(box.dir, 'many.html');
+    const pages = Array.from({ length: 60 }, (_, i) => `<page width="300.000000" height="200.000000"><flow><block xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0"><line xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0"><word xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0">P${i + 1}</word></line></block></flow></page>`);
+    writeFileSync(bbox, `<doc>${pages.join('')}</doc>`);
+    const text = path.join(box.dir, 'many-pdftotext');
+    writeFileSync(text, `#!/bin/sh\nfor a in "$@"; do out="$a"; done\necho x >> '${calls}'\ncat '${bbox}' > "$out"\n`);
+    const ppm = path.join(box.dir, 'many-pdftoppm');
+    const png1 = readFileSync(ok.REDPEN_PDFTOPPM.replace('ok-pdftoppm', 'page-1.png'));
+    writeFileSync(path.join(box.dir, 'page-1.png'), png1);
+    writeFileSync(ppm, `#!/bin/sh\nfor a in "$@"; do prefix="$a"; done\ndest=$(dirname "$prefix")\ni=1\nwhile [ $i -le 60 ]; do cp '${path.join(box.dir, 'page-1.png')}' "$dest/page-$i.png"; i=$((i + 1)); done\n`);
+    chmodSync(text, 0o755);
+    chmodSync(ppm, 0o755);
+    const files = ['a.pdf', 'b.pdf', 'c.pdf'].map(name => { const file = path.join(box.dir, name); writeFileSync(file, pdf); return file; });
+    const result = spawnSync(process.execPath, [redpen, '--no-open', '--out', box.out, ...files], { env: { ...box.env, REDPEN_PDFTOTEXT: text, REDPEN_PDFTOPPM: ppm }, encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /超過 100 塊上限/);
+    assert.equal(readFileSync(calls, 'utf8').split('\n').filter(Boolean).length, 2, '第三個檔不應該被轉');
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});

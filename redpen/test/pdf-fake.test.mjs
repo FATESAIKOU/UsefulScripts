@@ -1,7 +1,7 @@
 // #87 renderPdf 用假工具（C-46、C-102、C-103、C-105 合計時限、C-111、C-112）。假工具是 sh 腳本，不需要 poppler。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { renderPdf } from '../lib/render/pdf.mjs';
@@ -23,7 +23,7 @@ function sandbox() {
   const dir = mkdtempSync(path.join(tmpdir(), 'redpen-fake-'));
   const work = path.join(dir, 'work');
   mkdirSync(work, { mode: 0o700 });
-  const dirs = { dir, work, pngs: path.join(dir, 'pngs'), argsFile: path.join(dir, 'args.txt'), stdinFile: path.join(dir, 'stdin.txt'), ppmCalled: path.join(dir, 'ppm-called') };
+  const dirs = { dir, work, pngs: path.join(dir, 'pngs'), argsFile: path.join(dir, 'args.txt'), ppmArgsFile: path.join(dir, 'ppm-args.txt'), stdinFile: path.join(dir, 'stdin.txt'), ppmCalled: path.join(dir, 'ppm-called') };
   mkdirSync(dirs.pngs);
   return dirs;
 }
@@ -44,6 +44,7 @@ exit ${textExit}
   writeFileSync(ppm, `#!/bin/sh
 for a in "$@"; do prefix="$a"; done
 echo called > '${box.ppmCalled}'
+printf '%s\n' "$@" > '${box.ppmArgsFile}'
 dest=$(dirname "$prefix")
 for f in '${box.pngs}'/*.png; do [ -e "$f" ] && cp "$f" "$dest/$(basename "$f")"; done
 ${ppmBody ?? ''}
@@ -92,6 +93,7 @@ test('C-102 加密或讀不了的 PDF（pdftotext 結束碼非 0）→ 拒絕、
     await withTools(tools, async () => {
       await assert.rejects(renderPdf({ data: pdf }, { workDir: box.work }), error => {
         assert.match(error.message, /pdftotext 讀不了這個 PDF/);
+        assert.match(error.message, /可能有密碼或檔案損壞/);
         assert.doesNotMatch(error.message, /SECRET-TEXT/);
         return true;
       });
@@ -179,6 +181,9 @@ test('C-112 假工具記下參數：輸入是子資料夾裡的 input.pdf，輸�
     const args = readFileSync(box.argsFile, 'utf8').trim().split('\n');
     const input = args.find(a => a.endsWith('input.pdf'));
     assert.ok(input, '參數裡有 input.pdf');
+    const d = path.dirname(input);
+    assert.deepEqual(args, ['-bbox-layout', '-cropbox', '-l', '101', path.join(d, 'input.pdf'), path.join(d, 'bbox.html')], 'pdftotext 完整參數');
+    assert.deepEqual(readFileSync(box.ppmArgsFile, 'utf8').trim().split('\n'), ['-png', '-scale-to', '2000', '-cropbox', path.join(d, 'input.pdf'), path.join(d, 'page')], 'pdftoppm 完整參數');
     assert.equal(path.dirname(input).startsWith(box.work), true, '在工作資料夾底下');
     assert.equal(args.at(-1), path.join(path.dirname(input), 'bbox.html'));
     assert.equal(args.some(a => /original|source|\.pdf$/.test(path.basename(a)) && !a.endsWith('input.pdf')), false, '原檔名不在參數裡');
@@ -198,5 +203,65 @@ test('C-102 工具被訊號殺掉（沒有結束碼）→ 1，訊息是一句人
         return true;
       });
     });
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+test('C-104 沒有文字層：兩頁沒字 → 該檔只有一次 no_text_layer；有字的頁照常；全部有字 → 沒有', async () => {
+  const box = sandbox();
+  try {
+    pngsFor(box, { 'page-1.png': [100, 100], 'page-2.png': [100, 100], 'page-3.png': [100, 100] });
+    const blank = '<page width="100.000000" height="100.000000"><flow></flow></page>';
+    const mixed = fakeTools(box, { bboxHtml: bboxOf([blank, bboxPage(100, 100, 2), blank]) });
+    const result = await withTools(mixed, () => renderPdf({ data: pdf }, { workDir: box.work }));
+    assert.deepEqual(result.warnings, ['no_text_layer'], '兩頁沒字，警告只有一次');
+    assert.deepEqual(result.pages.map(p => p.items.length > 0), [false, true, false]);
+    for (const f of readdirSync(box.pngs)) rmSync(path.join(box.pngs, f));
+    pngsFor(box, { 'page-1.png': [100, 100] });
+    const full = fakeTools(box, { bboxHtml: bboxOf([bboxPage(100, 100, 1)]) });
+    const ok = await withTools(full, () => renderPdf({ data: pdf }, { workDir: box.work }));
+    assert.deepEqual(ok.warnings, []);
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+test('C-46 工具存在但不能執行（EACCES）→ 同樣指出工具名與裝法', async () => {
+  const box = sandbox();
+  try {
+    const notExec = path.join(box.dir, 'pdftotext-noexec');
+    writeFileSync(notExec, '#!/bin/sh\nexit 0\n');
+    chmodSync(notExec, 0o644);
+    await withTools({ text: notExec, ppm: '/nonexistent/pdftoppm' }, async () => {
+      await assert.rejects(renderPdf({ data: pdf }, { workDir: box.work }), error => {
+        assert.match(error.message, /找不到 pdftotext/);
+        assert.match(error.message, /brew install poppler/);
+        return true;
+      });
+    });
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+test('C-111 pdftoppm 的輸出不是 PNG → 拒絕，訊息指出 pdftoppm', async () => {
+  const box = sandbox();
+  try {
+    writeFileSync(path.join(box.pngs, 'page-1.png'), Buffer.from('this is not a png file at all, really'));
+    const tools = fakeTools(box, { bboxHtml: bboxOf([bboxPage(100, 100, 1)]) });
+    await withTools(tools, async () => {
+      await assert.rejects(renderPdf({ data: pdf }, { workDir: box.work }), error => {
+        assert.match(error.message, /pdftoppm 的輸出不是 PNG/);
+        return true;
+      });
+    });
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+test('C-112 權限：PDF 的子資料夾 0700、input.pdf 0600（實際產生的模式）', async () => {
+  const box = sandbox();
+  try {
+    pngsFor(box, { 'page-1.png': [100, 100] });
+    const tools = fakeTools(box, { bboxHtml: bboxOf([bboxPage(100, 100, 1)]) });
+    await withTools(tools, () => renderPdf({ data: pdf }, { workDir: box.work }));
+    const sub = readdirSync(box.work).find(name => name.startsWith('pdf-'));
+    assert.ok(sub, '子資料夾有建');
+    assert.equal(statSync(path.join(box.work, sub)).mode & 0o777, 0o700);
+    assert.equal(statSync(path.join(box.work, sub, 'input.pdf')).mode & 0o777, 0o600);
   } finally { rmSync(box.dir, { recursive: true, force: true }); }
 });
