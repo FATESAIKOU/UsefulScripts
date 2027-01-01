@@ -29,6 +29,13 @@ const entry = process.env.REDPEN_ENTRY || fileURLToPath(new URL('../redpen.mjs',
 export async function setupUi(prefix) {
   const browser = await openBrowser();
   after(() => browser.close());
+  // 還活著的服務：測試中途失敗（例如開頁面逾時）時在檔案結束前收掉，不讓行程留住測試行程
+  // 要先於刪資料夾：服務還活著就刪它的資料夾，會留下殘留或 rm 失敗
+  const services = new Map();
+  after(async () => {
+    for (const child of [...services.keys()]) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await Promise.all([...services.values()]);
+  });
   const dirs = [];
   after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
 
@@ -43,12 +50,14 @@ export async function setupUi(prefix) {
     });
     let stderr = '';
     child.stderr.setEncoding('utf8').on('data', c => { stderr += c; });
-    const url = await new Promise((resolve, reject) => {
-      const look = () => { const m = stderr.match(/http:\/\/127\.0\.0\.1:\d+\/#c=[^\s]+/); if (m) resolve(m[0]); };
-      child.stderr.on('data', look);
-      child.once('close', () => reject(new Error(`服務提前結束：${stderr}`)));
-    });
     const exited = new Promise(resolve => child.once('close', code => resolve(code)));
+    services.set(child, exited);
+    const url = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`服務啟動逾時（60 秒）：${stderr}`)), 60000);
+      const look = () => { const m = stderr.match(/http:\/\/127\.0\.0\.1:\d+\/#c=[^\s]+/); if (m) { clearTimeout(timer); resolve(m[0]); } };
+      child.stderr.on('data', look);
+      child.once('close', () => { clearTimeout(timer); reject(new Error(`服務提前結束：${stderr}`)); });
+    });
     return { url, dir, child, exited, stderr: () => stderr, async stop() { if (child.exitCode === null) child.kill('SIGTERM'); await exited; } };
   }
 

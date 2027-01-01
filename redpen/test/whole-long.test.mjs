@@ -94,22 +94,25 @@ test('C-127 render：H > 2·hmax 的頁的整頁意見，截圖只有最上面�
 });
 
 // 路線二：畫面上圈選送出（整頁意見、按送出）：上傳的截圖 blob 取回來取樣
-test('C-127 畫面送出：整頁意見的截圖只有最上面一段（寬 1600、region 頂端、取樣點是紅）', async () => {
+test('C-127 畫面送出：整頁意見的截圖只有最上面一段（寬 1600、region 頂端、取樣點是紅）', async t => {
   const d = tempDir();
   const image = path.join(d, 'tall.png');
   writeFileSync(image, tallPng(W, H));
   const child = spawn(process.execPath, [entry, '--no-open', '--out', path.join(d, 'out'), image], {
     env: { ...process.env, REDPEN_NO_SANDBOX: '1', REDPEN_STATE_DIR: path.join(d, 'state') }, stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // 收尾在開瀏覽器之前就掛好：瀏覽器開不起來、中間失敗，子行程都會收掉（不然測試行程不會結束）
+  const exited = new Promise(resolve => child.once('close', code => resolve(code)));
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); await exited; });
   let stderr = '';
   child.stderr.setEncoding('utf8').on('data', c => { stderr += c; });
-  const exited = new Promise(resolve => child.once('close', code => resolve(code)));
   const url = await new Promise((resolve, reject) => {
     const look = () => { const m = stderr.match(/http:\/\/127\.0\.0\.1:\d+\/#c=[^\s]+/); if (m) resolve(m[0]); };
     child.stderr.on('data', look);
     child.once('close', () => reject(new Error(`服務提前結束：${stderr}`)));
   });
   const browser = await openBrowser();
+  t.after(() => browser.close());
   const page = await openPage(browser, url);
   try {
     await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#status').textContent === '已存'");
@@ -133,5 +136,5 @@ test('C-127 畫面送出：整頁意見的截圖只有最上面一段（寬 1600
     const shot = file.screenshots.find(s => s.file === comment.screenshot);
     assert.ok(shot, '整頁意見要有截圖');
     assertWholeShot(Buffer.from(b64, 'base64'), shot.region, '畫面送出');
-  } finally { await page.close(); await browser.close(); child.kill('SIGTERM'); await exited; }
+  } finally { await page.close(); }
 });
