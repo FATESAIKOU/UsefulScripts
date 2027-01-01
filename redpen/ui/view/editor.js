@@ -1,6 +1,6 @@
 // 小框（view）：開、收、存成一則，小框貼在框旁邊；整頁意見。決定（字數、有沒有小框）在 logic。
 import { parentOf } from '../../core/core.js';
-import { s, current, page, pageKey, typed, overLimit, commitEditor } from '../logic/state.js';
+import { s, current, page, pageKey, typed, overLimit, commitEditor, newId } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
 import { clientBox, visibleReady } from './canvas.js';
@@ -28,10 +28,11 @@ export function placeEditor() {
   el.style.top = `${clamp(y, innerHeight - h - 8)}px`;
 }
 
-export function openEditor(target, index = null, text = '') {
+// id：新的一則在開框時就給（暫存、換大一塊、確定都用它）；換大一塊時把原來的 id 傳回來
+export function openEditor(target, index = null, text = '', id = null) {
   s.wholePending = '';
   if (s.busy || s.finished) return;
-  s.editor = { target: { box: target.box, itemId: target.itemId, label: target.label }, index };
+  s.editor = { target: { box: target.box, itemId: target.itemId, label: target.label }, index, id: index === null ? (id ?? newId()) : null };
   $('target').textContent = target.label;
   const item = page().items.find(x => x.id === target.itemId);
   $('parent').hidden = !(item && parentOf(page(), item));
@@ -62,7 +63,9 @@ export function closeEditor(commit = false) {
     saveEditor(commentText(), 'typed');
     return true;
   }
+  const f = current();
   closeBox();
+  deps.sync.abandon(f);   // 沒確定：停打存過暫存的，把原清單再存回去
   deps.render();
   return true;
 }
@@ -72,7 +75,7 @@ export function saveEditor(text, input) {
   const f = current();
   if (!commitEditor(text, input)) return;
   closeBox();
-  deps.dirty(f);
+  deps.sync.dirty(f);
   deps.render();
 }
 

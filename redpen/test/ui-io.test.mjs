@@ -199,9 +199,9 @@ t('C-177 重新整理後仍認得連線：網址的代碼換成 token 存進 ses
   const s = await scene();
   try {
     assert.equal(await s.page.evaluate("sessionStorage.getItem('redpen-token')"), 'test-token');
-    await s.page.evaluate('setTimeout(() => location.reload(), 0); null');
+    await s.page.evaluate('window.__old = true; setTimeout(() => location.reload(), 0); null');
     // 重新整理會換掉頁面：舊頁的請求可能被中斷，等新頁畫好時重試
-    await settleAfterReload(s.page, "document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').dataset.drawn !== undefined");
+    await settleAfterReload(s.page, "!window.__old && document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').dataset.drawn !== undefined && document.querySelector('#status').textContent !== '載入中'");
     assert.equal(await s.page.evaluate("document.querySelector('#status').textContent"), '已存');
     assert.deepEqual(s.page.errors, []);
   } finally { await s.done(); }
@@ -292,4 +292,136 @@ t('C-182 flush 等草稿存完才結束：草稿還在存時 flush 不結束，�
     await page?.close();
     await server.close();
   }
+});
+
+// ---- C-216 到 C-222 打到一半的字不掉（#142：轉背景、停打暫存、取消、組字中的 Enter、id）----
+
+// 假 io 的頁；query 是 ?hidden（轉背景存一則）或 ?typing（停打暫存）
+async function fakeIo(query = '') {
+  const server = await fakeServer({ count: 1 });
+  const page = await openPage(browser, `${server.url.split('#')[0]}fake-io.html${query}`);
+  try {
+    await page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+  } catch (error) {
+    await page.close();
+    await server.close();
+    throw error;
+  }
+  return { page, async close() { await page.close(); await server.close(); } };
+}
+// 模擬切到背景（頁面的可見狀態是唯讀的，這裡覆寫成 hidden 再送事件）
+const TO_BACKGROUND = "(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); })()";
+const SAVES = 'window.__drafts';
+// 框開著、打一個字（不按確定）
+async function openAndType(page, text) {
+  await page.drag([0.2, 0.2], [0.6, 0.6]);
+  await page.waitFor("document.querySelector('#editor').hidden === false");
+  await page.type(text);
+}
+
+t('C-216 host 不給（預設）：轉背景時小框的字不存、框還開著', async () => {
+  const io = await fakeIo();
+  try {
+    await openAndType(io.page, '甲');
+    const before = await io.page.evaluate(`${SAVES}.length`);
+    await io.page.evaluate(TO_BACKGROUND);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, '框還開著');
+    assert.equal(await io.page.evaluate(`${SAVES}.length`), before, '沒有存');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-217 commitOnHidden：轉背景時小框的字成為一則並存草稿，框收起', async () => {
+  const io = await fakeIo('?hidden');
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.evaluate(TO_BACKGROUND);
+    await io.page.waitFor(`${SAVES}.some(c => c.marks === 1 && c.len === 1)`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), true, '框收起');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-218 超過上限（轉背景與 flush）：框留著，存截到 2000 字的複本', async () => {
+  const io = await fakeIo('?hidden');
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.evaluate("(() => { const c = document.getElementById('comment'); c.value = '字'.repeat(2001); c.dispatchEvent(new Event('input')); })()");
+    await io.page.evaluate(TO_BACKGROUND);
+    await io.page.waitFor(`${SAVES}.some(c => c.len === 2000)`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, '超過上限：框留著');
+    assert.equal(await io.page.evaluate(`${SAVES}.at(-1).len`), 2000, '存的是截到 2000 字的複本');
+    await io.page.evaluate('window.__screen.flush()');
+    await io.page.waitFor(`${SAVES}.length >= 2`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, 'flush 也一樣留著框');
+    assert.equal(await io.page.evaluate(`${SAVES}.at(-1).len`), 2000);
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-219 saveWhileTyping：停打後存暫存那則，小框還開著、打的字還在', async () => {
+  const io = await fakeIo('?typing');
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.waitFor(`${SAVES}.some(c => c.marks === 1 && c.len === 1)`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, '暫存不關框');
+    assert.equal(await io.page.evaluate("document.getElementById('comment').value"), '甲');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-220 暫存後取消（Esc）：原清單再存一次（0 則）', async () => {
+  const io = await fakeIo('?typing');
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.waitFor(`${SAVES}.some(c => c.marks === 1)`);
+    await io.page.press('Escape');
+    await io.page.waitFor(`${SAVES}.at(-1).marks === 0`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), true);
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-221 中文組字中按 Enter：不確定、不關框、不存（按完組字後的 Enter 才算）', async () => {
+  const io = await fakeIo();
+  try {
+    await openAndType(io.page, '甲');
+    const before = await io.page.evaluate(`${SAVES}.length`);
+    await io.page.evaluate("document.getElementById('comment').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }))");
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, '組字中：框還開著');
+    assert.equal(await io.page.evaluate(`${SAVES}.length`), before, '組字中：沒有存');
+    await io.page.press('Enter');
+    await io.page.waitFor(`${SAVES}.length > ${before}`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), true, '組完：Enter 確定');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-222 意見 id 在開框時給：暫存與確定是同一個 id', async () => {
+  const io = await fakeIo('?typing');
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.waitFor("Array.isArray(window.__ids) && window.__ids.length === 1");
+    const draftId = (await io.page.evaluate('window.__ids'))[0];
+    assert.equal(typeof draftId, 'string');
+    await io.page.press('Enter');
+    await io.page.waitFor(`${SAVES}.length >= 2 && ${SAVES}.at(-1).marks === 1`);
+    assert.deepEqual(await io.page.evaluate('window.__ids'), [draftId], '確定之後的 id 與暫存時一樣');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+// ---- C-226 短語按鈕的退路也排暫存（#142 追加）----
+
+t('C-226 短語按鈕的退路（execCommand 不支援、改 value）也排暫存：開了 saveWhileTyping，停打後存到接了短語的那則', async () => {
+  const io = await fakeIo('?typing');
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.waitFor(`${SAVES}.some(c => c.marks === 1 && c.len === 1)`);   // 先等打字的暫存存完，排除它
+    await io.page.evaluate('document.execCommand = () => false');                // 強制走退路（不會發 input 事件）
+    await io.page.evaluate("document.querySelectorAll('#phrases button')[0].click()");
+    await io.page.waitFor(`${SAVES}.some(c => c.marks === 1 && c.len > 1)`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, '暫存不關框');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
 });
