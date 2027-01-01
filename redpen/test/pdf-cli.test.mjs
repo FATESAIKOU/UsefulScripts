@@ -235,9 +235,54 @@ test('C-103 合計超過 100 塊：每轉完一檔就累計，超過就停，第
     chmodSync(text, 0o755);
     chmodSync(ppm, 0o755);
     const files = ['a.pdf', 'b.pdf', 'c.pdf'].map(name => { const file = path.join(box.dir, name); writeFileSync(file, pdf); return file; });
-    const result = spawnSync(process.execPath, [redpen, '--no-open', '--out', box.out, ...files], { env: { ...box.env, REDPEN_PDFTOTEXT: text, REDPEN_PDFTOPPM: ppm }, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [redpen, '--no-open', '--out', box.out, ...files], { env: { ...box.env, REDPEN_PDFTOTEXT: text, REDPEN_PDFTOPPM: ppm }, encoding: 'utf8', timeout: 120000 });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /超過 100 塊上限/);
+    assert.match(result.stderr, /b\.pdf/, '訊息指出停在第二個檔');
+    assert.doesNotMatch(result.stderr, /c\.pdf/, '第三個檔的名字不該出現');
     assert.equal(readFileSync(calls, 'utf8').split('\n').filter(Boolean).length, 2, '第三個檔不應該被轉');
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+// 累計剛好 100 塊照收（邊界），超過 1 塊就拒絕。假工具按呼叫次序取第 n 個檔的頁數（redpen 一律把輸入複製成 input.pdf）。
+function pagesFiles(box, counts) {
+  const page = i => `<page width="300.000000" height="200.000000"><flow><block xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0"><line xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0"><word xMin="10.0" yMin="10.0" xMax="50.0" yMax="20.0">P${i}</word></line></block></flow></page>`;
+  const calls = path.join(box.dir, 'edge-calls');
+  const last = path.join(box.dir, 'edge-last');
+  const text = path.join(box.dir, 'edge-pdftotext');
+  const ppm = path.join(box.dir, 'edge-pdftoppm');
+  const header = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+  header.writeUInt32BE(600, 16);
+  header.writeUInt32BE(400, 20);
+  writeFileSync(path.join(box.dir, 'page-1.png'), header);
+  const files = counts.map((n, k) => {
+    writeFileSync(path.join(box.dir, `bbox-${k}.html`), `<doc>${Array.from({ length: n }, (_, i) => page(i + 1)).join('')}</doc>`);
+    const file = path.join(box.dir, `f${k}.pdf`);
+    writeFileSync(file, pdf);
+    return file;
+  });
+  const cases = counts.map((n, k) => `${k + 1}) cat '${path.join(box.dir, `bbox-${k}.html`)}' > "$out"; echo ${n} > '${last}';;`).join('\n');
+  writeFileSync(text, `#!/bin/sh\nfor a in "$@"; do out="$a"; done\necho x >> '${calls}'\nn=$(wc -l < '${calls}')\ncase $n in\n${cases}\nesac\n`);
+  writeFileSync(ppm, `#!/bin/sh\nfor a in "$@"; do prefix="$a"; done\ndest=$(dirname "$prefix")\nN=$(cat '${last}')\ni=1\nwhile [ $i -le $N ]; do cp '${path.join(box.dir, 'page-1.png')}' "$dest/page-$i.png"; i=$((i + 1)); done\n`);
+  chmodSync(text, 0o755);
+  chmodSync(ppm, 0o755);
+  return { files, env: { ...box.env, REDPEN_PDFTOTEXT: text, REDPEN_PDFTOPPM: ppm } };
+}
+
+test('C-103 累計剛好 100 塊照收（50+50）；50+51 → 1，訊息指出停在第二個檔', async () => {
+  const box = sandbox();
+  try {
+    const exact = pagesFiles(box, [50, 50]);
+    const state = start(['--no-open', '--out', path.join(box.dir, 'out-exact'), ...exact.files], exact.env);
+    assert.equal(await until(() => /redpen: http:\/\/127\.0\.0\.1:\d+/.test(state.stderr)), true, state.stderr);
+    assert.doesNotMatch(state.stderr, /超過 100 塊上限/);
+    state.child.kill('SIGINT');
+    assert.equal(await exitWithin(state.child), 2);
+    rmSync(path.join(box.dir, 'edge-calls'), { force: true });   // 計數器從頭來
+    const over = pagesFiles(box, [50, 51]);
+    const result = spawnSync(process.execPath, [redpen, '--no-open', '--out', path.join(box.dir, 'out-over'), ...over.files], { env: over.env, encoding: 'utf8', timeout: 120000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /超過 100 塊上限（到 ".*f1\.pdf" 為止累計 101 塊）/);
   } finally { rmSync(box.dir, { recursive: true, force: true }); }
 });

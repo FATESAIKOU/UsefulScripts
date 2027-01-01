@@ -1,11 +1,18 @@
 // 畫面：點網頁與 .md 的元素（C-43、C-17、C-19、C-20、C-52）。真的起 redpen、真的無頭 Chrome 去點；會開瀏覽器，請在 flock 內跑。
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { setupUi, DOC, ALL_VISIBLE_DRAWN } from './ui-helpers.mjs';
+import { makeTextPdf } from './pdf-fixtures.mjs';
 
 const { start, openUi } = await setupUi('redpen-ui-items-');
+// 這個檔自己建的暫存資料夾（C-129 的兩次開、素材變化）在結束時清掉
+const dirs = [];
+after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
 
 // 元素在畫面上的框（CSS 像素）：先把它捲到舞台中央，等它畫好，再量。回傳 [左, 上, 右, 下]。
 async function screenBox(page, id) {
@@ -410,3 +417,37 @@ test('C-129 純文字（.md）：點到的行重開後仍在；重開後送出�
     assert.equal(reopened[0].line, 3);
   } finally { await page.close(); await service.stop(); }
 });
+
+// C-129 PDF 一例（#111 fix2）：一行很寬的字，在它左邊拖小框 → 重開、送出 → 和不重開相同。要真的 poppler（CI）；這台沒有就略過，CI（REDPEN_REQUIRE_ALL=1）不准略過。
+const havePoppler = ['pdftotext', 'pdftoppm'].every(name => spawnSync('sh', ['-c', `command -v ${name}`]).status === 0);
+const pdfSkip = havePoppler || process.env.REDPEN_REQUIRE_ALL === '1' ? false : '略過：這台沒有 pdftotext、pdftoppm';
+test('C-129 PDF：一行很寬的字（一個元素比框大很多）在左邊拖小框 → 重開、送出，和不重開相同', { skip: pdfSkip }, async () => {
+  if (!havePoppler) assert.fail('CI 缺 pdftotext 或 pdftoppm（REDPEN_REQUIRE_ALL=1 不准略過）');
+  const wide = Buffer.from(makeTextPdf([{ w: 1200, h: 200, text: [{ x: 20, y: 100, str: 'W'.repeat(40) }] }]));
+  const dirA = await mkdtemp(path.join(tmpdir(), 'redpen-c129p-a-'));
+  const dirB = await mkdtemp(path.join(tmpdir(), 'redpen-c129p-b-'));
+  dirs.push(dirA, dirB);
+  let service = await start([{ name: 'wide.pdf', bytes: wide }], dirA);
+  let page = await openUi(service.url);
+  let direct;
+  let lineId;
+  try {
+    lineId = (await page.evaluate(DOC)).files[0].pages[0].items.find(i => i.parent !== null).id;
+    await markVisible(page, lineId, { drag: true });
+    await sendAll(page);
+    direct = (await feedbackOf(service)).files[0].comments;
+  } finally { await page.close(); await service.stop(); }
+  service = await start([{ name: 'wide.pdf', bytes: wide }], dirB);
+  page = await openUi(service.url);
+  try {
+    await markVisible(page, lineId, { drag: true });
+    await page.close();
+    await service.stop();
+    await rm(path.join(dirB, 'out'), { recursive: true, force: true });
+    service = await start([{ name: 'wide.pdf', bytes: wide }], dirB);
+    page = await openUi(service.url);
+    await sendAll(page);
+    assert.deepEqual((await feedbackOf(service)).files[0].comments, direct);
+  } finally { await page.close(); await service.stop(); }
+});
+

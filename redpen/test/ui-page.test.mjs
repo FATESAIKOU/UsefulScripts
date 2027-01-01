@@ -214,6 +214,32 @@ test('C-120 整頁意見（沒有框）的小框開著，點同一則的意見�
   } finally { await page.close(); await service.stop(); }
 });
 
+test('C-120 小框開著點同一則：焦點在小框的輸入框裡；按 Esc 不存打到一半的字（意見仍是舊字）', async () => {
+  const service = await start([{ name: 'whole-esc.html', bytes: Buffer.from('<!doctype html><meta charset="utf-8"><p>整頁</p>') }]);
+  const page = await openUi(service.url);
+  try {
+    await page.evaluate("document.getElementById('whole').click()");
+    await page.waitFor("!document.querySelector('#editor').hidden");
+    await page.type('整頁意見');
+    await page.press('Enter');
+    await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('整頁意見')");
+    await page.evaluate("document.querySelector('#list .note button.say').click()");
+    await page.waitFor("!document.querySelector('#editor').hidden && document.getElementById('comment').value === '整頁意見'");
+    await page.type('打到一半');
+    // 用真的滑鼠點同一則：點下去焦點會先到按鈕上，要靠處理函式的 .focus() 把它拉回輸入框
+    const [x, y] = await page.evaluate("(() => { const r = document.querySelector('#list .note button.say').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+    await page.mouse('mouseMoved', x, y, 0);
+    await page.mouse('mousePressed', x, y);
+    await page.mouse('mouseReleased', x, y);
+    assert.equal(await page.evaluate("document.activeElement.id"), 'comment', '焦點在小框的輸入框裡');
+    await page.press('Escape');
+    await page.waitFor("document.querySelector('#editor').hidden");
+    await page.waitFor("document.querySelector('#status').textContent === '已存'");
+    const marks = (await page.evaluate("fetch('/api/doc', { headers: { 'x-redpen-token': sessionStorage.getItem('redpen-token') } }).then(r => r.json())")).files[0].marks;
+    assert.equal(marks[0].comment, '整頁意見', 'Esc 不存打到一半的字');
+  } finally { await page.close(); await service.stop(); }
+});
+
 test('C-123 換到還沒載好的頁：第一個畫格，畫布上沒有上一頁的內容（下一頁的圖先停住）', async () => {
   const server = await fakeServer({ count: 2, kind: 'image', pages: 1 });
   const page = await openUi(server.url);
