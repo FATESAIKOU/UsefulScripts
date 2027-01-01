@@ -186,12 +186,22 @@ t('C-176 mount 匯出的 back：先關確認框、再關小框，都沒有就回
 
 // ---- C-177 到 C-179 連線與頁面的離開、回來（#135 審查的低項）----
 
+// 等重新整理後的新頁畫好：換頁時舊頁的 evaluate 可能回「目標已導向」，這時重試
+async function settleAfterReload(page, expression) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await page.waitFor(expression); } catch (error) {
+      if (attempt >= 10 || !/navigated|destroyed|context|逾時/i.test(error.message)) throw error;
+    }
+  }
+}
+
 t('C-177 重新整理後仍認得連線：網址的代碼換成 token 存進 sessionStorage，重新整理後不用代碼也讀得到畫面', async () => {
   const s = await scene();
   try {
     assert.equal(await s.page.evaluate("sessionStorage.getItem('redpen-token')"), 'test-token');
-    await s.page.evaluate('location.reload()');
-    await s.page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').dataset.drawn !== undefined");
+    await s.page.evaluate('setTimeout(() => location.reload(), 0); null');
+    // 重新整理會換掉頁面：舊頁的請求可能被中斷，等新頁畫好時重試
+    await settleAfterReload(s.page, "document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').dataset.drawn !== undefined");
     assert.equal(await s.page.evaluate("document.querySelector('#status').textContent"), '已存');
     assert.deepEqual(s.page.errors, []);
   } finally { await s.done(); }
@@ -230,6 +240,53 @@ t('C-180 取圖失敗不當成功：圖拿不到時顯示圖片載入失敗，�
     page = await openPage(browser, server.url);
     await page.waitFor("document.querySelector('#status').textContent === '圖片載入失敗'");
     assert.equal(await page.evaluate("document.querySelector('#canvas').dataset.drawn"), undefined);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    await server.close();
+  }
+});
+
+// ---- C-181 載入時沒有 id 的意見補上；C-182 flush 等草稿存完才結束（PR #141 審查的低項）----
+
+t('C-181 載入時沒有 id 的意見補上：存草稿時每則都有 id，而且不重複', async () => {
+  const server = await fakeServer({ count: 1 });
+  let page;
+  try {
+    page = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?marks=2`);
+    await page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await page.drag([0.2, 0.2], [0.6, 0.6]);
+    await page.waitFor("document.querySelector('#editor').hidden === false");
+    await page.type('新的');
+    await page.press('Enter');
+    await page.waitFor("Array.isArray(window.__ids) && window.__ids.length === 3");
+    const ids = await page.evaluate('window.__ids');
+    assert.ok(ids.every(id => typeof id === 'string' && id.length > 0), `每則都有 id：${JSON.stringify(ids)}`);
+    assert.equal(new Set(ids).size, 3, `不重複：${JSON.stringify(ids)}`);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    await server.close();
+  }
+});
+
+t('C-182 flush 等草稿存完才結束：草稿還在存時 flush 不結束，存完才結束', async () => {
+  const server = await fakeServer({ count: 1 });
+  let page;
+  try {
+    page = await openPage(browser, `${server.url.split('#')[0]}fake-io.html`);
+    await page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await page.evaluate('window.__hold = new Promise(resolve => { window.__release = resolve; }); null');
+    await page.drag([0.2, 0.2], [0.6, 0.6]);
+    await page.waitFor("document.querySelector('#editor').hidden === false");
+    await page.type('甲');
+    await page.press('Enter');
+    await page.waitFor("window.__calls.some(c => c.op === 'saveDraft')");
+    await page.evaluate("window.__flushed = false; window.__screen.flush().then(() => { window.__flushed = true; }); null");
+    assert.equal(await page.evaluate('window.__flushed'), false, '草稿還在存：flush 不結束');
+    await page.evaluate('window.__release()');
+    await page.waitFor('window.__flushed === true');
+    assert.equal(await page.evaluate("document.querySelector('#status').textContent"), '已存');
     assert.deepEqual(page.errors, []);
   } finally {
     await page?.close();

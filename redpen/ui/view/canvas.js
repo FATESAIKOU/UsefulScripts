@@ -15,7 +15,7 @@ const RED = '#d9351f';
 const GRAY = '#888888';
 // 畫面的互動狀態：拖框、閃爍、跳轉待捲、顯示縮放。畫布讀，輸入事件寫
 export const live = { drag: null, flash: null, pendingJump: null, scale: 1 };
-export { sheet, stage, tileCanvases };
+export { sheet, stage };
 
 // ---- 圖片 ----
 // 畫面的解碼圖只留保留範圍內的塊（DESIGN 第 8 節）。放掉只走 releaseTile：close、移出快取（含載入中）；畫布點陣設 0×0 在 drawTiles 裡做。

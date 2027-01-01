@@ -22,7 +22,7 @@ const tilePng = await new Promise(resolve => {
 
 const doc = {
   files: [{
-    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: [], restored: false,
+    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed' })), restored: false,
     pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }],
   }],
 };
@@ -38,6 +38,8 @@ const screen = mount({
   async saveDraft(f, marks, baseRev) {
     saved = marks;
     calls.push({ op: 'saveDraft', f, marks: marks.length, baseRev });
+    window.__ids = marks.map(m => m.id ?? null);
+    if (window.__hold) await window.__hold;   // 測試用：可以按住草稿的存檔
     return { rev: baseRev + 1 };
   },
   async submit(revs, renderShot) {

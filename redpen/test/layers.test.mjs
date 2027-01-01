@@ -15,11 +15,13 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const read = file => readFile(path.join(root, file), 'utf8');
 // 註解不算：名稱只在註解裡出現不影響依賴判斷（字串裡的 http:// 不在這裡剝，下面另外查）
 const stripComments = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
-const importsOf = src => [...stripComments(src).matchAll(/\bimport\s*\(?\s*['"]([^'"]+)['"]|\bfrom\s+['"]([^'"]+)['"]/g)].map(m => m[1] ?? m[2]);
+const importsOf = src => [...stripComments(src).matchAll(/\bimport\s*\(?\s*['"]([^'"]+)['"]|\bfrom\s*['"]([^'"]+)['"]/g)].map(m => m[1] ?? m[2]);
 const resolveFrom = (file, spec) => (spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)) : null);
 
-const LOGIC = ['ui/logic/state.js', 'ui/logic/sync.js'];
-const VIEW = ['ui/view/deps.js', 'ui/view/dom.js', 'ui/view/canvas.js', 'ui/view/editor.js', 'ui/view/screen.js', 'ui/view/input.js', 'ui/view/submit.js'];
+// 兩層的檔用資料夾內容決定：資料夾裡多出的檔也在檢查之內（認不得的檔也算錯）
+const listJs = async dir => (await readdir(path.join(root, dir))).filter(n => n.endsWith('.js')).map(n => `${dir}/${n}`);
+const LOGIC = await listJs('ui/logic');
+const VIEW = await listJs('ui/view');
 
 // 依賴的層：logic、view、app（組裝）、io（電腦版的傳輸）、entry（入口）、core（共用塊）
 const layerOf = file => {
@@ -245,13 +247,14 @@ const BANNED = [
   ['fetch', /\bfetch\b/],
   ['eval', /\beval\s*\(/],
   ['new Function', /\bnew\s+Function\b/],
+  ['Function(', /\bFunction\s*\(/],
   ['動態 import(', /\bimport\s*\(/],
   ['innerHTML', /innerHTML/],
   ['insertAdjacentHTML', /insertAdjacentHTML/],
 ];
-const URL_RE = /https?:\/\//;
+const URL_RE = /https?:\/\/|wss?:\/\//;
 
-test('C-171 共用檔不含 fetch、eval、new Function、動態 import(、innerHTML、insertAdjacentHTML、外部網址', async () => {
+test('C-171 共用檔不含 fetch、eval、Function(（含 new）、動態 import(、innerHTML、insertAdjacentHTML、外部網址（http、https、ws、wss）', async () => {
   for (const f of SHARED) {
     const src = await read(f);
     for (const [name, re] of BANNED) assert.doesNotMatch(stripComments(src), re, `${f} 含 ${name}`);

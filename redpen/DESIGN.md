@@ -830,18 +830,20 @@ interface RedpenIo {
 - **C-166** `pagehide` 中止存活連線且不重連；`pageshow`（`persisted`）後再連一條。
 - **C-167** 衝突字句：存草稿收到 `stale_page`、`published`，送出收到 `stale_plan`，畫面顯示第 6 節對應的說明，未存的字與意見留著（`taken_over` 見 C-47）。
 - **C-168** logic 在沒有網頁的 Node 直接載入（測試前 `fetch` 換成會丟錯）：狀態代碼的次序、小框的字成為一則、撤銷、換頁的目標、還沒有意見的頁、開始位置、未存與能不能送。`test/layers.test.mjs` 的單元測試；改壞（例如 `statusCode` 把已存排在超限之前）會紅。
-- **C-169** 依賴方向：`logic` 只 import `logic`、`core`；`view` 只 import `logic`、`view`、`core`；`app.js` 只 import `logic`、`view`、`core`；`io-http.js` 不 import 畫面。掃描 import 語句（只允許相對路徑，認不得的檔也算錯）；例如 logic 加一行 `import` 畫面的檔就紅。
+- **C-169** 依賴方向：`logic` 只 import `logic`、`core`；`view` 只 import `logic`、`view`、`core`；`app.js` 只 import `logic`、`view`、`core`；`io-http.js` 不 import 畫面。掃描 import 語句（只允許相對路徑，認不得的檔也算錯）；`ui/logic/`、`ui/view/` 的檔用資料夾內容列出（資料夾裡多出的檔也檢查）；`from` 前後不必有空白（`import{$}from'…'`、`export … from` 都抓）。例如 logic 加一行 `import` 畫面的檔就紅。
 - **C-170** logic 沒有 `document`、`window`、`fetch`、`sessionStorage`、`location`、`visualViewport`、`addEventListener`、`requestAnimationFrame`、計時器（`setTimeout`、`clearTimeout`）、`getBoundingClientRect`、`dataset`、`client*`、`offset*`、`scroll*`、`inner*`。掃描時註解不算；中文字不查。
-- **C-171** 共用檔（`ui/shared-files.json` 列的檔）不含 `fetch`、`eval`、`new Function`、動態 `import(`、`innerHTML`、`insertAdjacentHTML`、外部網址。每一項各有改壞會紅的證據。
+- **C-171** 共用檔（`ui/shared-files.json` 列的檔）不含 `fetch`、`eval`、`new Function`、`Function(`（不帶 new）、動態 `import(`、`innerHTML`、`insertAdjacentHTML`、外部網址（`http`、`https`、`ws`、`wss`）。每一項各有改壞會紅的證據。
 - **C-172** 共用清單：列的檔都存在；清單內的檔只 import 清單內的檔；`logic`、`view`、`app.js`、`core/core.js` 都在清單裡（手機才不會少拷）。
 - **C-173** 每則意見有穩定的 `id`：畫面新增時給、改的時候保留、載入時沒有的補上、有的不換；送出內容不變（伺服器的驗證不收 `id`，`validateMarks` 只取已知欄位）。
 - **C-174** 草稿存檔（`logic/sync.js`，傳輸與計時器用參數傳進來）：存成功標已存；存不到用計時器 1500 ms 重送；衝突代碼停下、不重試；`bad_request` 標被拒、不重試；送出前三次存不到就丟 `unsaved`。
 - **C-175** 畫面的每個檔不超過 300 行（`ui/app.js`、`ui/desktop.js`、`ui/io-http.js`、`ui/logic/`、`ui/view/` 底下的檔）。超過要在這裡寫理由；目前沒有超過的。
-- **C-176** `mount` 回傳的 `back`：先關確認框、再關小框，關了回 `true`，沒有可關的回 `false`；`dirty()` 看小框的字與未存的版號；`flush()` 把小框的字存成一則，並把草稿存到最新版。電腦版不自動呼叫它們（`test/ui-io.test.mjs`，假 io 的頁）。
+- **C-176** `mount` 回傳的 `back`：先關確認框、再關小框，關了回 `true`，沒有可關的回 `false`；`dirty()` 看小框的字與未存的版號；`flush()` 把小框的字存成一則，並等草稿的存檔結束。**`flush()` 結束不代表存成功**：存不到、超過上限時照樣結束、字不會送出；要知道存好了，要再看 `dirty()`（或狀態列）。電腦版不自動呼叫它們（`test/ui-io.test.mjs`，假 io 的頁）。
 - **C-177** 重新整理後仍認得連線：網址的代碼換成 token 後存進 `sessionStorage`，重新整理後不用代碼也讀得到畫面（狀態列是「已存」）。改壞（不存 token）會紅。
 - **C-178** 網址的一次性代碼兌換後清掉：網址列的 hash 不再有 `c=`。改壞（不呼叫 `history.replaceState`）會紅。
 - **C-179** `pageshow` 只在 `persisted` 為真時重連：`persisted` 為假時不連、也不送任何請求；為真時送一條 `/api/alive`。改壞（不看 `persisted`）會紅。
 - **C-180** 取圖失敗不當成功：圖拿不到時狀態列顯示「圖片載入失敗」，畫布沒有畫上（沒有 `dataset.drawn`），不顯示「已存」。改壞（失敗時回一張合法的 PNG）會紅。
+- **C-181** 載入時沒有 `id` 的意見補上：存草稿時每則都有 `id`，而且不重複（假 io 的頁帶兩則沒有 id 的既有意見，再新增一則，`window.__ids`）。改壞（拿掉載入時的 `giveIds`）會紅。
+- **C-182** `flush()` 等草稿存完才結束：草稿還在存時 `flush()` 不結束，存完才結束（假 io 按住草稿的存檔）。改壞（`flush` 不等存檔）會紅。
 
 ## 14. 測試
 
