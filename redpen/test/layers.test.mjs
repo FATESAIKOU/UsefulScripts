@@ -295,9 +295,13 @@ test('C-175 畫面的每個檔不超過 300 行', async () => {
 function fakeTimer() {
   const timers = [];
   const cleared = [];
+  // fire：瀏覽器不會觸發已清掉的計時器，這裡也一樣（清掉的就不動）
+  const fire = id => { const t = timers.find(x => x.id === id); if (t && !cleared.includes(id)) t.fn(); };
   return {
     timers,
     cleared,
+    fire,
+    firePending: ms => { const t = timers.filter(x => x.ms === ms && !cleared.includes(x.id)).at(-1); if (t) fire(t.id); return Boolean(t); },
     set: (fn, ms) => { timers.push({ fn, ms, id: timers.length + 1 }); return timers.length; },
     clear: id => { if (id) cleared.push(id); },
   };
@@ -506,4 +510,51 @@ test('C-225 超過上限存的是截到 2000 字的複本；之後取消，原�
   sync.abandon(f);
   await f.saving;
   assert.deepEqual(saved, [[2000], []], '取消：原清單（0 則）再存一次');
+});
+
+// ---- C-227 追加 2：取消無條件收掉停打計時器（還沒暫存過也收）；取消後開下一框、跨檔，舊計時器都不提前存 ----
+
+test('C-227 取消：停打計時器一律收掉；還沒暫存過就不存；取消後開下一框，舊計時器不提前暫存；跨檔也一樣', async () => {
+  reset([file('a.html', 1), file('b.html', 1)]);
+  const [f, g] = s.files;
+  Object.assign(f, { index: 0, version: 0, savedVersion: 0, rev: 1, marks: [] });
+  Object.assign(g, { index: 1, version: 0, savedVersion: 0, rev: 1, marks: [] });
+  let box = '';
+  const timer = fakeTimer();
+  const saved = [];
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => { saved.push({ index, comments: marks.map(m => m.comment) }); return { rev: rev + 1 }; },
+    notify: () => {}, timer, snapshot: h => snapshotOf(h, box, true), saveWhileTyping: true,
+  });
+
+  // A：打了字（計時器排著），還沒暫存過就取消：計時器收掉，觸發也不存
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  box = '甲';
+  sync.typing(f);
+  assert.equal(timer.timers.length, 2, '停打與最長的計時器都排了');
+  s.editor = null; box = '';
+  sync.abandon(f);
+  assert.deepEqual(timer.cleared, [1, 2], '取消：兩個計時器都收掉');
+  timer.fire(1); timer.fire(2);
+  assert.deepEqual(saved, [], '沒暫存過就取消：不存，舊計時器也不動');
+
+  // B：取消後馬上開下一框（同一檔），舊計時器不會把新框的字提前存
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm2' };
+  box = '第二';
+  timer.fire(1); timer.fire(2);
+  assert.deepEqual(saved, [], '新框的字還沒打完時，舊計時器不存');
+
+  // C：跨檔：A 檔的計時器還在時換到 B 檔開框，A 檔的舊計時器不存到 A，B 檔照自己的計時器存
+  sync.typing(f);                       // 讓 A 檔的計時器排著（取消後又打）
+  s.editor = null; box = '';
+  sync.abandon(f);                      // 在 A 檔取消
+  s.fileIndex = 1;
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm3' };
+  box = '第三';
+  sync.typing(g);
+  timer.fire(3); timer.fire(4);         // A 檔的計時器（上面取消時收掉了）
+  assert.deepEqual(saved, [], 'A 檔舊計時器不動');
+  timer.firePending(1000);              // B 檔的停打計時器
+  await g.saving;
+  assert.deepEqual(saved, [{ index: 1, comments: ['第三'] }], '只有 B 檔照自己的計時器存了暫存');
 });

@@ -425,3 +425,47 @@ t('C-226 短語按鈕的退路（execCommand 不支援、改 value）也排暫�
     assert.deepEqual(io.page.errors, []);
   } finally { await io.close(); }
 });
+
+// ---- C-228 到 C-230 追加 2：暫存後字全刪空要回到原清單；沒開 host 時 flush 超限不多存 ----
+
+// 全選後刪掉（和使用者全選刪除一樣，會發出 input 事件）
+const CLEAR_BOX = "(() => { const c = document.getElementById('comment'); c.focus(); c.select(); document.execCommand('delete'); })()";
+
+t('C-228 暫存過的新意見，字全刪空：排暫存，草稿回到原清單（0 則，不新增意見）', async () => {
+  const io = await fakeIo('?typing');
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.waitFor(`${SAVES}.some(c => c.marks === 1 && c.len === 1)`);
+    await io.page.evaluate(CLEAR_BOX);
+    await io.page.waitFor(`${SAVES}.at(-1).marks === 0`);
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, '框還開著');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-229 已送出的意見改到一半清空：草稿回到原清單，「已送出」還在', async () => {
+  const io = await fakeIo('?marks=1&typing&sent=1');
+  try {
+    await io.page.evaluate("document.querySelector('.say').click()");
+    await io.page.waitFor("document.querySelector('#editor').hidden === false");
+    await io.page.evaluate("(() => { const c = document.getElementById('comment'); c.focus(); c.select(); })()");
+    await io.page.type('改');                       // 改了字：草稿是改過的、已送出消失
+    await io.page.waitFor(`${SAVES}.some(c => c.marks === 1 && c.sent === false)`);
+    await io.page.evaluate(CLEAR_BOX);              // 再清空
+    await io.page.waitFor(`${SAVES}.at(-1).marks === 1 && ${SAVES}.at(-1).sent === true`);
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});
+
+t('C-230 沒給 host：超過上限時 flush() 不多存（和以前一樣），框留著', async () => {
+  const io = await fakeIo();
+  try {
+    await openAndType(io.page, '甲');
+    await io.page.evaluate("(() => { const c = document.getElementById('comment'); c.value = '字'.repeat(2001); c.dispatchEvent(new Event('input')); })()");
+    const before = await io.page.evaluate(`${SAVES}.length`);
+    await io.page.evaluate('window.__screen.flush()');
+    assert.equal(await io.page.evaluate(`${SAVES}.length`), before, '沒有多存');
+    assert.equal(await io.page.evaluate("document.querySelector('#editor').hidden"), false, '超過上限：框留著');
+    assert.deepEqual(io.page.errors, []);
+  } finally { await io.close(); }
+});

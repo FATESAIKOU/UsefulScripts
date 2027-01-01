@@ -30,8 +30,8 @@ export function mount(io, host = {}) {
   });
   attach();
   loadDoc(io);
-  // 小框的字存成一則；超過上限就留著框，存截到上限的複本
-  const commitBox = () => { if (!closeEditor(true)) sync.dirty(current()); };
+  // 小框的字存成一則；超過上限就留著框。超限的截斷複本只在開了 host 時存；沒開就和以前一樣不多存
+  const commitBox = () => { if (!closeEditor(true) && drafting) sync.dirty(current()); };
   if (host.commitOnHidden) {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') commitBox(); });
   }

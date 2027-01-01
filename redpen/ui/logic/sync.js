@@ -67,8 +67,9 @@ export function createSync({ saveDraft, notify, timer, snapshot = f => f.marks, 
     if (!f.cap) f.cap = timer.set(() => dirty(f), CAP_MS);
   }
 
-  // 小框收掉沒有確定：停打存過暫存的，把原清單再存一次
+  // 小框收掉沒有確定：停打的計時器一律收掉（還沒觸發過也要收，不然之後會多存或提前存下一框）；存過暫存的，再把原清單存回去
   function abandon(f) {
+    clearDraft(f);
     if (f.drafted) dirty(f);
   }
 

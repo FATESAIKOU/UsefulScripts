@@ -150,9 +150,10 @@ export function attach() {
     }
     refresh();
   })));
+  // 清空也要排：已暫存過的字全刪掉，草稿要回到原清單（空字＝原清單，不新增意見）
   $('comment').oninput = () => {
     refresh();
-    if (typed(commentText())) deps.sync.typing(current());
+    deps.sync.typing(current());
   };
   $('comment').onkeydown = onCommentKey;
 }
