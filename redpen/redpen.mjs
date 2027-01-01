@@ -201,7 +201,7 @@ async function main() {
           continue;
         }
         let rendered;
-        try { rendered = await renderImage(browser, snap.data, ext); }
+        try { rendered = await Promise.race([renderImage(browser, snap.data, ext), interrupted]); }
         catch (error) { throw new Error(`${display(snap.path)}: ${error.message}`); }
         if (finished) return 2;
         files.push({ ...rendered, snap, ext });
@@ -213,7 +213,7 @@ async function main() {
         const plan = planFile(file.pages, file.page.cleaned, index);
         planned.push(plan);
         let buffers;
-        try { buffers = await renderShots(browser, file.snap.data, file.ext, { width: file.page.width, height: file.page.height, shots: plan.shots, marks: plan.marks }); }
+        try { buffers = await Promise.race([renderShots(browser, file.snap.data, file.ext, { width: file.page.width, height: file.page.height, shots: plan.shots, marks: plan.marks }), interrupted]); }
         catch (error) { throw new Error(`第 ${index + 1} 張：${error.message}`); }
         if (finished) return 2;
         plan.shots.forEach((shot, k) => images.set(shot.name, buffers[k]));
