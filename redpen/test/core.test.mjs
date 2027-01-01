@@ -162,3 +162,13 @@ test('C-58 圓點靠邊時收進圖片', () => {
   c.drawShot(ctx,[],{y0:0,w:100,h:100,scale:1,width:100,height:100,ns:[1]},[{...mark([0,0,1,1]),n:1}]);
   assert.deepEqual(calls.find(x=>x[0]==='arc').slice(1,3),[10,10]);
 });
+
+test('C-128 接回規則：元素中心在框內、或框中心在元素內（任一）就保留；兩個方向各由一條向量守住', () => {
+  const vectors = JSON.parse(readFileSync(new URL('../core/vectors.json', import.meta.url)));
+  const named = ['C-128 元素比框大：元素中心不在框內、框中心在元素內 → 保留（新規則）', 'C-128 反方向：框比元素大、元素中心在框內 → 保留（現行規則）'];
+  for (const name of named) {
+    const v = vectors.find(x => x.name === name);
+    assert.ok(v, `向量要存在：${name}`);
+    assert.deepEqual(c.rebind(...v.args), v.out, name);
+  }
+});
