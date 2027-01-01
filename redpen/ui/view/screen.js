@@ -4,7 +4,7 @@ import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
 import { closeEditor, openEditor, commentText } from './editor.js';
-import { syncLayout } from './layout.js';
+import { syncLayout, narrow } from './layout.js';
 
 // 狀態與通知的字句（中文只在這裡）
 const CONFLICT = {
@@ -23,6 +23,8 @@ const TEXT = {
   saving: '儲存中',
   saved: '已存',
 };
+// 窄版頂列只用短句（不會被截成「…」）；電腦寬度的字不變
+const SHORT = { typed: '打字中', saving: '存檔中', saved: '已存' };
 const NOTICE = {
   tile_failed: () => '圖片載入失敗',
   open_failed: n => `打不開：${n.message}`,
@@ -35,10 +37,12 @@ export function statusLine() {
   const st = statusCode(commentText());
   if (st.code === 'notice') return NOTICE[st.notice.code]?.(st.notice) ?? CONFLICT[st.notice.code];
   if (st.code === 'over_limit') return `小框裡的字超過 ${COMMENT_LIMIT} 字（目前 ${st.count} 字），請縮短；字沒有被動過`;
+  if (narrow() && SHORT[st.code]) return SHORT[st.code];
   return CONFLICT[st.code] ?? TEXT[st.code];
 }
 
-export function refresh() {
+// 頂列的狀態、頂列下的提示列、再試一次：一個函式寫（refresh 與載入失敗都呼叫；沒有檔時也不丟錯）
+export function showStatus() {
   const text = commentText();
   const line = statusLine();
   // 短的留在頂列；要看的說明，窄版時改放頂列下的提示列（同一段字，#status 仍照舊有全文）
@@ -47,10 +51,33 @@ export function refresh() {
   $('notice').textContent = line;
   $('notice').hidden = !banner;
   $('retry').hidden = s.notice?.code !== 'tile_failed';
+  syncLayout(banner, !$('retry').hidden);
+}
+
+// 提示列的實際高寫到 --banner，圖區的頂端跟著它；高度變了才寫、才重畫（文字換行、內容增減、視窗寬度都會讓它變）
+export function watchBand() {
+  const band = $('band');
+  const fit = () => {
+    const value = `${band.offsetHeight}px`;
+    if (document.documentElement.style.getPropertyValue('--banner') === value) return;
+    document.documentElement.style.setProperty('--banner', value);
+    if (s.files.length) scheduleDraw();   // 還沒有檔（剛開的觀察器第一次會呼叫）就不畫
+  };
+  new ResizeObserver(fit).observe(band);
+}
+
+// 控制鈕停用規則：busy 或完成時全部停用，但抽屜的開關與頁碼不停（看清單、換頁鈕本身照舊）
+const KEEP_ENABLED = new Set(['drawer-close', 'page-number', 'open-notes']);
+
+export function refresh() {
+  const text = commentText();
+  showStatus();
   $('done').hidden = !s.sentDone;
   $('send').disabled = !canSend(text);
   $('resend').hidden = !hasSent();
-  for (const control of document.querySelectorAll('button:not(#send)')) control.disabled = s.busy || s.finished;
+  for (const control of document.querySelectorAll('button:not(#send)')) {
+    if (!KEEP_ENABLED.has(control.id)) control.disabled = s.busy || s.finished;
+  }
   $('undo').disabled = s.busy || s.finished || !canUndo();
   // 這一頁的標題與抽屜的標題（電腦寬度不顯示）；送出鈕的則數用 data-n 由 CSS 接在字後面
   $('page-title').textContent = `意見 ${current().marks.filter(m => m.page === s.pageIndex + 1).length}`;
@@ -60,8 +87,6 @@ export function refresh() {
   // 超過字數的提示放在輸入框下面（短版時狀態列看不到）
   $('limit').hidden = !overLimit(text);
   $('limit').textContent = `超過 ${COMMENT_LIMIT} 字（目前 ${lengthOf(text)} 字），請縮短；字沒有被動過`;
-  // 提示列的高度變了，圖區的大小也跟著變：重畫
-  if (syncLayout(banner, !$('retry').hidden)) scheduleDraw();
 }
 
 function fileButton(item, i) {

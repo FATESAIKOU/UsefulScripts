@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fakeServer } from './fake-server.mjs';
 import { openBrowser, openPage, withTimeout } from './browser.mjs';
-import { NARROW, PHONE_LANDSCAPE } from '../ui/view/layout.js';
+import { NARROW } from '../ui/view/layout.js';
+
+// 橫拿的媒體條件（字串要和 style.css 的 @media 一樣）
+const PHONE_LANDSCAPE = '(max-width: 899px) and (max-height: 499px)';
 
 // 每一條測試的時限：卡住就在 60 秒內失敗，不掛住整組
 const t = (name, fn) => test(name, { timeout: 60000 }, fn);
@@ -323,7 +326,7 @@ async function failPageTwo(s) {
 t('C-197 窄版：要看的說明放在頂列下的提示列，整段看得全、不蓋住按鈕；頂列的 status 收起', async () => {
   const s = await phone(390, 844);
   try {
-    await failPageTwo(s);
+    await failPageTwoForever(s);
     const r = await s.page.evaluate(`(() => {
       const n = document.querySelector('#notice'); const b = n.getBoundingClientRect(); const c = document.querySelector('#canvas').getBoundingClientRect();
       return { text: n.textContent, shown: getComputedStyle(n).display !== 'none', statusDisplay: getComputedStyle(document.querySelector('#status')).display, statusWidth: document.querySelector('#status').offsetWidth,
@@ -340,6 +343,13 @@ t('C-197 窄版：要看的說明放在頂列下的提示列，整段看得全�
   } finally { await s.done(); }
 });
 
+// 持續失敗（每次取都失敗，不會自己恢復）：要看提示列的版面時用，免得自動重取成功得太快
+async function failPageTwoForever(s) {
+  s.state.pageFail = true;
+  await s.page.evaluate("document.querySelector('#next').click()");
+  await s.page.waitFor("document.querySelector('#status').textContent === '圖片載入失敗'");
+}
+
 // ---- C-198 窄版：短的狀態（已存、存中、小框未存）留在頂列，提示列不出現 ----
 
 t('C-198 窄版：已存與小框未存的狀態留在頂列，提示列不出現', async () => {
@@ -349,7 +359,16 @@ t('C-198 窄版：已存與小框未存的狀態留在頂列，提示列不出�
     assert.deepEqual(saved, { hidden: true, status: '已存', statusShown: true });
     await openBox(s.page, '字');
     const typed = await s.page.evaluate("({ hidden: document.querySelector('#notice').hidden, status: document.querySelector('#status').textContent, statusShown: getComputedStyle(document.querySelector('#status')).display !== 'none' })");
-    assert.deepEqual(typed, { hidden: true, status: '小框裡的字還沒存：按 Enter 成一則', statusShown: true });
+    assert.deepEqual(typed, { hidden: true, status: '打字中', statusShown: true });
+  } finally { await s.done(); }
+});
+
+t('C-198 窄版的短句在 320 寬也不截成「…」', async () => {
+  const s = await phone(320, 568);
+  try {
+    await openBox(s.page, '字');
+    const r = await s.page.evaluate("(() => { const st = document.querySelector('#status'); return { text: st.textContent, clipped: st.scrollWidth > st.clientWidth + 0.5 }; })()");
+    assert.deepEqual(r, { text: '打字中', clipped: false });
   } finally { await s.done(); }
 });
 
@@ -417,11 +436,15 @@ t('C-202 短版小框開著（390×230）：圖區滿寬，小框貼底', async 
 
 // ---- C-203 設計文件與實作一致：短版小框沒有換行鈕，C-186 不寫「換行」 ----
 
-t('C-203 DESIGN 的 C-186 不寫換行鈕；短版小框開著時換行鈕看不到', async () => {
+t('C-203 DESIGN 的 C-186 不寫換行鈕；短版小框開著時換行鈕看不到；測試索引寫到最新的手機契約', async () => {
   const design = await readFile(new URL('../DESIGN.md', import.meta.url), 'utf8');
   const line = design.split('\n').find(l => l.startsWith('- **C-186**'));
   assert.ok(line, '找不到 C-186');
   assert.ok(!line.includes('換行'), 'C-186 還寫著換行');
+  const ids = [...design.matchAll(/^- \*\*C-(\d+)\*\*/gm)].map(m => Number(m[1])).filter(n => n >= 183 && n <= 209);
+  const index = design.match(/手機版面（C-183～C-(\d+)）/);
+  assert.ok(index, 'DESIGN 測試索引找不到手機版面的範圍');
+  assert.equal(Number(index[1]), Math.max(...ids), '測試索引沒寫到最新的手機契約');
   const s = await phone(390, 230);
   try {
     await openBox(s.page, '字');
@@ -471,7 +494,8 @@ t('C-205 窄版：警告、上次寫的、接著圈的說明整段看得全，�
 t('C-206 橫拿（844×390）：提示列在右欄，清單在它下面；圖在左欄不受影響', async () => {
   const s = await phone(844, 390);
   try {
-    await failPageTwo(s);
+    await failPageTwoForever(s);
+    await new Promise(resolve => setTimeout(resolve, 300));   // 提示列的高由 ResizeObserver 寫到 --banner，等它寫完
     const r = await s.page.evaluate(`(() => {
       const b = document.querySelector('#notice').getBoundingClientRect(); const l = document.querySelector('#list').getBoundingClientRect(); const m = document.querySelector('main#stage').getBoundingClientRect();
       return { band: [b.left, b.right, b.bottom], listTop: l.top, mainRight: m.right, w: innerWidth };
@@ -481,3 +505,193 @@ t('C-206 橫拿（844×390）：提示列在右欄，清單在它下面；圖在
     assert.ok(r.mainRight <= r.w - 256 + 0.5, '圖區跑進右欄');
   } finally { await s.done(); }
 });
+
+// ---- C-188（續）：窄版 Esc 和 back 同一套次序：小框 → 抽屜 ----
+
+t('C-188 窄版 Esc 關抽屜（和 back 同一套次序）', async () => {
+  const s = await phone(390, 844, { notes: 1 });
+  try {
+    await clickEl(s.page, '#open-notes');
+    await s.page.waitFor("document.documentElement.dataset.drawer === 'notes'");
+    await s.page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await s.page.waitFor("document.documentElement.dataset.drawer === ''");
+    assert.equal(s.page.errors.length, 0, s.page.errors.join('\n'));
+  } finally { await s.done(); }
+});
+
+// ---- C-197（續）：載入失敗的原因在手機上看得全（提示列），沒有檔時不丟錯 ----
+
+t('C-197 載入失敗：原因在手機的提示列看得全，頂列的 status 收起，沒有丟錯', async () => {
+  const server = await fakeServer({ count: 1, pages: 3 });
+  server.state.docFail = true;
+  const page = await openPage(browser, server.url);
+  try {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await page.waitFor("!document.querySelector('#notice').hidden");
+    const r = await page.evaluate(`(() => ({ text: document.querySelector('#notice').textContent, status: document.querySelector('#status').getBoundingClientRect().width, clipped: document.querySelector('#notice').scrollHeight > document.querySelector('#notice').clientHeight + 1 }))()`);
+    assert.ok(r.text.startsWith('打不開：'), r.text);
+    assert.ok(r.status <= 1, `頂列的 status 還看得見（寬 ${r.status}）`);
+    assert.equal(r.clipped, false);
+    assert.equal(page.errors.length, 0, page.errors.join('\n'));
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});
+
+// ---- C-207 提示列的實際高用 ResizeObserver 量：有警告的檔，載入後與換檔後圖區都在提示列下面，不必改視窗 ----
+
+const bandClear = `(() => { const b = document.querySelector('#band').getBoundingClientRect(); const c = document.querySelector('#canvas').getBoundingClientRect(); return { band: document.querySelector('#band').offsetHeight, clear: c.top >= b.bottom - 0.5, banner: getComputedStyle(document.documentElement).getPropertyValue('--banner') }; })()`;
+
+t('C-207 提示列的高用 ResizeObserver 量：有警告的檔載入後、換檔後，圖區頂端都在提示列下面（不改視窗、不做別的事）', async () => {
+  const s = await phone(390, 844, { setup: st => { st.files[0].warnings = ['external_blocked']; } });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const r = await s.page.evaluate(bandClear);
+    assert.ok(r.band > 0, '提示列沒有高度');
+    assert.equal(r.banner, `${r.band}px`, '--banner 沒跟上提示列的高');
+    assert.equal(r.clear, true, '圖區蓋在提示列底下');
+  } finally { await s.done(); }
+});
+
+t('C-207 換檔：新檔有警告時提示列的高變了，圖區跟著讓開（不改視窗）', async () => {
+  const server = await fakeServer({ count: 2, pages: 3 });
+  server.state.files[1].warnings = ['external_blocked'];
+  const page = await openPage(browser, server.url);
+  try {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await page.waitFor("document.querySelector('#status').textContent === '已存'");
+    assert.equal(await page.evaluate(bandClear).then(r => r.band), 0, '第一個檔不該有提示列');
+    await clickEl(page, '#page-number');
+    await page.waitFor("document.documentElement.dataset.drawer === 'pages'");
+    await clickEl(page, '#files button:nth-child(2)');
+    await page.waitFor(`document.querySelector('#title').textContent === ${JSON.stringify(server.state.files[1].name)}`);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const r = await page.evaluate(bandClear);
+    assert.ok(r.band > 0, '換檔後提示列沒有高度');
+    assert.equal(r.clear, true, '換檔後圖區蓋在提示列底下');
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});
+
+// ---- C-208 圖自動取回成功：畫面同步收起錯誤與重試鈕（沒有手動點）；持續失敗不會自己一直重取 ----
+
+t('C-208 圖自動取回成功（沒有手動點）：狀態與重試鈕收起；持續失敗時不會自己一直重取', async () => {
+  const s = await phone(390, 844);
+  try {
+    // 一次失敗、之後自動取回：提示列出現 → 高度變了 → 重畫 → 取回成功 → 狀態與重試鈕收起
+    s.state.failOnce = '/api/page/0/1/0';
+    await s.page.evaluate("document.querySelector('#next').click()");
+    await s.page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#canvas').dataset.drawn !== undefined", 8000);
+    assert.equal(await s.page.evaluate("document.querySelector('#retry').hidden"), true, '恢復後還留著重試鈕');
+    assert.equal(await s.page.evaluate("document.querySelector('#notice').hidden"), true, '恢復後提示列還在');
+  } finally { await s.done(); }
+
+  const t2 = await phone(390, 844);
+  try {
+    // 持續失敗：每次失敗只留一條錯誤，不會每隔一下就再取一次（取的次數停住）
+    t2.state.pageFail = true;
+    await t2.page.evaluate("document.querySelector('#next').click()");
+    await t2.page.waitFor("document.querySelector('#status').textContent === '圖片載入失敗'");
+    const count = () => t2.page.evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('/api/page/0/1/')).length");
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const first = await count();
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const second = await count();
+    assert.ok(first <= 4, `一開始就取了 ${first} 次`);
+    assert.equal(second, first, `持續失敗時還在自己重取（${first} → ${second}）`);
+    assert.equal(await t2.page.evaluate("document.querySelector('#retry').hidden"), false, '持續失敗時重試鈕不見了');
+  } finally { await t2.done(); }
+});
+
+// ---- C-209 抽屜送出或不送了之後關得掉、頁碼與抽屜鈕不停用；確認框收起後焦點回到開框前的控制 ----
+
+t('C-209 抽屜開著送出、不送了之後：抽屜收起（不卡住），抽屜與頁碼鈕不停用', async () => {
+  for (const finish of ['send', 'cancel']) {
+    const s = await phone(390, 844, { notes: 1 });
+    try {
+      await clickEl(s.page, '#open-notes');
+      await s.page.waitFor("document.documentElement.dataset.drawer === 'notes'");
+      await clickEl(s.page, finish === 'send' ? '#send' : '#cancel');
+      await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+      await clickEl(s.page, '#confirm-send');
+      await s.page.waitFor(finish === 'send' ? "document.querySelector('#status').textContent === '已送出，可以關掉'" : "document.querySelector('#status').textContent === '已取消，可以關掉'");
+      const r = await s.page.evaluate("({ drawer: document.documentElement.dataset.drawer, openNotes: document.querySelector('#open-notes').disabled, pageNumber: document.querySelector('#page-number').disabled, drawerClose: document.querySelector('#drawer-close').disabled, previous: document.querySelector('#previous').disabled })");
+      assert.equal(r.drawer, '', `${finish}：完成後抽屜還開著`);
+      assert.deepEqual([r.openNotes, r.pageNumber, r.drawerClose], [false, false, false], `${finish}：抽屜或頁碼鈕被停用`);
+      assert.equal(r.previous, true, '換頁鈕應照舊停用');
+    } finally { await s.done(); }
+  }
+});
+
+t('C-209 確認框收起後焦點回到開框前的控制；小框開著按不送了→再看看，焦點回輸入框、字還在；看不到時用後備', async () => {
+  const s = await phone(390, 844);
+  try {
+    const active = () => s.page.evaluate("document.activeElement.id");
+    const backTo = () => s.page.evaluate("document.querySelector('#confirm-back').click()");
+    await openBox(s.page, '字');
+    await clickEl(s.page, '#cancel');
+    await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+    await backTo();
+    assert.equal(await active(), 'comment', '小框開著：焦點沒回輸入框');
+    assert.equal(await s.page.evaluate("document.querySelector('#comment').value"), '字', '字不見了');
+    // 沒有小框：回開框前的「送出」
+    await s.page.evaluate("document.querySelector('#close').click()");
+    await clickEl(s.page, '#send');
+    await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+    await backTo();
+    assert.equal(await active(), 'send', '焦點沒回到開框前的送出鈕');
+    // 開框前的鈕看不到：給看得到的後備，不是 BODY
+    await clickEl(s.page, '#cancel');
+    await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+    await s.page.evaluate("document.querySelector('#cancel').style.display = 'none'");
+    await backTo();
+    assert.notEqual(await active(), 'BODY', '焦點掉到 BODY');
+    assert.equal(await active(), 'send', '後備應是看得到的送出鈕');
+    assert.equal(s.page.errors.length, 0, s.page.errors.join('\n'));
+  } finally { await s.done(); }
+});
+
+// ---- C-184（續）：直拿的圖左右留 12（照稿）；小框標題是圈到的那段文字（夾具給頁面加了文字元素） ----
+
+const WIDE_PAGE = st => { st.files[0].pages = Array.from({ length: 3 }, () => ({ width: 1600, height: 300, items: [], tiles: [{ y: 0, height: 300 }] })); };
+const TITLE_ITEM = [{ id: 't1', text: '每週營業額（萬元）', box: { x: 665, y: 232, w: 270, h: 44 }, parent: null }];
+
+t('C-184 窄版直拿：圖左右各留 12（寬的頁滿寬時，圖的寬＝畫面寬 − 24）', async () => {
+  const s = await phone(390, 844, { setup: WIDE_PAGE });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const r = await s.page.evaluate("(() => { const c = document.querySelector('#canvas').getBoundingClientRect(); const m = document.querySelector('main#stage').getBoundingClientRect(); return { canvas: c.width, want: m.width - 24 }; })()");
+    assert.ok(Math.abs(r.canvas - r.want) < 1, `圖寬 ${r.canvas}，要 ${r.want}`);
+  } finally { await s.done(); }
+});
+
+t('C-184 窄版的小框標題是圈到的那段文字（頁面上的文字元素，不是「這個位置」）', async () => {
+  const s = await phone(390, 844, { setup: st => { WIDE_PAGE(st); st.files[0].pages[0] = { ...st.files[0].pages[0], width: 1600, height: 900, tiles: [{ y: 0, height: 900 }], items: TITLE_ITEM }; } });
+  try {
+    await s.page.drag([665 / 1600, 232 / 900], [935 / 1600, 276 / 900]);
+    await s.page.waitFor("document.querySelector('#editor').hidden === false");
+    assert.equal(await s.page.evaluate("document.querySelector('#target').textContent"), '「每週營業額（萬元）」');
+  } finally { await s.done(); }
+});
+
+// ---- C-185（續）：橫拿的圖左右留 16；頂列的檔名在上、狀態在下，檔名拿到「不送了」左邊的寬 ----
+
+t('C-185 橫拿：圖左右各留 16；頂列檔名在上、狀態在下（同一個 44 高），檔名到「不送了」左邊', async () => {
+  const s = await phone(844, 390, { setup: WIDE_PAGE });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const r = await s.page.evaluate(`(() => {
+      const c = document.querySelector('#canvas').getBoundingClientRect(); const m = document.querySelector('main#stage').getBoundingClientRect();
+      const t = document.querySelector('#title').getBoundingClientRect(); const st = document.querySelector('#status').getBoundingClientRect(); const cancel = document.querySelector('#cancel').getBoundingClientRect();
+      return { canvasW: c.width, wantW: m.width - 32, titleTop: t.top, titleBottom: t.bottom, statusTop: st.top, statusBottom: st.bottom, titleRight: t.right, cancelLeft: cancel.left, headerBottom: document.querySelector('header').getBoundingClientRect().bottom };
+    })()`);
+    assert.ok(Math.abs(r.canvasW - r.wantW) < 1, `橫拿圖寬 ${r.canvasW}，要 ${r.wantW}`);
+    assert.ok(r.statusTop >= r.titleBottom - 1, '狀態不在檔名下面');
+    assert.ok(r.statusBottom <= r.headerBottom + 0.5, '狀態伸出頂列');
+    assert.ok(r.cancelLeft - r.titleRight <= 12, `檔名離「不送了」${r.cancelLeft - r.titleRight} 太遠`);
+  } finally { await s.done(); }
+});
+

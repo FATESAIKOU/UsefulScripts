@@ -1,13 +1,13 @@
 // 輸入（view）：指標（圈選、點元素）、鍵盤、按鈕與短語的接線。決定（能不能圈、要不要換頁）在 logic 與其他 view 檔。
 import { PHRASES, hitTest, parentOf, markFromItem, markFromArea, boundsOf } from '../../core/core.js';
-import { s, current, page, typed, undoLast, resendAll } from '../logic/state.js';
+import { s, current, page, typed, undoLast, resendAll, innermost } from '../logic/state.js';
 import { narrow } from './layout.js';
 import { toggleDrawer, closeDrawer } from './drawer.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { live, point, unit, visibleReady, scheduleDraw, sheet, stage } from './canvas.js';
 import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText } from './editor.js';
-import { render, refresh, step } from './screen.js';
+import { render, refresh, step, watchBand } from './screen.js';
 import { requestSubmit, requestCancel, confirmSend, closeConfirm } from './submit.js';
 
 // ---- 指標：綁在 #sheet 上，事件冒泡上來（每一塊畫布都不必各綁一次）----
@@ -85,9 +85,12 @@ function onKey(e) {
   }
   const typing = e.target.matches('textarea, input');
   const cmd = e.metaKey || e.ctrlKey;
-  if (e.key === 'Escape' && s.editor) {
+  const inner = innermost();
+  if (e.key === 'Escape' && inner) {
+    // 和 back() 同一套次序：小框 → 抽屜（確認框已在上面處理）
     e.preventDefault();
-    closeEditor(false);
+    if (inner === 'editor') closeEditor(false);
+    else closeDrawer();
   } else if (cmd && s.editor && e.key.toLowerCase() === 'z') {
     // 小框開著：不攔，交給輸入框的原生復原／重做（只動打的字）
     $('comment').focus();
@@ -128,6 +131,7 @@ function onCommentKey(e) {
 
 // 接上所有的事件。只在 mount 時呼叫一次
 export function attach() {
+  watchBand();
   sheet.onpointerdown = onPointerDown;
   sheet.onpointermove = onPointerMove;
   sheet.onpointerup = onPointerUp;

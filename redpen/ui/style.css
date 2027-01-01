@@ -249,7 +249,6 @@ main {
   .note > button:last-child:not(.say) { grid-row: 2; grid-column: 2 / -1; justify-self: start; }
   .note .del { grid-row: 1; grid-column: 3; width: 44px; height: 44px; font-size: 15px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; }
   #page-list .note { grid-template-columns: 22px minmax(0, 1fr); }
-  #page-list .note > button.say { grid-column: 2; }
 
   /* 抽屜：意見清單（▲ 開）：自己的標題列「✕ 意見 n」、清單、底部滿寬「送出 n」；開著時底列收起。最高 70%。 */
   /* 檔與頁（頁碼鈕開）：檔在頂列下、頁在底列上。一次只開一個。 */
@@ -292,10 +291,11 @@ main {
 @media (max-width: 899px) and (max-height: 499px) {
   body::after { left: auto; width: 256px; height: 100px; }
   header { left: auto; width: 256px; }
-  #status { max-width: 40px; }
-  .bar { top: 0; left: auto; right: 148px; width: 96px; padding: 0; }
+  /* 頂列：狀態在檔名的下一行（同一個 44 高的頂列）；檔名拿到「不送了」左邊全部的寬 */
+  header #status { position: absolute; left: 12px; top: 26px; max-width: none; margin: 0; font-size: 12px; line-height: 18px; }
+  .bar { top: 0; left: auto; right: 100px; width: 144px; height: 26px; padding: 0; }
   #band { top: 44px; left: auto; right: 0; width: 256px; max-height: 30vh; }
-  html[data-retry] .bar { width: 52px; }
+  html[data-retry] .bar { right: 192px; width: 52px; }
   main#stage { top: 0; bottom: 0; right: 256px; height: auto; }
   #page-notes { display: none; }
   #notes { display: flex; flex-direction: column; position: fixed; top: calc(44px + var(--banner)); bottom: 100px; right: 0; width: 256px; z-index: 3; padding: 0 8px 0 12px; background: var(--paper); border-left: 1px solid var(--line); }
@@ -314,8 +314,9 @@ main {
 @media (max-width: 899px) and (max-height: 299px) {
   header, body::after, #notes { width: 49vw; }
   main#stage { right: 49vw; }
-  .bar { display: flex; top: 44px; left: auto; right: 0; width: 49vw; padding: 0 8px; }
+  .bar { display: flex; top: 44px; left: auto; right: 0; width: 49vw; height: 44px; padding: 0 8px; }
   html[data-banner] .bar, html[data-retry] .bar { right: 0; width: 49vw; }
+  header #status { position: static; max-width: 40px; }
   #band { top: 88px; left: auto; right: 0; width: 49vw; max-height: 90px; }
   #whole, #list, #resend { display: none; }
   html[data-drawer="notes"] #notes { display: flex; bottom: 52px; top: 44px; }

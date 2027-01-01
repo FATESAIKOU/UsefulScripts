@@ -4,9 +4,8 @@
 import { s, current, unsaved, giveIds, startPosition, innermost, snapshotOf } from './logic/state.js';
 import { createSync } from './logic/sync.js';
 import { deps } from './view/deps.js';
-import { $ } from './view/dom.js';
 import { closeEditor, commentText, flushWhole, placeEditor } from './view/editor.js';
-import { render, refresh, statusLine } from './view/screen.js';
+import { render, refresh, showStatus } from './view/screen.js';
 import { closeConfirm } from './view/submit.js';
 import { closeDrawer } from './view/drawer.js';
 import { attach } from './view/input.js';
@@ -64,7 +63,8 @@ async function loadDoc(io) {
     Object.assign(s, startPosition());
     render();
   } catch (error) {
+    // 載入失敗：頂列與提示列同一個函式寫（沒有檔，不呼叫 refresh）
     s.notice = { code: 'open_failed', message: error.message };
-    $('status').textContent = statusLine();
+    showStatus();
   }
 }
