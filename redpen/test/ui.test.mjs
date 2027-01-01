@@ -517,18 +517,7 @@ t('C-59 ⌘Z 撤上一則', async () => {
   } finally { await s.done(); }
 });
 
-t('C-59 小框開著時 ⌘Z 只關框', async () => {
-  const s = await scene();
-  try {
-    await addWhole(s.page, '甲');
-    await s.page.waitFor(savedWith('甲'));
-    await s.page.press('Enter');
-    await s.page.type('不撤');
-    await s.page.press('z', { modifiers: 2 });
-    assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true);
-    assert.equal(s.state.files[0].marks.length, 1);
-  } finally { await s.done(); }
-});
+// 小框開著時的 ⌘Z 改成只復原小框裡的字：見 C-136～C-138（test/undo-box.test.mjs）
 
 t('C-59 整頁意見按鈕', async () => {
   const s = await scene();
