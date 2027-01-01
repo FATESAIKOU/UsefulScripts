@@ -39,7 +39,15 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 const HOLD_LIMIT = 20000;
 const held = promise => Promise.race([promise, new Promise(resolve => setTimeout(resolve, HOLD_LIMIT))]);
 const statusOf = { bad_request: 400, unauthorized: 401, forbidden: 403, not_found: 404, too_large: 413, internal: 500 };
-const assets = { '/': ['../ui/index.html', 'text/html'], '/app.js': ['../ui/app.js', 'text/javascript'], '/style.css': ['../ui/style.css', 'text/css'], '/core.js': ['../core/core.js', 'text/javascript'] };
+const assets = {
+  '/': ['../ui/index.html', 'text/html'],
+  '/app.js': ['../ui/app.js', 'text/javascript'],
+  '/desktop.js': ['../ui/desktop.js', 'text/javascript'],
+  '/io-http.js': ['../ui/io-http.js', 'text/javascript'],
+  '/style.css': ['../ui/style.css', 'text/css'],
+  '/core.js': ['../core/core.js', 'text/javascript'],
+  '/fake-io.js': ['./fake-io.js', 'text/javascript'],
+};
 
 // 假服務照 DESIGN.md 第 6 節回應；資料寫死，測試可以改 state。
 export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {}) {
@@ -53,6 +61,8 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     aliveConnections: 0,
     draftPuts: 0,
     failCancel: false,
+    failSubmit: null,   // 只有 /api/submit 回這個代碼（送出時的衝突測試用）
+    aliveOpen: 0,       // 目前連著的存活連線數（斷線時扣回）
     pageHold: null,
     pageFail: false,
     failOnce: null,   // 一個頁面路徑：這次請求回 500，之後照常（縮圖抓失敗的測試用）
@@ -72,6 +82,12 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
       res.end(JSON.stringify({ error: code, message: code }));
     };
     const json = (code, value) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value)); };
+    // 假 io 的頁：同一份畫面，只把入口換成 fake-io.js（不接電腦版的傳輸）
+    if (path === '/fake-io.html') {
+      const html = (await readFile(new URL('../ui/index.html', import.meta.url), 'utf8')).replace('/desktop.js', '/fake-io.js');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.end(html);
+    }
     if (assets[path]) {
       const [file, type] = assets[path];
       res.setHeader('Content-Type', `${type}; charset=utf-8`);
@@ -83,8 +99,9 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
       res.flushHeaders();
       streams.add(res);
       state.aliveConnections++;
+      state.aliveOpen++;
       state.onAlive?.();
-      res.on('close', () => streams.delete(res));
+      res.on('close', () => { streams.delete(res); state.aliveOpen--; state.onAlive?.(); });
       return;
     }
     if (path === '/api/doc') return json(200, { files: state.files });
@@ -146,6 +163,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
       return json(200, { planId: 'test', files: planned });
     }
     if (path === '/api/submit') {
+      if (state.failSubmit) return fail(state.failSubmit);
       if (state.published && body.planId === 'test') return res.writeHead(204).end();
       if (state.fail) return fail(state.fail);
       if (!state.plan || body.planId !== state.plan.planId) return fail('stale_plan');

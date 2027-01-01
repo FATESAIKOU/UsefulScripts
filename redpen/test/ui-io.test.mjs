@@ -1,0 +1,144 @@
+// 畫面與傳輸的界線（DESIGN 第 13 節 C-163～C-166）。會開真的無頭 Chrome，請在 flock 內跑。
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fakeServer } from './fake-server.mjs';
+import { openBrowser, openPage, withTimeout } from './browser.mjs';
+
+// 每一條測試的時限：卡住就在 60 秒內失敗，不掛住整組
+const t = (name, fn) => test(name, { timeout: 60000 }, fn);
+
+const browser = await openBrowser();
+after(() => withTimeout(browser.close(), 15000, '關閉 Chrome').catch(error => console.error(error.message)));
+
+// 每個測試一組假服務與一個新分頁；測完收掉
+async function scene(options = {}) {
+  const server = await fakeServer(options);
+  let page;
+  try {
+    page = await openPage(browser, server.url);
+    await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#canvas').dataset.drawn !== undefined");
+  } catch (error) {
+    await page?.close();
+    await server.close();
+    throw error;
+  }
+  return {
+    ...server,
+    page,
+    async done() {
+      await page.close();
+      await server.close();
+    },
+  };
+}
+
+// 頁面載入後才包 fetch：之後每次呼叫記一行「方法 路徑 有沒有帶 token」
+const LOG_FETCH = `(() => {
+  window.__log = [];
+  const send = window.fetch;
+  window.fetch = (url, options = {}) => {
+    window.__log.push(\`\${options.method || 'GET'} \${url} \${Boolean(options.headers?.['X-Redpen-Token'])}\`);
+    return send(url, options);
+  };
+})()`;
+
+// 等假服務的存活連線數變成 n（連上或斷開時檢查，不靠時間）
+function waitOpen(state, n) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`逾時：存活連線數 ${n}`)), 5000);
+    const check = () => {
+      if (state.aliveOpen !== n) return;
+      clearTimeout(timer);
+      state.onAlive = null;
+      resolve();
+    };
+    state.onAlive = check;
+    check();
+  });
+}
+
+// ---- C-165 電腦版的 HTTP 動作照舊 ----
+
+t('C-165 存草稿、準備送出、上傳截圖、送出：方法、路徑與 token 標頭與順序不變', async () => {
+  const s = await scene({ count: 1 });
+  try {
+    await s.page.evaluate(LOG_FETCH);
+    await s.page.press('Enter');
+    await s.page.type('記一則');
+    await s.page.press('Enter');
+    await s.page.waitFor("document.querySelector('#status').textContent === '已存'");
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+    await s.page.evaluate("document.querySelector('#confirm-send').click()");
+    await s.page.waitFor("document.querySelector('#status').textContent === '已送出，可以關掉'");
+    assert.deepEqual(await s.page.evaluate('window.__log'), [
+      'PUT /api/draft/0 true',
+      'POST /api/plan true',
+      'GET /api/page/0/0/0 true',
+      'PUT /api/shot/test/f1-p1-1.png true',
+      'POST /api/submit true',
+    ]);
+  } finally { await s.done(); }
+});
+
+t('C-165 不送了：POST /api/cancel 帶 token，成功後顯示已取消', async () => {
+  const s = await scene({ count: 1 });
+  try {
+    await s.page.evaluate(LOG_FETCH);
+    await s.page.evaluate("document.querySelector('#cancel').click()");
+    await s.page.waitFor("document.querySelector('#status').textContent === '已取消，可以關掉'");
+    assert.deepEqual(await s.page.evaluate('window.__log'), ['POST /api/cancel true']);
+  } finally { await s.done(); }
+});
+
+// ---- C-163 畫面本身不碰傳輸 ----
+
+t('C-163 app.js 不含 fetch、/api/、sessionStorage、location（傳輸在 io-http.js）', async () => {
+  const source = await readFile(new URL('../ui/app.js', import.meta.url), 'utf8');
+  for (const word of ['fetch', '/api/', 'sessionStorage', 'location']) assert.equal(source.includes(word), false, word);
+});
+
+// ---- C-164 畫面只經傳進來的 io：假 io 啟動，不碰網路，圈一次、存、送出走得完 ----
+
+t('C-164 假 io 啟動畫面：圈一次、存、送出都經 io；送出的截圖由畫面畫、交給 io 上傳', async () => {
+  const server = await fakeServer({ count: 1 });
+  let page;
+  try {
+    page = await openPage(browser, `${server.url.split('#')[0]}fake-io.html`);
+    await page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await page.drag([0.2, 0.2], [0.6, 0.6]);
+    await page.waitFor("document.querySelector('#editor').hidden === false");
+    await page.type('假 io 的意見');
+    await page.press('Enter');
+    await page.waitFor("document.querySelector('#status').textContent === '已存'");
+    await page.evaluate("document.querySelector('#send').click()");
+    await page.waitFor("document.querySelector('#confirm').hidden === false");
+    await page.evaluate("document.querySelector('#confirm-send').click()");
+    await page.waitFor("document.querySelector('#status').textContent === '已送出，可以關掉'");
+    const calls = await page.evaluate('window.__calls');
+    assert.deepEqual(calls.map(c => c.op), ['saveDraft', 'submit', 'shot']);
+    assert.deepEqual(calls[0], { op: 'saveDraft', f: 0, marks: 1, baseRev: 1 });
+    assert.equal(calls[2].name, 'f1-p1-1.png');
+    assert.equal(calls[2].type, 'image/png');
+    assert.ok(calls[2].bytes > 0);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    await server.close();
+  }
+});
+
+// ---- C-166 存活連線跟著頁面的離開與回來 ----
+
+t('C-166 pagehide 中止存活連線；pageshow（persisted）後再連一條', async () => {
+  const s = await scene();
+  try {
+    await waitOpen(s.state, 1);
+    await s.page.evaluate("dispatchEvent(new Event('pagehide'))");
+    await waitOpen(s.state, 0);
+    await s.page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))");
+    await waitOpen(s.state, 1);
+    assert.equal(s.state.aliveConnections, 2);
+  } finally { await s.done(); }
+});

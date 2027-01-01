@@ -339,6 +339,37 @@ t('C-47 收到 taken_over 顯示說明並保留未存文字', async () => {
   } finally { await s.done(); }
 });
 
+// 四種衝突字句：存草稿收到 stale_page、published；送出收到 stale_plan（taken_over 見上一則）
+t('C-167 存草稿收到 stale_page → 顯示「另一個視窗改過這個檔」，意見留著', async () => {
+  const s = await scene({ setup: state => { state.fail = 'stale_page'; } });
+  try {
+    await addWhole(s.page, '保留意見');
+    await s.page.waitFor("document.querySelector('#status').textContent.includes('另一個視窗改過這個檔')");
+    assert.match(await s.page.evaluate("document.querySelector('#list').textContent"), /保留意見/);
+  } finally { await s.done(); }
+});
+
+t('C-167 存草稿收到 published → 顯示「已送出，這個畫面不能再改」，意見留著', async () => {
+  const s = await scene({ setup: state => { state.fail = 'published'; } });
+  try {
+    await addWhole(s.page, '保留意見');
+    await s.page.waitFor("document.querySelector('#status').textContent.includes('這個畫面不能再改')");
+    assert.match(await s.page.evaluate("document.querySelector('#list').textContent"), /保留意見/);
+  } finally { await s.done(); }
+});
+
+t('C-167 送出收到 stale_plan → 顯示「內容有改動，請再送一次」，沒有發布、意見留著', async () => {
+  const s = await scene({ setup: state => { state.failSubmit = 'stale_plan'; } });
+  try {
+    await addWhole(s.page, '送出前改了');
+    await s.page.waitFor(savedWith('送出前改了'));
+    await sendNow(s.page);
+    await s.page.waitFor("document.querySelector('#status').textContent.includes('內容有改動，請再送一次')");
+    assert.equal(s.state.published, false);
+    assert.match(await s.page.evaluate("document.querySelector('#list').textContent"), /送出前改了/);
+  } finally { await s.done(); }
+});
+
 t('C-47 有未存的字時離開頁面會先問', async () => {
   const s = await scene();
   try {
