@@ -15,6 +15,12 @@ const unavailable = existsSync(entry) ? false : `尚未合併：找不到 ${entr
 
 const browser = unavailable ? null : await openBrowser();
 after(() => browser?.close());
+// 還活著的服務：測試中途失敗（例如開頁面逾時）時在檔案結束前收掉，不讓行程留住測試行程
+const services = new Map();
+after(async () => {
+  for (const child of [...services.keys()]) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+  await Promise.all([...services.values()]);
+});
 
 const RED = [217, 53, 31];
 
@@ -38,6 +44,7 @@ async function startRedpen(count, { dir, out, env = {} } = {}) {
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', chunk => { stderr += chunk; });
   const exited = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
+  services.set(child, exited);
   const url = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`服務啟動逾時：${stderr}`)), 15000);
     const look = () => {

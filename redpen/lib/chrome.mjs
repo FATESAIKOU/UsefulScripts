@@ -6,12 +6,15 @@ import { escapeControls } from './safe.mjs';
 
 const CLOSE_GRACE_MS = 3000;
 const KILL_WAIT_MS = 1000;
+const START_TIMEOUT_MS = 30000;
 
 /**
  * 用 pipe 接 CDP 的隔離 Chrome。
  * 關閉以主行程的 exit 為準：Chrome 留下的孫行程可能還握著 stdio，不能等 close 事件。
+ * 啟動（第一個回覆）最多等 START_TIMEOUT_MS；signal 中止或逾時都直接強制結束主行程。
  */
-export async function launch(extra = []) {
+export async function launch(extra = [], { signal } = {}) {
+  const ms = Number(process.env.REDPEN_START_TIMEOUT_MS || START_TIMEOUT_MS);
   const profile = await mkdtemp(path.join(tmpdir(), 'redpen-chrome-'));
   const flags = [
     '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
@@ -86,11 +89,20 @@ export async function launch(extra = []) {
     clearTimeout(giveUp);
     // 孫行程可能還握著管子，不等它；我方這一端收掉。
     for (const stream of proc.stdio) stream?.destroy();
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(error => {
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(error => {
       // 刪不掉就講出位置，讓使用者自己清；不吞掉。
       console.error(`redpen: 刪不掉 Chrome 暫存設定檔（${escapeControls(profile)}）：${escapeControls(error.code || error.message)}`);
     });
   }
-  try { await send('Browser.getVersion'); } catch (error) { await close(); throw error; }
+  // limit.aborted 要先判：訊號可能在 mkdtemp 期間就到了，那時 abort 事件不會再觸發。
+  const limit = AbortSignal.any([AbortSignal.timeout(ms), ...(signal ? [signal] : [])]);
+  const giveUp = () => {
+    fail(new Error(limit.reason?.name === 'TimeoutError' ? `Chrome 啟動後 ${ms / 1000} 秒沒有回應；請確認它能正常開啟，或用 CHROME 指定另一個` : '啟動中止'));
+    proc.kill('SIGKILL');   // 先 fail，訊息才不會被「Chrome 已結束」蓋掉
+  };
+  if (limit.aborted) giveUp(); else limit.addEventListener('abort', giveUp, { once: true });
+  try { await send('Browser.getVersion'); }
+  catch (error) { await close(); throw error; }
+  finally { limit.removeEventListener('abort', giveUp); }
   return { proc, send, on: listener => { listeners.add(listener); return () => listeners.delete(listener); }, close, exited, profile };
 }

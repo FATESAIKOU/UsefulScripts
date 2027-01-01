@@ -189,7 +189,7 @@ async function main() {
     console.error(`redpen: dir ${escapeControls(output.dir)}`);
     // 工作資料夾只有有 PDF、PPTX 時才建（只開圖片、網頁時不需要 poppler，也不建）。
     if (snaps.some(({ ext }) => ext === '.pdf' || ext === '.pptx')) workDir = makeWorkDir();
-    browser = await launch();
+    browser = await launch([], { signal: abortTools.signal });
     if (finished) return 2;
     if (reply) {
       // 手機回覆：有意見的圖用回覆的寬高規劃與畫框；沒意見的只確認解得開。

@@ -1,5 +1,5 @@
 // 畫面：一般頁（單塊）的縮放與警告（C-117）、換頁與快取（C-123）、縮圖（C-124）、透明圖（C-125）。會開真的無頭 Chrome，請在 flock 內跑。
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { openPage } from './browser.mjs';
@@ -7,6 +7,10 @@ import { grayPng, fakeServer } from './fake-server.mjs';
 import { setupUi, LAYOUT } from './ui-helpers.mjs';
 
 const { browser, start, openUi } = await setupUi('redpen-ui-page-');
+// 假伺服器：測試中途失敗（例如開頁面逾時）時在檔案結束前收掉，不讓行程留住測試行程（close 重複呼叫是安全的）
+const fakes = [];
+after(() => Promise.all(fakes.map(s => s.close())));
+async function fake(options) { const s = await fakeServer(options); fakes.push(s); return s; }
 
 // 等兩個畫格：排程中的重畫都做完
 const frames = page => page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
@@ -99,7 +103,7 @@ test('C-123 快取命中的換頁：清舊畫面與畫新內容在同一個畫�
 // ---- C-124 ----
 
 test('C-124 縮圖依檔、頁留在畫面之外：換頁、清單重建時不重新抓圖，同一頁的縮圖元素不換', async () => {
-  const server = await fakeServer({ count: 1, kind: 'image', pages: 3 });
+  const server = await fake({ count: 1, kind: 'image', pages: 3 });
   const page = await openPage(browser, server.url);
   try {
     await page.waitFor("document.querySelectorAll('#pages button').length === 3 && document.querySelectorAll('#pages canvas[data-done]').length === 3");
@@ -241,7 +245,7 @@ test('C-120 小框開著點同一則：焦點在小框的輸入框裡；按 Esc 
 });
 
 test('C-123 換到還沒載好的頁：第一個畫格，畫布上沒有上一頁的內容（下一頁的圖先停住）', async () => {
-  const server = await fakeServer({ count: 2, kind: 'image', pages: 1 });
+  const server = await fake({ count: 2, kind: 'image', pages: 1 });
   const page = await openUi(server.url);
   try {
     await page.waitFor("document.querySelector('#sheet canvas').dataset.drawn === '0/0'");
@@ -275,7 +279,7 @@ test('C-124 只有一頁的檔不為縮圖抓圖（頁籤沒有縮圖元素，�
 });
 
 test('C-124 縮圖抓取失敗後，下次重建清單會再試（不會一直空著）', async () => {
-  const server = await fakeServer({ count: 1, kind: 'image', pages: 2 });
+  const server = await fake({ count: 1, kind: 'image', pages: 2 });
   // 第二頁的縮圖第一次抓會失敗（只這一次）
   server.state.failOnce = '/api/page/0/1/0';
   const page = await openUi(server.url);
@@ -289,7 +293,7 @@ test('C-124 縮圖抓取失敗後，下次重建清單會再試（不會一直�
 // ---- C-117 警告列與縮放 ----
 
 test('C-117 有警告的一般頁：換走再換回（圖已在快取），第一次畫就整張在畫面內', async () => {
-  const server = await fakeServer({ count: 2, kind: 'image', pages: 1 });
+  const server = await fake({ count: 2, kind: 'image', pages: 1 });
   // 第二個檔：高的一般頁（不是長頁），而且有警告
   server.state.files[1].warnings = ['external_blocked'];
   server.state.files[1].pages[0] = { width: 1000, height: 1200, items: [], tiles: [{ y: 0, height: 1200 }] };
