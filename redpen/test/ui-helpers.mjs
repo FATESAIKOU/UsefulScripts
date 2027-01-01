@@ -29,14 +29,15 @@ const entry = process.env.REDPEN_ENTRY || fileURLToPath(new URL('../redpen.mjs',
 export async function setupUi(prefix) {
   const browser = await openBrowser();
   after(() => browser.close());
-  const dirs = [];
-  after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
   // 還活著的服務：測試中途失敗（例如開頁面逾時）時在檔案結束前收掉，不讓行程留住測試行程
+  // 要先於刪資料夾：服務還活著就刪它的資料夾，會留下殘留或 rm 失敗
   const services = new Map();
   after(async () => {
     for (const child of [...services.keys()]) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     await Promise.all([...services.values()]);
   });
+  const dirs = [];
+  after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
 
   // reuse 給了就用那個資料夾（重開＝同一份草稿，不另建、不另清）
   async function start(files, reuse) {

@@ -17,7 +17,7 @@ export function withTimeout(promise, ms, label) {
 export function openBrowser() {
   // 開不起來時講清楚是哪個 Chrome（CHROME 的值），不只丟出管道的底層錯誤
   const started = launch(['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
-    .catch(error => { throw new Error(`測試瀏覽器開不起來（CHROME=${process.env.CHROME || '預設'}）：${error.message}`); });
+    .catch(error => { throw new Error(`測試瀏覽器開不起來（CHROME=${process.env.CHROME || '預設'}）：${error.message}`, { cause: error }); });
   return withTimeout(started, LAUNCH_TIMEOUT, 'Chrome 啟動');
 }
 
