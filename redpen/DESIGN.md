@@ -21,7 +21,7 @@
 
 **不支援（第一版）**：DOCX／XLSX（沒有需求）、SVG（可帶程式，請包進 HTML）、HEIC（Chrome 解不了）、舊 `.ppt`、拖拉或貼上開檔、整批重設、程式碼上色。
 
-**需要的外部工具**：Google Chrome（一定要）；`pdftoppm`＋`pdftotext`（PDF、PPTX）；`soffice`（PPTX）。缺了就結束碼 1 並說明怎麼裝；只開圖片不需要後兩者。路徑可用環境變數指定。
+**需要的外部工具**：Google Chrome（一定要）；`pdftoppm`＋`pdftotext`（PDF、PPTX）；`soffice`（PPTX）。缺了就結束碼 1 並說明怎麼裝；只開圖片不需要後兩者。路徑用 `REDPEN_PDFTOPPM`、`REDPEN_PDFTOTEXT`、`REDPEN_SOFFICE` 指定，沒設就找 `PATH`。
 
 ## 2. 模組與依賴
 
@@ -31,7 +31,7 @@ redpen/
   core/           共用塊（core.js、core.d.ts、vectors.json；不 import 任何東西）
   lib/store.mjs   資料夾、權限、快照、草稿版號、清理、原子寫入
   lib/chrome.mjs  找 Chrome、pipe CDP、隔離旗標
-  lib/render/     檔型判斷；html（含文字檔）、image（含 `render` 的畫紅框）、pdf、pptx
+  lib/render/     檔型判斷；html（含文字檔）、image（含 `render` 的畫紅框）、pdf、pptx；run（起外部工具）
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
   lib/reply.mjs   讀手機回覆的 redpen.json
@@ -120,7 +120,7 @@ redpen --help | --version
 | | 位置 | 內容 | 誰刪 |
 |---|---|---|---|
 | 輸出 | 預設 `/tmp/redpen-XXXXXX`；或 `--out` | 紅框截圖、`feedback.json` | 預設位置：作業系統（重開機或定期清理，時間不保證）；`--out`：使用者。redpen 不刪已發布的結果 |
-| 工作 | 系統暫存下另開一個 | 要給外部工具讀的輸入快照、Chrome 臨時設定檔 | 指令結束時；`kill -9` 後留給系統清 |
+| 工作 | 系統暫存下用 `mkdtemp` 隨機名新開一個 | 要給外部工具讀的輸入快照、Chrome 臨時設定檔 | 指令結束時（PDF 的快照與中間檔轉完檔就刪，不等使用者圈完）；`kill -9` 後留給系統清 |
 | 草稿 | `${XDG_STATE_HOME:-~/.local/state}/redpen/drafts/`（`REDPEN_STATE_DIR` 可覆寫） | 意見（含已送出的） | 超過 30 天沒動，下次啟動時刪 |
 
 **預設輸出資料夾**：先解開 `/tmp` 的真實路徑（macOS 上 `/tmp` 是指到 `/private/tmp` 的連結），在底下用 `mkdtemp` 新開。名字隨機、每次都新、撞到既有的名稱（含連結）不會沿用。別的帳號看得到資料夾名稱，看不到內容。
@@ -353,13 +353,25 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | PDF | `pdftoppm -png -scale-to 2000 -cropbox`＋`pdftotext -bbox-layout -cropbox` | 文字區塊與行；沒字或圖文長寬比對不上 → 無元素，警告 `no_text_layer` |
 | PPTX | 檢查 zip → `soffice --headless` 轉 PDF（逾時 120 秒）→ 走 PDF | 同 PDF |
 
-**轉換器入口**：`lib/render/index.mjs` 出 `EXTENSIONS`（支援的副檔名）、`check(snap, ext)`（不開 Chrome 的預檢：文字檔要是 UTF-8，不是就拋錯；`redpen` 只走這裡，不碰轉換器內部）與 `render(browser, snap, ext) → {kind, type, warnings, pages}`。`snap` 是 `store.snapshot` 的結果；`type` 是分塊位元組的 MIME（圖片是原檔的，HTML、文字是 `image/png`），`server` 用它回 `/api/page`。`redpen` 不再自己留副檔名對 MIME 的表。
+**轉換器入口**：`lib/render/index.mjs` 出 `EXTENSIONS`（支援的副檔名）、`check(snap, ext)`（不開 Chrome 的預檢：文字檔要是 UTF-8，不是就拋錯；`redpen` 只走這裡，不碰轉換器內部）與 `render(browser, snap, ext, {workDir, signal}?) → {kind, type, warnings, pages}`。`snap` 是 `store.snapshot` 的結果；`type` 是分塊位元組的 MIME（圖片是原檔的，HTML、文字是 `image/png`），`server` 用它回 `/api/page`。`redpen` 不再自己留副檔名對 MIME 的表。
 
 - HTML 主文件用快照的位元組供應（和 `sha256` 一致），旁邊素材在拍圖時從 `snap.realpath` 的資料夾讀。文字檔產生版型頁走同一條，不讀旁邊的檔。
-- 載入、捲完、等好字型後先量文件高度（不拍圖），算出分塊數；單一檔超過 100 塊就在拍任何一塊之前失敗。全部檔合計的上限仍由 `redpen` 檢查。逾時由轉換器自己分段計、到了拋錯：拍第一塊之前（載入、捲一遍、等字型、量高、收元素）30 秒，每一塊拍圖各 30 秒，拍完重量元素位置 30 秒；不設整檔總時限，塊數已有上限。
+- 載入、捲完、等好字型後先量文件高度（不拍圖），算出分塊數；單一檔超過 100 塊就在拍任何一塊之前失敗。全部檔合計的上限仍由 `redpen` 檢查。HTML、文字的逾時由轉換器自己分段計、到了拋錯：拍第一塊之前（載入、捲一遍、等字型、量高、收元素）30 秒，每一塊拍圖各 30 秒，拍完重量元素位置 30 秒；不設整檔總時限，塊數已有上限（PDF 的見下）。
 - 文字檔的版型不依賴視窗高度，所以每一塊先把視窗高度設成該塊高度、捲到該塊再拍，不用 `captureBeyondViewport`（約 1.9 萬行的檔實測每塊約 5 秒降到約 1 秒，圖逐位元組相同）。HTML 不能這樣做：改視窗高度會改版面。
 - `redpen` 讓轉檔和「收到停止」競速：收到訊號不等轉完，收尾時關 Chrome。
 - `items[].text` 最多留 501 個碼點（`element_text` 的截斷照樣成立；不截的話巢狀元素讓資料量平方成長）。只影響元素資料，不影響圖上的字。
+
+**PDF**（`render/pdf.mjs`，不用 Chrome）
+
+- **工作資料夾與中斷**：`redpen` 用 `store` 建、收工作資料夾，把路徑和 `AbortSignal` 傳給轉換器；PDF 一定要給 `workDir`，轉換器不自己建。全部檔轉完 `redpen` 就刪掉它。每個檔在裡面開自己的子資料夾（0700，`mkdir` 不帶 `recursive`），快照的位元組寫成 `input.pdf`（0600，`wx`）；工具的輸入與輸出都用子資料夾裡的固定檔名，原檔名不進指令列。
+- **起外部工具**：`render/run.mjs` 出 `runTool(bin, args, {timeoutMs, signal})`。不經 shell；`detached` 自成行程群組。收群組＝對**自己記下的**那個群組送 `SIGKILL`（群組已空的 `ESRCH` 忽略）：逾時、`signal` 中止時收一次；leader 的 `exit` 事件裡不論結果再收一次（它留下的子行程不能在工作資料夾刪掉後繼續寫），之後從清單移除、不再碰。執行檔起不來（`ENOENT`、`EACCES`）回「工具名與裝法」（C-46）；起得來之後的失敗才算讀不了檔（C-102）。stdin、stdout、stderr 一律 `ignore`：工具不讀終端機、不寫到 `redpen` 的 stdout，它的錯誤文字（可能引用檔案內容）也不進 `redpen` 的訊息；結果只從它寫出的檔讀。`redpen` 收到訊號先 `abort()`（監聽是同步跑的，群組當場收掉）；第二次訊號直接退出那條路，用同步的 `rmSync` 刪完工作資料夾才 `process.exit`。
+- **順序**：先 `pdftotext -bbox-layout -cropbox -l 101 input.pdf bbox.html` → 由 `<page>` 數出頁數 N，超過 100 就不跑 `pdftoppm` → `pdftoppm -png -scale-to 2000 -cropbox input.pdf page`。（沒有文字的頁也有 `<page>`，poppler 24.02 實測。）
+- **逾時**：每個 PDF 兩個子行程合計 120 秒；後一個的 `timeoutMs` 是剩下的時間，沒有剩就算逾時。（測試用 `REDPEN_RENDER_TIMEOUT_MS` 改短，見第 14 節。）
+- **成功條件**：兩個工具都結束碼 0；`bbox.html` 讀得到且 N ≥1；`page-*.png`（編號位數隨頁數補零）取檔名裡的數字，恰好是 1～N 各一個。第 k 個 `<page>` 配編號 k 的 PNG。任一不成立 → 結束碼 1，訊息指出哪個檔、哪個工具，不留任何檔。兩個工具的頁數都取自檔案自己的頁樹，頁樹寫錯時這個比對擋不住（第 12 節）。
+- **頁**：寬高取自 PNG 檔頭；一頁一塊，`type` 是 `image/png`。
+- **元素**：解析是純函式（不需要 poppler 就能測）。區塊 `b<序>`、行 `b<序>-l<序>`，序號都在該頁內從 1 起，行的序號整頁連續、不隨區塊重來（`b1-l1`、`b1-l2`、`b2-l3`）；清單順序是區塊後面接它的行；行的 `parent` 是區塊、區塊的是 null；`line` 一律 null。行的 `text` 是各字以一個空白相接，區塊的是各行以空白相接，都最多 501 個碼點。座標照下一條換成像素、夾進頁內；寬或高 <1 的丟掉。字的內文是轉義過的：解一次 `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` 與數字參照。
+- **座標**：`<page>` 的 `width`／`height` 是未旋轉的，字的座標是旋轉後（和 PNG 同方向）的（poppler 24.02 實測 `/Rotate` 90、270）。所以先定顯示寬高 `Dw`、`Dh`：`(width, height)` 和 `(height, width)` 兩種裡，取 `|(Dw／Dh) ÷ (PNG 寬／PNG 高) − 1|` 較小的（相等取前者）。座標乘 `PNG 寬／Dw`、`PNG 高／Dh`；字的座標本身不再旋轉。（`-cropbox` 下，旋轉 0／90／180／270 × 一般、MediaBox 原點非 0、CropBox 不從原點起、兩者都有，16 組實測字框都蓋到字。）
+- **比對不上**：該頁沒字，或上一條較小的差仍超過 1% → 該頁沒有元素；任一頁如此，該檔加一次 `no_text_layer`。
 
 **畫面上的縮放**：「長頁」＝檔的 `kind` 是 `html`、`text`，或頁高大於頁寬的 3 倍；其他是「一般頁」。分界只看 `kind` 與頁的長寬比，和視窗大小無關。設 `Wv`＝畫面區（`#stage`）的可視寬 − 48px；`Hv`＝畫面區的可視高 − 頁上方那些列（標題列、警告、提示）的高 − 48px，一般頁連同上下邊距才真的整張看得到。長頁只按寬度縮、上下捲動：`s = min(1, Wv / 頁寬)`；一般頁照舊整張塞進視窗：`s = max(0.05, min(1, Wv / 頁寬, Hv / 頁高))`。畫面區固定預留捲軸寬度（`scrollbar-gutter: stable`），捲軸出現時版面不再跳一次。
 
@@ -393,7 +405,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | `external_blocked` | 有對外資源被擋下，畫面可能缺東西 |
 | `clipped_width` | 頁面比 1280 寬，超出的部分沒拍到 |
 | `layout_moved` | 拍圖前後版面有移動，點到的元素可能對不準 |
-| `no_text_layer` | 沒有文字層，點不到個別文字 |
+| `no_text_layer` | 有些頁沒有文字層，點不到個別文字 |
 | `marks_moved` | 有些框超出現在的頁面，已調整；放不下的改成整頁意見 |
 
 警告：`marks_moved`（接回的意見超出頁面而調整過，`redpen` 加的，見第 4 節）、`external_blocked`（拍圖時有對外請求被擋）、`clipped_width`（文件寬超過 1280）、`layout_moved`（拍圖前後元素框移動超過 2 CSS px）、`no_text_layer`。
@@ -548,7 +560,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 **沙箱**一律開；只有 `REDPEN_NO_SANDBOX=1` 時關並警告。沙箱開著的行為尚未測過。
 
-**擋不到的**：同一帳號下的惡意程式；Chrome、poppler、LibreOffice 本身的漏洞；斷電時的草稿；`/tmp` 被清掉之後，別的帳號用同樣名稱重建資料夾再放假結果（讀舊結果前先確認資料夾是自己的）。
+**擋不到的**：同一帳號下的惡意程式；`PATH` 或 `REDPEN_*` 指到的假工具（視為使用者自己的設定）；Chrome、poppler、LibreOffice 本身的漏洞；斷電時的草稿；`/tmp` 被清掉之後，別的帳號用同樣名稱重建資料夾再放假結果（讀舊結果前先確認資料夾是自己的）。
 
 ## 12. 已知限制
 
@@ -560,6 +572,8 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - 圖片只擋單邊 65535 px；總面積的上限沒量，很大的圖仍可能在畫面上整片空白。
 - 草稿清理只看多久沒寫入，不知道有沒有視窗開著：開著超過 30 天都沒存檔的視窗，它已存的意見可能被另一個指令清掉，那個視窗之後也不保證能存、能送。README 要寫。
 - 安裝 skill 時，檢查與改寫之間有人同時改同一份檔，擋不住。
+- PDF：缺字型時用替代字型，文字框的高度跟著替代字型（量過同一個字 22 與 31 pt），可能比字高出一截；中文跨行的 `element_text` 中間多一個空白；`kill -9` `redpen` 會留下轉檔行程，沒有人替它計時。
+- PDF：轉檔工具的記憶體不設限，刻意構造的檔可能在逾時前吃光記憶體。兩個工具都回報成功、頁數也一致但內容缺漏的壞檔，看不出來；例如頁樹 `/Count` 寫錯時兩個工具一起照錯的數字走（實測 5 頁的檔：寫 2 只出 2 頁、寫 8 出 8 頁），沒有任何提示。
 - 網頁用 iframe 嵌自己時，那一格是空白（主文件只供應一次）。
 - 尚未驗證：macOS 上的行為（含長頁拖框的順暢度與記憶體）、PDF／PPTX 轉檔、各 AI 工具實際執行與它們的指令沙箱能否開埠與啟動 Chrome。
 - 背景指令結束時，有些 AI 工具不會自動通知；送出後要跟它說一聲。
@@ -612,7 +626,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-19 靜態 HTML 的每個 `element` 用 `querySelector` 在原檔剛好找到該元素，含 id 有空白、冒號、數字開頭、重複。
 - C-20 文字檔元素行號正確；超過 6000 字與超長行不截斷；內容裡的 `<script>` 原樣顯示、不執行。
 - C-21 EXIF 轉向 6 的 JPEG → 頁寬高是轉正後的。
-- C-22 兩頁 PDF（含一頁旋轉）→ 2 頁，元素框蓋到字的像素或該頁 `no_text_layer`；純圖 PDF → `no_text_layer`、無元素。
+- C-22 PDF 三頁：直的一頁、轉 90° 與轉 270° 的非正方形頁各一（旋轉頁有字落在未旋轉的寬高範圍外；其中一個字含 `&` 與 `<`）→ 3 頁，每頁都有元素、元素框蓋到字的像素、元素 `text` 是原字；純圖 PDF → `no_text_layer`、無元素。
 - C-23 PPTX 含超連結以外的外部關聯（連結圖片、連結媒體、OLE 連結、遠端範本各一）→ 1，假 `soffice` 沒被呼叫；只有超連結 → 照轉。
 - C-24 兩張投影片的 PPTX → 2 頁。
 - C-25 合計超過 100 塊 → 1。單一 HTML、文字檔自己就超過時，一塊都不拍就拒絕。
@@ -620,7 +634,14 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-27 惡意 HTML fixture（含 Web Worker、SharedWorker、WebRTC）→ 只聽 127.0.0.1 的 TCP、UDP 金絲雀 0 次、警告 `external_blocked`；對照組（拿掉旗標與攔截）>0 次。兩邊都關掉區域網路限制。（啟動參數的測試只看有沒有帶封網 proxy 與 WebRTC 限制，不代表這一條已驗到。）
 - C-28 同資料夾的 png／css／js 載得到；`../`、`%2e%2e/`、`%2f`、`%5c`、指到外面的連結、點開頭、非白名單副檔名、`file://`，以及用 meta refresh 或 iframe 拿以上任一，都拿不到。
 - C-115 主文件自己要求重新整理（`<meta http-equiv="refresh" content="0">`、延遲 2 秒的長頁、腳本呼叫 `location.reload()`）→ 照常拍完，圖與元素有頁面內容，沒有 `external_blocked`。
-- C-46 `pdftoppm`／`pdftotext`／`soffice` 指向不存在的路徑而輸入需要它 → 1、指出工具名與裝法；只開圖片不受影響。
+- C-46 `pdftoppm`／`pdftotext`／`soffice` 指向不存在的路徑而輸入需要它 → 1、指出工具名與裝法；只開圖片不受影響。（`soffice` 的部分等支援 PPTX 時才算。）
+- C-102 加密的 PDF，或工具讀不了（不符第 8 節成功條件）的 PDF → 1、指出哪個檔，不開埠、不留任何檔；訊息不含工具的輸出。
+- C-103 超過 100 頁的 PDF → 1，`pdftoppm` 沒被呼叫。
+- C-104 PDF 元素照第 8 節：id、順序、`parent`、`line` 是 null、`text` 最多 501 碼點、座標是夾進頁內的像素；沒字或兩個方向比例都差超過 1% 的頁沒有元素、該檔有一次 `no_text_layer`；旋轉頁的 XML fixture（頁 300×200、PNG 400×600、字框 y 超過 200）→ 元素座標是字框的 2 倍，不被丟掉或夾扁；近正方形旋轉頁（頁 200×201、PNG 402×400、字框靠右下）→ 座標是字框的 2 倍（±0.5 px）；字的內文 `A&amp;B &lt;x&gt;` → `text` 是 `A&B <x>`。
+- C-105 轉檔工具逾時或被中止 → 整個行程群組（含它起的子行程）收掉；工具正常結束但留下背景子行程，也收掉。轉檔中收到 SIGINT（含第二次）→ 2、不留任何檔、程序退出時工作資料夾已刪、沒有遺留的工具行程；逾時 → 1。兩個假工具各睡超過總時限的一半（用 `REDPEN_RENDER_TIMEOUT_MS` 改短）→ 1。轉檔成功後（印出網址時）工作資料夾已不存在。
+- C-106 `.pptx` 還不支援時 → 1，訊息提示先匯出 PDF。
+- C-111 用假工具：任一個結束碼非 0、`bbox.html` 沒有 `<page>`、PNG 的編號和 1～N 不一致（少、多、跳號）→ 各自是 1、指出哪個檔與哪個工具，不開埠、不留任何檔。10 頁以上、編號補零時照頁號配對。
+- C-112 用假工具記下參數：輸入是子資料夾裡的 `input.pdf`、輸出也在同一個子資料夾、原檔名不在參數裡；工具讀 stdin 直接到結尾。
 - C-55 拍圖中的頁面 `isSecureContext` 為 false，沒有 `navigator.serviceWorker` 與 `WebTransport`。
 - C-56 PPTX 的 zip 重名條目、加密、超大 rels → 1；轉檔逾時 → 1、子行程收掉。
 - C-57 真的 `soffice` 帶正式參數轉通得過檢查的代表性 fixture（只有超連結；內嵌 SVG 寫外部網址等）→ 金絲雀 0 次；對照組（外部連結 fixture 不經檢查、不帶防護）>0 次。過不了或沒驗到就不收 PPTX（`.pptx` → 1、提示匯出 PDF；C-23、C-24、C-56 撤銷）。
@@ -708,7 +729,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 - `core`：純單元測試＋`vectors.json`，畫圖用記錄呼叫的假 ctx。
 - 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish|teardown` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
-- `REDPEN_RENDER_TIMEOUT_MS` 只供測試，改每一段逾時的毫秒數；不是設定項，`--help` 與 README 不寫。
+- `REDPEN_RENDER_TIMEOUT_MS` 只供測試，改每一段逾時與 PDF 兩個子行程合計逾時的毫秒數；不是設定項，`--help` 與 README 不寫。
 - 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。
 - `render`：不監聽埠＝stderr 沒有 `redpen: http` 行，且用 `--import` 讓 `listen` 一呼叫就拋錯時仍回 0；不開視窗＝`CHROME` 指向「記下參數再轉給真 Chrome」的包裝，只被呼叫一次、帶 `--headless`、沒有 `http` 網址。停點靠標準輸入放行，所以停點測試的 `--marks` 用檔案。
 - skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。

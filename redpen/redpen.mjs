@@ -10,13 +10,13 @@ import { renderImage, renderShots, MAX_SIDE } from './lib/render/image.mjs';
 import { render, check, EXTENSIONS } from './lib/render/index.mjs';
 import { createServer } from './lib/server.mjs';
 import { createResult, planFile, validateMarks, writeResult } from './lib/result.mjs';
-import { reserveOutput, cleanupOutput, snapshot, openDraft, takeoverDraft, cleanDrafts, countUnsaved } from './lib/store.mjs';
+import { reserveOutput, cleanupOutput, snapshot, openDraft, takeoverDraft, cleanDrafts, countUnsaved, makeWorkDir, cleanupWorkDir } from './lib/store.mjs';
 import { restore } from './core/core.js';
 import { escapeControls } from './lib/safe.mjs';
 import { parseReply, readReply } from './lib/reply.mjs';
 import { runSkill } from './lib/skill.mjs';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const usage = '用法: redpen [--no-open] [--out <資料夾>] [--] <檔案...>';
 const renderUsage = '用法: redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片...>';
 const skillUsage = '用法: redpen skill install | remove | status';
@@ -27,7 +27,8 @@ const help = [
   '  redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片> [<圖片> …]',
   '  redpen skill install | remove | status',
   '  redpen --help | --version',
-  '支援：圖片（PNG、JPEG、WebP、GIF）、網頁（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown，只收 UTF-8）。render 只收圖片。',
+  '支援：圖片（PNG、JPEG、WebP、GIF）、網頁（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown，只收 UTF-8）、PDF（.pdf，最多 100 頁）。render 只收圖片。',
+  'PDF 需要 poppler（pdftotext、pdftoppm）：macOS 用 brew install poppler；Linux 用套件管理員裝 poppler-utils。沒有文字層的頁點不到字（只有圖）。',
   '',
   'skill 把使用說明裝成 Claude Code、Codex、Antigravity 的 skill（寫家目錄）。',
   '  install 建立缺的資料夾（權限 0700），每建一個就印一行「已建立資料夾」。',
@@ -144,7 +145,11 @@ async function main() {
   let teardownCode = 2;
   // 正在寫 stdout（已發布）：讀端不讀就寫不完，不能等它；結果已在 feedback.json，照 DESIGN 以 1 結束。
   let writingStdout = false;
+  // 轉檔中的外部工具：abort 同步收掉它的行程群組（C-105）。
+  const abortTools = new AbortController();
+  let workDir;
   const signal = () => {
+    abortTools.abort();
     if (writingStdout) {
       console.error(`redpen: stdout 寫不完，結果在 ${escapeControls(path.join(output.dir, 'feedback.json'))}`);
       process.exit(1);
@@ -155,6 +160,7 @@ async function main() {
     try { if (browser) rmSync(browser.profile, { recursive: true, force: true }); } catch {}
     // 不清的話 --out 會留下 .redpen，下次同一個資料夾會因為非空被拒。已發布的結果 cleanupOutput 不會動。
     try { if (output) cleanupOutput(output); } catch {}
+    try { if (workDir) rmSync(workDir, { recursive: true, force: true }); } catch {}
     // 主流程已經結束（exitCode 已設好）就用它；還在收尾時 teardownCode 才是對的。
     process.exit(process.exitCode ?? teardownCode);
   };
@@ -165,7 +171,8 @@ async function main() {
     const snaps = options.inputs.map(input => {
       try {
         const ext = path.extname(input).toLowerCase();
-        if (!exts.has(ext)) throw new Error(options.render ? '目前只支援 PNG、JPEG、WebP、GIF 圖片' : '目前只支援 PNG、JPEG、WebP、GIF、HTML（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown）');
+        if (!options.render && ext === '.pptx') throw new Error('還不支援 .pptx：請先在 PowerPoint 或 Keynote 匯出成 PDF 再開');
+        if (!exts.has(ext)) throw new Error(options.render ? '目前只支援 PNG、JPEG、WebP、GIF 圖片' : '目前只支援 PNG、JPEG、WebP、GIF、HTML（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown）、PDF（.pdf）');
         if (!statSync(input, { throwIfNoEntry: false })?.isFile()) throw new Error('不是一般檔案或不存在');
         const snap = snapshot(input);
         if (seen.has(snap.realpath)) throw new Error('重複檔案');
@@ -180,6 +187,8 @@ async function main() {
     if (reply) checkReply(reply, snaps);
     output = reserveOutput(options.out);
     console.error(`redpen: dir ${escapeControls(output.dir)}`);
+    // 工作資料夾只有有 PDF 時才建（只開圖片、網頁時不需要 poppler，也不建）。
+    if (snaps.some(({ ext }) => ext === '.pdf')) workDir = makeWorkDir();
     browser = await launch();
     if (finished) return 2;
     if (reply) {
@@ -220,18 +229,21 @@ async function main() {
       const files = [];
       for (const { snap, ext } of snaps) {
         let rendered;
-        const job = render(browser, snap, ext);
+        const job = render(browser, snap, ext, { workDir, signal: abortTools.signal });
         job.catch(() => {});   // 打斷後的失敗不另外報
         try { rendered = await Promise.race([job, interrupted]); }
         catch (error) { throw new Error(`${display(snap.path)}: ${error.message}`); }
         if (rendered === ABORTED || finished) return 2;
         files.push({ ...rendered, snap });
+        // 每轉完一檔就累計：超過 100 塊馬上停，不等全部轉完。
+        if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
       }
       // 圖都量完、轉好了，之後只給人圈，不再需要無頭 Chrome。
       await browser.close();
       browser = undefined;
+      // 全部檔轉完就刪工作資料夾（頁面圖在記憶體）；之後的圈選期間與 kill -9 都不留副本。
+      if (workDir) { cleanupWorkDir(workDir); workDir = undefined; }
       if (finished) return 2;
-      if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
       const stateDir = process.env.REDPEN_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'redpen', 'drafts');
       // 放草稿的地方一開始就不能用：講清楚是哪個資料夾，不只印系統錯誤。
       try {
@@ -316,6 +328,7 @@ async function main() {
     if (server) await server.close();
     if (browser) await browser.close();
     if (output) cleanupOutput(output);
+    if (workDir) cleanupWorkDir(workDir);
   }
 }
 // 讀端先關掉時寫入會發出 EPIPE：不接的話會以碼 1 結束，取消與送出的結束碼都會錯。

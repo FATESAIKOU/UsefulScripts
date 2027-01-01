@@ -378,7 +378,7 @@ const WARNINGS = {
   external_blocked: '有對外資源被擋下，畫面可能缺東西',
   clipped_width: '頁面比 1280 寬，超出的部分沒拍到',
   layout_moved: '拍圖前後版面有移動，點到的元素可能對不準',
-  no_text_layer: '沒有文字層，點不到個別文字',
+  no_text_layer: '有些頁沒有文字層，點不到個別文字',
   marks_moved: '有些框超出現在的頁面，已調整；放不下的改成整頁意見',
 };
 function renderWarnings(codes) {
