@@ -2,14 +2,12 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { runTool } from './run.mjs';
-import { COLLECT, SCALE, checkItems, openPage, segmentMs, withTimeout } from './page.mjs';
+import { COLLECT, MAX_HTML, SCALE, checkItems, openPage, segmentMs, withTimeout } from './page.mjs';
 
 // PPTX 轉換（DESIGN 第 8 節「PPTX」）：officecli 把整份檔轉成一份 HTML，隔離分頁裡一張投影片拍一頁。
 // 不解析 zip、不用 LibreOffice；版面是 officecli 排的。
 export const MAX_SLIDES = 100;
 const TOOL_MS = 120000;                  // officecli 轉檔 120 秒（測試用 REDPEN_RENDER_TIMEOUT_MS 改短，同 PDF）
-// 整份 HTML 以 base64 放進一則 CDP 訊息，超過約 75 MiB 會斷線（實測 74 可、76 不行），所以上限是 70 MiB。
-const MAX_HTML = 70 * 1024 * 1024;
 const MAX_SIDE = 5400;                   // 投影片邊長（CSS px）在 1～5400 之間
 const INSTALL = 'PPTX 需要它：brew install officecli 或 npm install -g @officecli/officecli；也可以用 REDPEN_OFFICECLI 指定路徑';
 const UNREADABLE = 'officecli 的輸出讀不懂（在 officecli 1.0.169 測過）';
@@ -116,7 +114,6 @@ const PREP = `(async () => {
 })()`;
 // 原點＝.slide 的框，換算和元素相同（×2、取 floor）。
 const ORIGIN = `(() => { const r = document.querySelector(${JSON.stringify(ROOT)}).getBoundingClientRect(); return [Math.floor((r.left + scrollX) * 2), Math.floor((r.top + scrollY) * 2)]; })()`;
-const UNSELECT = `document.querySelectorAll('[data-redpen]').forEach(el => el.removeAttribute('data-redpen'))`;
 
 // 元素框減掉原點、夾進頁內；寬或高 <1 的丟掉。
 function fit(items, [ox, oy], width, height) {
@@ -164,7 +161,6 @@ export async function renderPptx(browser, snap, { workDir, signal } = {}) {
         const origin = await evaluate(ORIGIN);
         const items = checkItems(await evaluate(`${COLLECT}("html", ${JSON.stringify(ROOT)})`));
         const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: origin[0] / SCALE, y: origin[1] / SCALE, width, height, scale: 1 } });
-        await evaluate(UNSELECT);
         const pageWidth = width * SCALE, pageHeight = height * SCALE;
         return { width: pageWidth, height: pageHeight, tiles: [{ png: Buffer.from(shot.data, 'base64'), y: 0, height: pageHeight }], items: fit(items, origin, pageWidth, pageHeight) };
       })(), limit));
