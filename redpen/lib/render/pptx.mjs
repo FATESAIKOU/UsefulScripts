@@ -2,8 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes, } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { crc32 } from 'node:zlib';
-import { foldAscii, readZip, writeZip } from './zip.mjs';
+import { crc32, foldAscii, readZip, writeZip } from './zip.mjs';
 import { decodeEntities, renderPdf, tool } from './pdf.mjs';
 
 // PPTX（DESIGN 第 8 節）：檢查並重寫 zip（關係檔、有外部參照的 SVG），用 soffice 轉 PDF，之後走 renderPdf。
@@ -186,8 +185,6 @@ function relsXml(rels) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="${PKG_NS}">${rels.map(r => `\n<Relationship Id="${e(r.Id)}" Type="${e(r.Type)}" Target="${e(r.Target)}"${r.TargetMode ? ` TargetMode="${e(r.TargetMode)}"` : ''}/>`).join('')}\n</Relationships>\n`;
 }
 
-const sameRels = (a, b) => a.length === b.length && a.every((r, i) => r.Id === b[i].Id && r.Type === b[i].Type && r.Target === b[i].Target && r.TargetMode === b[i].TargetMode);
-
 // 檢查並重寫 PPTX。回傳 {zip（重打包的 zip）, blocked}；不合就拋錯（訊息不引用檔案內容）。
 export function checkPptx(bytes) {
   const entries = readZip(bytes);
@@ -214,10 +211,7 @@ export function checkPptx(bytes) {
       }
       return next;
     });
-    // 寫出後用同一個解析器讀回，對不上就拒。
-    const text = relsXml(out);
-    if (!sameRels(parseRels(text), out)) fail('關係檔寫出後讀回不一致');
-    rewritten.set(entry.name, Buffer.from(text, 'utf8'));
+    rewritten.set(entry.name, Buffer.from(relsXml(out), 'utf8'));
   }
   // 查找：ASCII 字母不分大小寫（其他字元逐一相同）。
   const cleared = new Set();

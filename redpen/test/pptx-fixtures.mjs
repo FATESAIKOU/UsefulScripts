@@ -1,6 +1,6 @@
 // #99 PPTX 測試共用的假檔建構：raw zip（可指定壞的欄位）與最小的 PPTX 項目。給 pptx-check、pptx-fake 等測試用。
-import { crc32, deflateRawSync } from 'node:zlib';
-import { readZip } from '../lib/render/zip.mjs';
+import { deflateRawSync } from 'node:zlib';
+import { crc32, readZip } from '../lib/render/zip.mjs';
 
 export const PKG_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 export const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';

@@ -1,4 +1,4 @@
-import { crc32, inflateRawSync } from 'node:zlib';
+import { gzipSync, inflateRawSync } from 'node:zlib';
 
 // zip 讀與重寫（DESIGN 第 8 節 PPTX 的 zip 規則；C-131、C-133）。只信中央目錄；每一項都解開核對大小與 CRC。
 // 寫出的 zip 只含本次給的項目，本地檔頭與中央目錄一致，沒有 zip64、沒有 data descriptor。
@@ -8,6 +8,11 @@ const UTF8_FLAG = 0x0800;         // general purpose bit 11：名稱是 UTF-8
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 const fail = message => { throw new Error(message); };
+// CRC-32：用 gzip 尾端的 CRC（level 0 不壓縮）。不用 zlib.crc32，它要 Node 22.2 以上，舊版連圖片都開不了。
+export function crc32(data) {
+  const g = gzipSync(data, { level: 0 });
+  return g.readUInt32LE(g.length - 8);
+}
 // 只把 ASCII 大寫字母轉小寫（重名判斷與查找用；其他字元要逐一相同）。
 export const foldAscii = s => s.replace(/[A-Z]+/g, m => m.toLowerCase());
 

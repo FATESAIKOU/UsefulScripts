@@ -1,106 +1,131 @@
-// #99 真的 soffice 與 poppler：C-24（隱藏投影片）、C-139 後半（真 soffice 匯出的檔能轉出）、C-57（轉檔器本身的封網）。
+// #99 真的 soffice 與 poppler：C-24（隱藏投影片）、C-139 後半（真 soffice 匯出的檔、中文媒體名）、C-57（轉檔器本身的封網，兩個 host）。
 // 這台沒有就印「略過」；CI（REDPEN_REQUIRE_ALL=1）缺了就紅。不准用假工具代替這份測試。
-import { test } from 'node:test';
+// 金絲雀：每個外部網址各有一個只聽 host 的埠，數 TCP 連線。對照組（a）每一種連結都要 >0，否則判準不成立。
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkPptx, convertPptx, renderPptx } from '../lib/render/pptx.mjs';
-import { readZip, writeZip } from '../lib/render/zip.mjs';
-import { crc32 } from 'node:zlib';
+import { tool } from '../lib/render/pdf.mjs';
+import { readZip } from '../lib/render/zip.mjs';
+import {
+  png, decodePng, countPixels, isMagenta, isBlue, isGreen, storeZip, fodp, odpZip, kParts, aParts, cleanSvgPart, g3Parts, G3_CELLS,
+  K_LABELS, A_LABELS, mergeParts, deckBytes, entriesOf,
+} from './pptx-real-fixtures.mjs';
 
 const REQUIRE = process.env.REDPEN_REQUIRE_ALL === '1';
 const SOFFICE = process.env.REDPEN_SOFFICE || 'soffice';
+const run = promisify(execFile);
 const have = name => spawnSync('sh', ['-c', `command -v ${name}`]).status === 0;
+const LABELS = [...K_LABELS, 'K6', ...A_LABELS];
+const BLUE_PNG_B64 = png(16, 16, [0, 0, 255]).toString('base64');
+const CHINESE_MEDIA = '圖片 一.png';
+const CHINESE_MEDIA_PCT = '%E5%9C%96%E7%89%87%20%E4%B8%80.png';
+const CHECKED = {};   // (c) 的結果，(d) 讀
+const dirs = [];      // 建過的暫存資料夾，after 一起刪
+let BASE = null;      // 基底 deck（兩張投影片、各一張藍色圖）的內容（Map：名稱 → 內容）
+
+after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+
 // 缺工具：CI 紅，本機略過。
 function ready(t) {
   const missing = [];
   if (!(SOFFICE.includes('/') ? existsSync(SOFFICE) : have(SOFFICE))) missing.push('soffice');
-  for (const name of ['pdftotext', 'pdftoppm']) if (!have(name)) missing.push(name);
+  for (const name of ['pdftotext', 'pdftoppm', 'pdfinfo']) if (!have(name)) missing.push(name);
   if (missing.length === 0) return true;
   if (REQUIRE) assert.fail(`CI 缺 ${missing.join('、')}（REDPEN_REQUIRE_ALL=1 不准略過）`);
   t.skip(`略過：這台沒有 ${missing.join('、')}`);
   return false;
 }
-
-const work = () => mkdtempSync(path.join(tmpdir(), 'redpen-pptx-real-'));
-const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"';
-
-// 每張投影片一個文字框，內容是 SLIDE<k>TOKEN（之後用來確認第 k 頁是第 k 張）。
-function fodp(pages, text = k => `SLIDE${k}TOKEN`) {
-  const body = Array.from({ length: pages }, (_, i) => {
-    const k = i + 1;
-    return `<draw:page draw:name="s${k}"><draw:frame svg:x="1cm" svg:y="1cm" svg:width="20cm" svg:height="3cm"><draw:text-box><text:p>${esc(text(k))}</text:p></draw:text-box></draw:frame></draw:page>`;
-  }).join('');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<office:document ${NS} office:version="1.2" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation>${body}</office:presentation></office:body></office:document>`;
+function work(tag) {
+  const dir = mkdtempSync(path.join(tmpdir(), `redpen-real-${tag}-`));
+  dirs.push(dir);
+  return dir;
+}
+// 測試的 host：loopback 一定有；runner 的非 loopback IPv4 有就加。REQUIRE 時沒有就紅（C-57 要兩個 host）。
+function hostsOf(t) {
+  const list = [{ name: 'loop', ip: '127.0.0.1' }];
+  let runner = null;
+  for (const addrs of Object.values(networkInterfaces())) {
+    for (const a of addrs ?? []) if (a.family === 'IPv4' && !a.internal && runner === null) runner = a.address;
+  }
+  if (runner) list.push({ name: 'run', ip: runner });
+  else if (REQUIRE) assert.fail('CI 沒有非 loopback 的 IPv4，C-57 要兩個 host（REDPEN_REQUIRE_ALL=1 不准略過）');
+  else t.diagnostic('沒有非 loopback 的 IPv4，只跑 loopback');
+  return list;
 }
 
-// 用真的 soffice 從 fodp 匯出一份 pptx（基底檔）。用全新的設定檔，不碰使用者的。
-function baseDeck(dir, xml) {
-  const src = path.join(dir, 'deck.fodp');
-  writeFileSync(src, xml);
-  const profile = path.join(dir, 'base-profile');
-  const r = spawnSync(SOFFICE, [`-env:UserInstallation=${pathToFileURL(profile).href}`, '--headless', '--norestore', '--convert-to', 'pptx', '--outdir', dir, src], { timeout: 120000 });
-  const out = path.join(dir, 'deck.pptx');
-  if (r.status !== 0 || !existsSync(out)) throw new Error('基底檔做不出來');
-  return readFileSync(out);
-}
-
-// 改寫 zip 的其中一些項目（文字內容）；其他項目原樣。
-function editZip(bytes, edits) {
-  return writeZip(readZip(bytes).map(e => {
-    const data = edits[e.name] ? Buffer.from(edits[e.name](e.data.toString('utf8')), 'utf8') : e.data;
-    return { name: e.name, method: 0, crc: crc32(data), size: data.length, data };
-  }));
-}
-
-// 在第一張投影片加：外部背景圖（p:bg）與 r:link 的圖片，都指到 url。這是 C-57 的連結組。
-function withLinkedParts(bytes, url) {
-  const slide = 'ppt/slides/slide1.xml', rels = 'ppt/slides/_rels/slide1.xml.rels';
-  return editZip(bytes, {
-    [slide]: xml => xml
-      .replace(/<p:cSld([^>]*)>/, `<p:cSld$1><p:bg><p:bgPr><a:blipFill><a:blip r:embed="rIdBG9"/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>`)
-      .replace('</p:spTree>', `<p:pic><p:nvPicPr><p:cNvPr id="90" name="linked"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:link="rIdLINK9"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree>`),
-    [rels]: xml => xml.replace('</Relationships>',
-      `<Relationship Id="rIdBG9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${esc(url)}" TargetMode="External"/>` +
-      `<Relationship Id="rIdLINK9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${esc(url)}" TargetMode="External"/></Relationships>`),
-  });
-}
-
-// 金絲雀：只聽 loopback，數 TCP 連線與 HTTP 請求。
-async function canary() {
-  let hits = 0, connections = 0;
-  const server = createServer((req, res) => { hits++; res.setHeader('content-type', 'image/png'); res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47])); });
-  server.on('connection', () => { connections++; });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+// 金絲雀：每個標籤一個埠，只聽 ip；數 TCP 連線（收到就斷）。
+async function canaries(ip) {
+  const map = {};
+  for (const label of LABELS) {
+    const counter = { n: 0 };
+    const server = createServer(sock => { counter.n++; sock.on('error', () => {}); sock.destroy(); });
+    await new Promise((res, rej) => { server.once('error', rej); server.listen(0, ip, res); });
+    map[label] = { server, port: server.address().port, counter };
+  }
   return {
-    url: `http://127.0.0.1:${server.address().port}/probe.png`,
-    counts: () => ({ hits, connections }),
-    close: () => new Promise(r => server.close(r)),
+    url: label => `http://${ip}:${map[label].port}/${label}`,
+    // 連線要等事件處理完才計得到，讀之前先讓事件迴圈跑一段時間。
+    counts: async () => { await new Promise(r => setTimeout(r, 500)); return Object.fromEntries(LABELS.map(l => [l, map[l].counter.n])); },
+    close: () => Promise.all(LABELS.map(l => new Promise(r => map[l].server.close(() => r())))),
   };
 }
 
-// 控制組：不經 checkPptx、不帶防護（全新設定檔、沒有 registrymodifications.xcu）。只為證明金絲雀收得到。
-function convertUnprotected(bytes, dir) {
+// 全新設定檔的 soffice 參數（基底與對照組共用）。
+const freshArgs = profile => [`-env:UserInstallation=${pathToFileURL(profile).href}`, '--headless', '--norestore', '--nolockcheck', '--nodefault', '--nofirststartwizard'];
+
+// 用真的 soffice 把 fodp 匯出成 pptx（基底）。
+async function convertFodp(dir, xml) {
+  mkdirSync(dir, { recursive: true });
+  const src = path.join(dir, 'deck.fodp');
+  writeFileSync(src, xml);
+  await tool('soffice', [...freshArgs(path.join(dir, 'base-profile')), '--convert-to', 'pptx', '--outdir', dir, src], { timeoutMs: 120000, totalMs: 120000 });
+  const out = path.join(dir, 'deck.pptx');
+  if (!existsSync(out)) throw new Error('基底檔做不出來');
+  return entriesOf(readFileSync(out));
+}
+async function baseEntries() {
+  if (!BASE) BASE = await convertFodp(work('base'), fodp({ pages: 2, img: BLUE_PNG_B64 }));
+  return BASE;
+}
+
+// 不經檢查、不帶防護的轉檔（對照組）。回傳 pdf 路徑或 null。
+async function unprotectedPdf(bytes, dir) {
+  mkdirSync(dir, { recursive: true });
   const input = path.join(dir, 'control.pptx');
   writeFileSync(input, bytes);
-  const profile = path.join(dir, 'control-profile');
-  spawnSync(SOFFICE, [`-env:UserInstallation=${pathToFileURL(profile).href}`, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', dir, input], { timeout: 120000 });
-  return existsSync(path.join(dir, 'control.pdf'));
+  await tool('soffice', [...freshArgs(path.join(dir, 'control-profile')), '--infilter=Impress MS PowerPoint 2007 XML', '--convert-to', 'pdf', '--outdir', dir, input], { timeoutMs: 120000, totalMs: 120000 });
+  const pdf = path.join(dir, 'control.pdf');
+  return existsSync(pdf) ? pdf : null;
+}
+
+// PDF 的頁數；每頁的像素（36 dpi）。
+async function pdfPages(pdf) {
+  const { stdout } = await run('pdfinfo', [pdf]);
+  return Number(stdout.match(/^Pages:\s+(\d+)/m)?.[1]) || 0;
+}
+async function pagePixels(pdf, dir) {
+  const stem = `${path.basename(pdf, '.pdf')}-pg`;
+  await run('pdftoppm', ['-png', '-r', '36', pdf, path.join(dir, stem)]);
+  return readdirSync(dir).filter(f => f.startsWith(`${stem}-`) && f.endsWith('.png')).sort()
+    .map(f => decodePng(readFileSync(path.join(dir, f))));
 }
 
 // ---------- C-24：隱藏投影片 ----------
 
 test('C-24 三張投影片、中間隱藏（show="0"）→ 3 頁，第 k 頁是第 k 張', async t => {
   if (!ready(t)) return;
-  const dir = work();
-  const base = baseDeck(dir, fodp(3));
-  const hidden = editZip(base, { 'ppt/slides/slide2.xml': xml => xml.replace(/<p:sld(\s|>)/, '<p:sld show="0"$1') });
-  const out = await renderPptx({ data: hidden }, { workDir: dir });
+  const dir = work('c24');
+  const entries = await convertFodp(path.join(dir, 'src'), fodp({ pages: 3 }));
+  const slide2 = entries.get('ppt/slides/slide2.xml').toString('utf8').replace(/<p:sld(\s|>)/, '<p:sld show="0"$1');
+  const bytes = storeZip([...entries].map(([n, d]) => [n, n === 'ppt/slides/slide2.xml' ? Buffer.from(slide2) : d]));
+  const out = await renderPptx({ data: bytes }, { workDir: dir });
   assert.equal(out.kind, 'pptx');
   assert.equal(out.pages.length, 3);
   for (const k of [1, 2, 3]) assert.ok(out.pages[k - 1].items.some(i => i.text === `SLIDE${k}TOKEN`), `第 ${k} 頁應有 SLIDE${k}TOKEN`);
@@ -108,74 +133,109 @@ test('C-24 三張投影片、中間隱藏（show="0"）→ 3 頁，第 k 頁是�
 
 test('C-24 兩張投影片 → 2 頁', async t => {
   if (!ready(t)) return;
-  const dir = work();
-  const out = await renderPptx({ data: baseDeck(dir, fodp(2)) }, { workDir: dir });
+  const base = await baseEntries();
+  const out = await renderPptx({ data: storeZip([...base]) }, { workDir: work('c24two') });
   assert.equal(out.pages.length, 2);
 });
 
-// ---------- C-139 後半：真的 soffice 匯出的檔通過檢查並轉出 ----------
+// ---------- C-139 後半：真的 soffice 匯出的檔（含中文媒體名）通過檢查並轉出 ----------
 
-test('C-139 真的 soffice 匯出的 pptx（含中文文字）通過 checkPptx 並轉出，頁數與 ASCII 記號都對', async t => {
+test('C-139 真 soffice 匯出的 pptx：媒體項目名用中文，rels 用 %XX 與原字各一，通過檢查、轉得出來、圖看得到', async t => {
   if (!ready(t)) return;
-  const dir = work();
-  const base = baseDeck(dir, fodp(1, () => 'ROUNDTRIP中文SLIDE1TOKEN'));
-  const { zip, blocked } = checkPptx(base);
-  assert.equal(blocked, false);
-  const out = await renderPptx({ data: zip }, { workDir: dir });
-  assert.equal(out.pages.length, 1);
-  assert.ok(out.pages[0].items.some(i => i.text.includes('SLIDE1TOKEN')));
+  const base = await baseEntries();
+  const media = [...base.keys()].find(n => n.startsWith('ppt/media/') && n.endsWith('.png'));
+  assert.ok(media, '基底檔應該有一張 PNG 媒體');
+  const oldName = media.slice('ppt/media/'.length);
+  const renamed = [];
+  for (const [name, data] of base) {
+    if (name === media) renamed.push([`ppt/media/${CHINESE_MEDIA}`, data]);
+    else if (name === 'ppt/slides/_rels/slide1.xml.rels') renamed.push([name, Buffer.from(data.toString('utf8').split(`media/${oldName}`).join(`media/${CHINESE_MEDIA_PCT}`))]);
+    else if (name === 'ppt/slides/_rels/slide2.xml.rels') renamed.push([name, Buffer.from(data.toString('utf8').split(`media/${oldName}`).join(`media/${CHINESE_MEDIA}`))]);
+    else renamed.push([name, data]);
+  }
+  const checked = checkPptx(storeZip(renamed));
+  assert.equal(checked.blocked, false);
+  assert.ok(readZip(checked.zip).some(e => e.name === `ppt/media/${CHINESE_MEDIA}`), '項目名要保留中文');
+  const dir = work('c139');
+  const pdf = path.join(dir, 'roundtrip.pdf');
+  writeFileSync(pdf, await convertPptx(checked.zip, { workDir: dir }));
+  assert.equal(await pdfPages(pdf), 2);
+  const blue = (await pagePixels(pdf, dir)).reduce((n, d) => n + countPixels(d, isBlue), 0);
+  assert.ok(blue > 0, '中文媒體名的圖應該畫得出來');
 });
 
-// ---------- C-57：轉檔器本身（真的 soffice、兩層防護、金絲雀） ----------
+// ---------- C-57：轉檔器本身（真的 soffice、兩層防護、金絲雀，兩個 host） ----------
 
-test('C-57 (a) 對照組：連結組不經檢查、不帶防護 → 金絲雀有 >0 次；0 次就是金絲雀或連結組壞了，不合併', async t => {
+test('C-57 (a) 對照組：連結組不經檢查、不帶防護 → 每一種連結都 >0；0 次就是金絲雀或連結組壞了，不合併', async t => {
   if (!ready(t)) return;
-  const dir = work();
-  const can = await canary();
-  try {
-    const deck = withLinkedParts(baseDeck(dir, fodp(1)), can.url);
-    convertUnprotected(deck, dir);
-    const c = can.counts();
-    assert.ok(c.hits + c.connections > 0, `對照組應該連得到金絲雀，實際 ${JSON.stringify(c)}`);
-  } finally { await can.close(); }
+  const base = await baseEntries();
+  for (const h of hostsOf(t)) {
+    const can = await canaries(h.ip);
+    try {
+      const pdf = await unprotectedPdf(deckBytes(base, kParts(can.url)), work(`a-${h.name}`));
+      const c = await can.counts();
+      // 要每一種連得出去的各自 >0（K1、K3、K5、K7）；K2、K4 只報數字。
+      for (const label of ['K1', 'K3', 'K5', 'K7']) assert.ok(c[label] > 0, `${h.name} ${label} 對照組應 >0，實際 ${c[label]}（產出 PDF：${pdf ? '有' : '沒有'}）`);
+      t.diagnostic(`${h.name} 對照組 K2=${c.K2} K4v=${c.K4v} K4a=${c.K4a}`);
+    } finally { await can.close(); }
+  }
 });
 
 test('C-57 (b) 第二道單獨：連結組不經檢查、帶防護（convertPptx）→ 金絲雀 0 次', async t => {
   if (!ready(t)) return;
-  const dir = work();
-  const can = await canary();
-  try {
-    const deck = withLinkedParts(baseDeck(dir, fodp(1)), can.url);
-    await convertPptx(deck, { workDir: dir });
-    const c = can.counts();
-    assert.equal(c.hits + c.connections, 0, `金絲雀應為 0，實際 ${JSON.stringify(c)}`);
-  } finally { await can.close(); }
+  const base = await baseEntries();
+  for (const h of hostsOf(t)) {
+    const can = await canaries(h.ip);
+    try {
+      await convertPptx(deckBytes(base, kParts(can.url)), { workDir: work(`b-${h.name}`) });
+      const c = await can.counts();
+      for (const label of K_LABELS) assert.equal(c[label], 0, `${h.name} ${label} 應為 0`);
+    } finally { await can.close(); }
+  }
 });
 
-test('C-57 (c) 正式流程（先 checkPptx）→ 金絲雀 0 次、外部關聯改成 about:blank、有 blocked', async t => {
+test('C-57 (c) 正式流程（先 checkPptx）：所有外部種類、SVG／VML／內嵌物件、改名的 ODP → 金絲雀 0 次、本機圖不出現', async t => {
   if (!ready(t)) return;
-  const dir = work();
-  const can = await canary();
-  try {
-    const deck = withLinkedParts(baseDeck(dir, fodp(1)), can.url);
-    const { zip, blocked } = checkPptx(deck);
-    assert.equal(blocked, true);
-    const rels = readZip(zip).find(e => e.name === 'ppt/slides/_rels/slide1.xml.rels').data.toString('utf8');
-    assert.doesNotMatch(rels, /127\.0\.0\.1/);
-    await convertPptx(zip, { workDir: dir });
-    const c = can.counts();
-    assert.equal(c.hits + c.connections, 0, `金絲雀應為 0，實際 ${JSON.stringify(c)}`);
-  } finally { await can.close(); }
+  const base = await baseEntries();
+  const g3dir = work('g3');
+  const pathOf = cell => path.join(g3dir, `${cell}.png`);
+  for (const [cell] of G3_CELLS) writeFileSync(pathOf(cell), png(64, 64, [255, 0, 255]));
+  for (const h of hostsOf(t)) {
+    const can = await canaries(h.ip);
+    try {
+      const built = mergeParts([kParts(can.url), aParts(can.url), cleanSvgPart(), g3Parts('file', pathOf, ['svg', 'vml', 'docx', 'svgpng']), g3Parts('bare', pathOf)]);
+      const checked = checkPptx(deckBytes(base, built));
+      assert.equal(checked.blocked, true, '有超連結以外的外部關聯，應該 blocked');
+      const dir = work(`c-${h.name}`);
+      const pdf = path.join(dir, 'full.pdf');
+      writeFileSync(pdf, await convertPptx(checked.zip, { workDir: dir }));
+      // ODP 改名成 .pptx：能不能過檢查都算；轉出來也不准連外。
+      let odp = { rejected: false };
+      try {
+        await convertPptx(checkPptx(odpZip([can.url('K6')])).zip, { workDir: work(`odp-${h.name}`) });
+      } catch (error) { odp = { rejected: true, message: error.message }; }
+      const c = await can.counts();
+      for (const label of LABELS) assert.equal(c[label], 0, `${h.name} ${label} 應為 0，實際 ${c[label]}`);
+      const pixels = await pagePixels(pdf, dir);
+      CHECKED[h.name] = {
+        pages: await pdfPages(pdf),
+        magenta: pixels.reduce((n, d) => n + countPixels(d, isMagenta), 0),
+        blue: pixels.reduce((n, d) => n + countPixels(d, isBlue), 0),
+        green: pixels.reduce((n, d) => n + countPixels(d, isGreen), 0),
+        odp,
+      };
+      assert.equal(CHECKED[h.name].magenta, 0, `${h.name} 本機圖不應出現在頁上`);
+    } finally { await can.close(); }
+  }
 });
 
-test('C-57 (d) 轉得出來：(c) 的 PPTX 有 PDF 頁；沒有外部參照的內容也照樣轉出', async t => {
+test('C-57 (d) 轉得出來：(c) 的 PPTX 有 PDF 頁；about:blank 化後的內嵌預覽圖（藍）、沒有外部參照的 SVG 圖示（綠）在頁上看得到', async t => {
   if (!ready(t)) return;
-  const dir = work();
-  const can = await canary();
-  try {
-    const deck = withLinkedParts(baseDeck(dir, fodp(1)), can.url);
-    const out = await renderPptx({ data: deck }, { workDir: dir });
-    assert.equal(out.pages.length, 1);
-    assert.ok(out.warnings.includes('external_blocked'));
-  } finally { await can.close(); }
+  for (const h of hostsOf(t)) {
+    const r = CHECKED[h.name];
+    assert.ok(r, `${h.name} 沒有 (c) 的結果，(c) 要先過`);
+    assert.ok(r.pages >= 1, `${h.name} 應有 PDF 頁`);
+    assert.ok(r.blue > 0, `${h.name} 藍色的預覽圖沒出現在頁上`);
+    assert.ok(r.green > 0, `${h.name} 綠色的 SVG 圖示沒出現在頁上`);
+  }
 });
