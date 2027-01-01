@@ -16,10 +16,10 @@ const ASSET_TYPES = {
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
 };
 // 逾時分段計（C-113）：拍第一塊之前、每一塊拍圖、拍完重量位置，各自都是這個上限；不設整檔總時限。
-const segmentMs = () => Number(process.env.REDPEN_RENDER_TIMEOUT_MS || 30000);
+export const segmentMs = () => Number(process.env.REDPEN_RENDER_TIMEOUT_MS || 30000);
 const TIMEOUT_MESSAGE = '拍圖逾時（超過 30 秒）';
 
-const withTimeout = (promise, ms) => {
+export const withTimeout = (promise, ms) => {
   let timer;
   promise.catch(() => {});   // 逾時後才失敗的操作，不另外報未處理的錯誤
   const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(TIMEOUT_MESSAGE)), ms); });
@@ -55,7 +55,8 @@ export async function readAsset(folder, parts) {
 }
 
 // 文件裡的元素（只列最上層文件、看得到且有大小的）。id 用 CSS 選擇器（標籤名也要跳脫）；text 最多 501 碼點。
-const COLLECT = `(mode => {
+// rootSelector 只收它的後代（PPTX 拍一張投影片用）；預設 body，行為與原本相同。選擇器以 JSON 字串傳入。
+export const COLLECT = `((mode, rootSelector = 'body') => {
   // 讀 DOM 一律走原型上的 getter 或方法：表單（HTMLFormElement）的具名控制項會蓋掉 children、tagName 這類屬性（審查 warning 4）
   const getter = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).get;
   const kidsOf = getter(Element.prototype, 'children');
@@ -104,7 +105,8 @@ const COLLECT = `(mode => {
   };
   const visible = el => { const r = rectOf.call(el); const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const els = [...qsaEl.call(document.body, '*')].filter(visible);
+  const root = Document.prototype.querySelector.call(document, rootSelector);
+  const els = [...qsaEl.call(root, '*')].filter(visible);
   const ids = new Map(els.map(el => [el, selector(el)]));
   globalThis.__redpenEls = els;
   return els.map(el => {
@@ -127,7 +129,7 @@ function isBox(b) {
   return b !== null && typeof b === 'object' && !Array.isArray(b) && Object.keys(b).sort().join() === BOX_KEYS.join()
     && BOX_KEYS.every(k => Number.isFinite(b[k]));
 }
-function checkItems(items) {
+export function checkItems(items) {
   if (!Array.isArray(items)) throw new Error('拍圖時量不到元素');
   for (const item of items) {
     const ok = typeof item.id === 'string' && isBox(item.box)
@@ -137,10 +139,11 @@ function checkItems(items) {
   return items;
 }
 
-// 主文件與（文字檔）產生的版型都由這裡供應。main = {name, bytes, type}；folder 是素材資料夾（文字檔沒有）。
-export async function renderPage(browser, { main, folder, mode = 'html' }) {
+// 開一個隔離分頁（DESIGN 第 8、11 節）：建分頁、請求攔截、對話框與彈窗一律拒、量測用獨立 JS 世界。
+// main = {name, bytes, type}：主文件只供應一次（C-115）；folder 是素材資料夾（沒有就給 null）。
+// 呼叫端要 close()；load() 之前不能 evaluate()。
+export async function openPage(browser, { main, folder }) {
   const warnings = new Set();
-  const limit = segmentMs();
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
   const send = (method, params = {}) => browser.send(method, params, sessionId);
@@ -197,11 +200,14 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
       await browser.send('Target.closeTarget', { targetId: event.params.targetInfo.targetId }).catch(() => {});
     }
   });
-  try {
-    await browser.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
-    await browser.send('Target.setDiscoverTargets', { discover: true }).catch(() => {});
-    // 第 (1) 段：開始載入到拍第一塊之前（載入、捲一遍、字型、量高、收元素與位置）
-    const first = (async () => {
+  await browser.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
+  await browser.send('Target.setDiscoverTargets', { discover: true }).catch(() => {});
+  return {
+    warnings,
+    send,
+    evaluate,
+    // 啟用網域、視窗 1280×800×2、導向主文件、等 load、建獨立世界。
+    async load() {
       await send('Page.enable');
       await send('Runtime.enable');
       await send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
@@ -211,6 +217,24 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
       await loaded;
       const { frameTree } = await send('Page.getFrameTree');
       ({ executionContextId: worldId } = await send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'redpen' }));
+    },
+    async close() {
+      off();
+      await browser.send('Target.setDiscoverTargets', { discover: false }).catch(() => {});
+      await browser.send('Target.closeTarget', { targetId }).catch(() => {});
+    },
+  };
+}
+
+// 主文件與（文字檔）產生的版型都由這裡供應。main = {name, bytes, type}；folder 是素材資料夾（文字檔沒有）。
+export async function renderPage(browser, { main, folder, mode = 'html' }) {
+  const limit = segmentMs();
+  const page = await openPage(browser, { main, folder });
+  const { warnings, send, evaluate } = page;
+  try {
+    // 第 (1) 段：開始載入到拍第一塊之前（載入、捲一遍、字型、量高、收元素與位置）
+    const first = (async () => {
+      await page.load();
       await evaluate(`(async () => {
         for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight) {
           scrollTo(0, y); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -250,9 +274,7 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
     if (before.some(([x, y], i) => Math.abs(x - after[i][0]) > MOVED_CSS || Math.abs(y - after[i][1]) > MOVED_CSS)) warnings.add('layout_moved');
     return { pages: [{ width: WIDTH * SCALE, height: pageHeight, tiles, items }], warnings: [...warnings].sort() };
   } finally {
-    off();
-    await browser.send('Target.setDiscoverTargets', { discover: false }).catch(() => {});
-    await browser.send('Target.closeTarget', { targetId }).catch(() => {});
+    await page.close();
   }
 }
 
