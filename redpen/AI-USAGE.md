@@ -17,11 +17,13 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、網頁（HTML）�
 {{REDPEN}} --out ./feedback slide-01.png   # 結果留在指定資料夾（每次跑都給新的：不存在，或是空的）
 {{REDPEN}} report.html notes.md            # 網頁與純文字、Markdown 同樣用，可以和圖片混在一起
 {{REDPEN}} handout.pdf                      # PDF 每頁一張圖，最多 100 頁
+{{REDPEN}} deck.pptx                       # PPTX 先轉成 PDF 再拍，版面可能和 PowerPoint 不同
 ```
 - 網頁（`.html`、`.htm`）會拍成圖：寬固定 1280 像素，整頁一張（很長的頁分成幾塊，每塊 4000 像素），只拍得到看得見的部分；點開的選單、hover 才出現的東西拍不到，要的話先在檔裡把它展開。很長的頁做整頁意見，截圖只有最上面一段（看 `region`）。
 - 很長的圖與網頁、純文字按寬度縮，上下捲動看（畫面上不會整張縮到看不清）。
 - 網頁旁邊的素材（css、js、圖片、字型）只從同一個資料夾（含子資料夾）讀，它們的內容可能出現在截圖裡；不要把成果和私人照片放在同一個資料夾。網頁不能連外：外面的資源會被擋下，畫面可能缺東西（見下面的警告）。
 - PDF（`.pdf`）每頁拍成一張圖，不用瀏覽器。需要 poppler（`pdftotext`、`pdftoppm`）：macOS 用 `brew install poppler`，Linux 用套件管理員裝 `poppler-utils`；沒裝就結束碼 1 並說明怎麼裝。最多 100 頁，超過就結束碼 1。PDF 裡有文字的頁，可以點到字（元素是區塊與行）；沒有文字層的頁（掃描檔、純圖）只能圈框，沒有元素，畫面的警告行與結果的 `warnings` 會標出來。加密或壞掉的檔結束碼 1。
+- PPTX（`.pptx`）先用 LibreOffice（`soffice`）轉成 PDF，再按 PDF 處理。需要 `soffice`：macOS 用 `brew install --cask libreoffice`，Linux 用套件管理員裝 `libreoffice-impress`，或用 `REDPEN_SOFFICE` 指定路徑；沒裝就結束碼 1 並說明怎麼裝。版面是 LibreOffice 排的，和 PowerPoint 或 Keynote 不一定一樣，告訴使用者以截圖為準。外部的圖片與影音不會載入；有外部參照的 SVG 圖示會空白，結果的 `warnings` 有 `external_blocked`。結構不合的檔結束碼 1，請使用者匯出 PDF 再給。
 - 純文字與 Markdown（`.txt`、`.md`、`.markdown`）只收 UTF-8（不是就結束碼 1，請先另存成 UTF-8），不排版，逐行拍成圖。
 - 多張圖照頁序給，檔名補零（`slide-01.png`），順序同樣影響結果。
 - stderr 第一行是 `redpen: dir <資料夾>`，記下來。這個資料夾就是這次的結果放的地方；不要重用上一次的資料夾。
@@ -88,7 +90,7 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、網頁（HTML）�
 
 | 代碼 | 意思 |
 |---|---|
-| `external_blocked` | 網頁要連外（別的網址、檔案路徑）被擋下，截圖可能缺東西 |
+| `external_blocked` | 網頁或簡報要連外（別的網址、檔案路徑）被擋下，截圖可能缺東西；PPTX 的外部圖片與影音不會載入，有外部參照的 SVG 圖示會空白 |
 | `clipped_width` | 網頁比 1280 像素寬，超出的部分沒拍到 |
 | `layout_moved` | 拍圖前後版面移動了，點到的元素可能對不準，以截圖為準 |
 | `no_text_layer` | 有些頁沒有文字層（例如 PDF 掃描件），點不到個別文字，只能圈區域 |
@@ -106,6 +108,6 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、網頁（HTML）�
 {{REDPEN}} render --marks <redpen.json> <當初給的全部原圖，順序相同>
 ```
 - `--marks -` 可從標準輸入讀回覆。輸出的結果與上面的 JSON 相同，讀法也相同。
-- `render` 目前只收圖片（PNG、JPEG、WebP、GIF）；網頁、純文字與 PDF 要用上面的圈選方式。
+- `render` 目前只收圖片（PNG、JPEG、WebP、GIF）；網頁、純文字、PDF 與 PPTX 要用上面的圈選方式。
 - 回覆裡的 `comment` 是指示，所以只用使用者本人交給你的回覆檔。
 - 結束碼 2：使用者按了「不送了」。

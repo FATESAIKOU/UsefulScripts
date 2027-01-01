@@ -1,12 +1,12 @@
 # redpen
 
-把要給 AI 看的檔（網頁、圖片、文字、Markdown、PDF）開在 Chrome 裡，你在上面圈出問題、寫意見；送出後會得到一份紅框截圖和一個 JSON，交給 AI 工具去改。僅限 macOS。
+把要給 AI 看的檔（網頁、圖片、文字、Markdown、PDF、PPTX）開在 Chrome 裡，你在上面圈出問題、寫意見；送出後會得到一份紅框截圖和一個 JSON，交給 AI 工具去改。僅限 macOS。
 
 ## 需求
 
 - macOS、Node 22 以上、Google Chrome（裝在 `/Applications` 就好）。`CHROME` 環境變數只換無頭拍圖用的執行檔；開給人看的視窗固定用名為 Google Chrome 的 App。
-- 看 PDF 才要 poppler：`brew install poppler`（用到 `pdftotext`、`pdftoppm`）。
-- 不收 `.pptx`：先在 PowerPoint 或 Keynote 匯出成 PDF 再開。
+- 看 PDF 與 PPTX 要 poppler：`brew install poppler`（用到 `pdftotext`、`pdftoppm`）。
+- 只有看 `.pptx` 才要 LibreOffice：`brew install --cask libreoffice`（用到 `soffice`；Linux 裝 `libreoffice-impress`）。其他檔不需要。不在 `PATH` 就用 `REDPEN_SOFFICE` 指定路徑。
 
 ## 用法
 
@@ -21,7 +21,7 @@ node redpen/redpen.mjs skill install             # 把使用說明裝成 Claude 
 node redpen/redpen.mjs skill status              # remove 也可以，看狀態或移除
 ```
 
-- 一次可以開好幾個檔；全部檔合計最多 100 塊（網頁每 4000 CSS 像素一塊，PDF 一頁一塊）。
+- 一次可以開好幾個檔；全部檔合計最多 100 塊（網頁每 4000 CSS 像素一塊，PDF 與 PPTX 一頁一塊）。
 - `--out` 指到的資料夾要是空的（或還不存在），它的上層資料夾要已存在。不指定就放在 `/tmp` 底下的新資料夾。
 - 指令一開始會印一行 `redpen: dir …`，告訴你結果放在哪。
 
@@ -54,7 +54,7 @@ node redpen/redpen.mjs skill status              # remove 也可以，看狀態�
 ## 會存在電腦上的東西
 
 - **草稿**（你寫的意見，含已送出的）：`~/.local/state/redpen/drafts/`；有設 `XDG_STATE_HOME` 就用 `$XDG_STATE_HOME/redpen/drafts/`；`REDPEN_STATE_DIR` 可以直接指定位置。同一個檔、同樣內容再開，意見會接回來；改過的檔不接回。**超過 30 天沒有寫入的草稿，下次啟動時刪掉。**
-- **工作資料夾**：只有 PDF 會建，放在系統暫存目錄，全部檔轉完就刪（圈選期間不留）。
+- **工作資料夾**：只有 PDF 與 PPTX 會建，放在系統暫存目錄，全部檔轉完就刪（圈選期間不留）。
 - **skill**：`skill install` 寫入 `~/.claude/skills/redpen/SKILL.md`（有 `CLAUDE_CONFIG_DIR` 就用它）和 `~/.agents/skills/redpen/SKILL.md`。裡面寫的是安裝當下 `redpen.mjs` 的絕對路徑，搬動 repo 後要再跑一次 `skill install`。
 
 ## 注意
@@ -65,7 +65,8 @@ node redpen/redpen.mjs skill status              # remove 也可以，看狀態�
 - **很長的網頁很吃記憶體。** macOS 實測 360 段的網頁時，瀏覽器分頁約用 860 MB。
 - **草稿超過 30 天沒存檔。** 如果視窗一直開著超過 30 天沒存檔，那些已存的意見可能已經被清掉，之後也可能存不了、送不出。重開一次同樣的檔就好。
 - **PDF：** 最多 100 頁；沒有文字層的頁只有圖，點不到個別文字；字型缺的時候，文字框可能比字高出一截。
+- **PPTX：** 先由 LibreOffice 轉成 PDF 再拍，版面是 LibreOffice 排的，和 PowerPoint 或 Keynote 不一定一樣（字型、換行、特效）。外部的圖片與影音不會載入（有內嵌預覽圖的照樣顯示）；有外部參照的 SVG 圖示會畫成空白，並出現 `external_blocked` 警告。結構不合的檔會直接拒絕，這時請在 PowerPoint 或 Keynote 匯出成 PDF 再開。這些限制是實測過的範圍，不代表所有檔都一樣。
 - **超大的圖：** 寬或高超過 65535 像素會失敗。全部檔合計超過 100 塊也會失敗。
 - **文字檔只收 UTF-8**（有 BOM 也可以）。
-- **沒驗過：** macOS 上很長的頁拖框順不順、記憶體實際多少（除了上面那個數字）；PDF 在 Mac 上的轉檔；各 AI 工具實際執行 skill 與它們的指令權限能不能開埠、啟動 Chrome。
+- **沒驗過：** macOS 上很長的頁拖框順不順、記憶體實際多少（除了上面那個數字）；PDF、PPTX 在 Mac 上的轉檔（PPTX 的真實轉檔測試在 Linux 的 CI 上，還沒跑過）；各 AI 工具實際執行 skill 與它們的指令權限能不能開埠、啟動 Chrome。
 - 背景執行時，有些 AI 工具不會自動通知；送出後要跟它說一聲。

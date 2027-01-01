@@ -31,7 +31,7 @@ redpen/
   core/           共用塊（core.js、core.d.ts、vectors.json；不 import 任何東西）
   lib/store.mjs   資料夾、權限、快照、草稿版號、清理、原子寫入
   lib/chrome.mjs  找 Chrome、pipe CDP、隔離旗標
-  lib/render/     檔型判斷；html（含文字檔）、image（含 `render` 的畫紅框）、pdf、pptx；run（起外部工具）
+  lib/render/     檔型判斷；html（含文字檔）、image（含 `render` 的畫紅框）、pdf、pptx；zip（讀與重打包）、run（起外部工具）
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
   lib/reply.mjs   讀手機回覆的 redpen.json
@@ -120,7 +120,7 @@ redpen --help | --version
 | | 位置 | 內容 | 誰刪 |
 |---|---|---|---|
 | 輸出 | 預設 `/tmp/redpen-XXXXXX`；或 `--out` | 紅框截圖、`feedback.json` | 預設位置：作業系統（重開機或定期清理，時間不保證）；`--out`：使用者。redpen 不刪已發布的結果 |
-| 工作 | 系統暫存下用 `mkdtemp` 隨機名新開一個 | 要給外部工具讀的輸入快照、Chrome 臨時設定檔 | 指令結束時（PDF 的快照與中間檔轉完檔就刪，不等使用者圈完）；`kill -9` 後留給系統清 |
+| 工作 | 系統暫存下用 `mkdtemp` 隨機名新開一個 | 要給外部工具讀的輸入快照、Chrome 臨時設定檔 | 指令結束時（PDF、PPTX 的快照與中間檔轉完檔就刪，不等使用者圈完）；`kill -9` 後留給系統清 |
 | 草稿 | `${XDG_STATE_HOME:-~/.local/state}/redpen/drafts/`（`REDPEN_STATE_DIR` 可覆寫） | 意見（含已送出的） | 超過 30 天沒動，下次啟動時刪 |
 
 **預設輸出資料夾**：先解開 `/tmp` 的真實路徑（macOS 上 `/tmp` 是指到 `/private/tmp` 的連結），在底下用 `mkdtemp` 新開。名字隨機、每次都新、撞到既有的名稱（含連結）不會沿用。別的帳號看得到資料夾名稱，看不到內容。
@@ -351,7 +351,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 文字、Markdown | 只收 UTF-8（開頭 BOM 去掉，不是就結束碼 1）；原文逐行跳脫後套固定版型，走 HTML 同一條；Markdown 不排版 | 每行一個，帶行號 |
 | 圖片 | 原檔一塊；大小用 Chrome 解碼取得（含 EXIF 轉向） | 無 |
 | PDF | `pdftoppm -png -scale-to 2000 -cropbox`＋`pdftotext -bbox-layout -cropbox` | 文字區塊與行；沒字或圖文長寬比對不上 → 無元素，警告 `no_text_layer` |
-| PPTX | 檢查 zip → `soffice --headless` 轉 PDF（逾時 120 秒）→ 走 PDF | 同 PDF |
+| PPTX | 檢查 zip、重打包 → `soffice --headless` 轉 PDF → 走 PDF（見下） | 同 PDF |
 
 **轉換器入口**：`lib/render/index.mjs` 出 `EXTENSIONS`（支援的副檔名）、`check(snap, ext)`（不開 Chrome 的預檢：文字檔要是 UTF-8，不是就拋錯；`redpen` 只走這裡，不碰轉換器內部）與 `render(browser, snap, ext, {workDir, signal}?) → {kind, type, warnings, pages}`。`snap` 是 `store.snapshot` 的結果；`type` 是分塊位元組的 MIME（圖片是原檔的，HTML、文字是 `image/png`），`server` 用它回 `/api/page`。`redpen` 不再自己留副檔名對 MIME 的表。
 
@@ -361,9 +361,9 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - `redpen` 讓轉檔和「收到停止」競速：收到訊號不等轉完，收尾時關 Chrome。
 - `items[].text` 最多留 501 個碼點（`element_text` 的截斷照樣成立；不截的話巢狀元素讓資料量平方成長）。只影響元素資料，不影響圖上的字。
 
-**PDF**（`render/pdf.mjs`，不用 Chrome）
+**PDF**（`render/pdf.mjs`，不用 Chrome；PPTX 轉完也走這條）
 
-- **工作資料夾與中斷**：`redpen` 用 `store` 建、收工作資料夾，把路徑和 `AbortSignal` 傳給轉換器；PDF 一定要給 `workDir`，轉換器不自己建。全部檔轉完 `redpen` 就刪掉它。每個檔在裡面開自己的子資料夾（0700，`mkdir` 不帶 `recursive`），快照的位元組寫成 `input.pdf`（0600，`wx`）；工具的輸入與輸出都用子資料夾裡的固定檔名，原檔名不進指令列。
+- **工作資料夾與中斷**：`redpen` 用 `store` 建、收工作資料夾，把路徑和 `AbortSignal` 傳給轉換器；PDF、PPTX 一定要給 `workDir`，轉換器不自己建。全部檔轉完 `redpen` 就刪掉它。每個檔在裡面開自己的子資料夾（0700，`mkdir` 不帶 `recursive`），快照的位元組寫成 `input.pdf`（0600，`wx`）；工具的輸入與輸出都用子資料夾裡的固定檔名，原檔名不進指令列。
 - **起外部工具**：`render/run.mjs` 出 `runTool(bin, args, {timeoutMs, signal})`。不經 shell；`detached` 自成行程群組。收群組＝對**自己記下的**那個群組送 `SIGKILL`（群組已空的 `ESRCH` 忽略）：逾時、`signal` 中止時收一次；leader 的 `exit` 事件裡不論結果再收一次（它留下的子行程不能在工作資料夾刪掉後繼續寫），之後從清單移除、不再碰。執行檔起不來（`ENOENT`、`EACCES`）回「工具名與裝法」（C-46）；起得來之後的失敗才算讀不了檔（C-102）。stdin、stdout、stderr 一律 `ignore`：工具不讀終端機、不寫到 `redpen` 的 stdout，它的錯誤文字（可能引用檔案內容）也不進 `redpen` 的訊息；結果只從它寫出的檔讀。`redpen` 收到訊號先 `abort()`（監聽是同步跑的，群組當場收掉）；第二次訊號直接退出那條路，用同步的 `rmSync` 刪完工作資料夾才 `process.exit`。
 - **順序**：先 `pdftotext -bbox-layout -cropbox -l 101 input.pdf bbox.html` → 由 `<page>` 數出頁數 N，超過 100 就不跑 `pdftoppm` → `pdftoppm -png -scale-to 2000 -cropbox input.pdf page`。（沒有文字的頁也有 `<page>`，poppler 24.02 實測。）
 - **逾時**：每個 PDF 兩個子行程合計 120 秒；後一個的 `timeoutMs` 是剩下的時間，沒有剩就算逾時。（測試用 `REDPEN_RENDER_TIMEOUT_MS` 改短，見第 14 節。）
@@ -408,9 +408,23 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | `no_text_layer` | 有些頁沒有文字層，點不到個別文字 |
 | `marks_moved` | 有些框超出現在的頁面，已調整；放不下的改成整頁意見 |
 
-警告：`marks_moved`（接回的意見超出頁面而調整過，`redpen` 加的，見第 4 節）、`external_blocked`（拍圖時有對外請求被擋）、`clipped_width`（文件寬超過 1280）、`layout_moved`（拍圖前後元素框移動超過 2 CSS px）、`no_text_layer`。
+警告：`marks_moved`（接回的意見超出頁面而調整過，`redpen` 加的，見第 4 節）、`external_blocked`（拍圖時有對外請求被擋；PPTX 是有超連結以外的外部關聯沒有載入，或清空了有外部參照的 SVG 圖）、`clipped_width`（文件寬超過 1280）、`layout_moved`（拍圖前後元素框移動超過 2 CSS px）、`no_text_layer`。
 
-**PPTX 要先驗再收**，分兩件，外部位址都指向只聽本機的假服務：(1) 正式流程拒收（C-23、C-56）：只准超連結是外部關聯；zip 重名條目、加密、單一 rels 超過 1MB → 拒，且不呼叫轉檔器。(2) 轉檔器本身（C-57）：真的 `soffice` 帶正式參數轉代表性假檔，金絲雀 0 次，且要有收得到連線的對照組。通過只代表測過的案例。過不了或做不出對照組，第一版不收 PPTX（請使用者先匯出 PDF）。
+**PPTX 要先驗再收**，分兩件，外部位址都指向只聽本機的假服務：(1) 正式流程的檢查與重寫（C-23、C-131～C-133、C-139）：轉檔器拿不到任何外部網址，結構不合就拒、不呼叫轉檔器。(2) 轉檔器本身（C-57）：真的 `soffice` 帶正式參數轉代表性假檔，金絲雀 0 次、讀不到本機圖，且要有收得到連線的對照組。通過只代表測過的案例。C-57 不過（含做不出對照組），支援 PPTX 的改動不合併。
+
+**PPTX**（`render/pptx.mjs`；zip 格式在 `render/zip.mjs`）
+
+- **介面**：`checkPptx(bytes) → {zip, blocked}`（純函式：不合就拋錯，合就回傳重打包的 zip；`blocked` 表示有超連結以外的外部關聯，或清空了 SVG）；`convertPptx(bytes, {workDir, signal}) → PDF 位元組`（寫防護設定、起 `soffice`，不做檢查；`renderPptx` 用它，C-57 量第二道時也用它）；`renderPptx(snap, {workDir, signal})`，回傳形狀同其他轉換器，`kind` 是 `pptx`，`blocked` 時警告 `external_blocked`。`index.mjs` 的 `check` 先跑 `checkPptx`（在佔輸出資料夾、開 Chrome 之前就拒），結果放 `snap.packed`；`renderPptx` 用它（寫完檔就丟掉引用），沒有才自己跑。
+- **轉檔器拿到的是重打包檔**：`zip.mjs` 只照中央目錄讀，用讀到的項目重新寫一個 zip（丟掉 extra 欄位、註解、data descriptor、中央目錄沒列的資料）；關係檔用解析出的值重新寫出，其他項目的壓縮資料原樣複製。zip 結構與關係檔以這一份為準。**除下面清空的以外，投影片 XML、VML、內嵌物件原樣送入、沒有檢查**，裡面寫的網址與路徑只靠防護，範圍以 C-57 量過的案例為限。
+- **zip 規則**：開頭是 `PK\x03\x04`（有密碼的 Office 檔不是 zip，停在這裡）；壓縮法只有 0、8；項目不得加密；最多 10000 項；壓縮法 8 的項目宣告的解開大小合計 ≤1 GB（0 的不會膨脹，不計）；各項的資料範圍不得重疊；每一項都解開（`maxOutputLength` 設為宣告大小）核對大小與 CRC。zip64 只在真的用到時拒（中央目錄或結尾記錄出現 `0xFFFF`／`0xFFFFFFFF` 佔位值）；只有 zip64 extra 欄位不拒。data descriptor 可以有：本地檔頭的大小與 CRC 不信，資料起點用本地檔頭的名稱長與 extra 長計算。項目名是可印的 ASCII；非 ASCII 字元（U+00A0 以上）只在 UTF-8 旗標（general purpose bit 11）有設、且名稱是合法 UTF-8 時收，重打包照設這個旗標。名稱沒有 `\`、`#`、開頭的 `/`、`..` 段，`%` 只准出現在 `%20`，不得重名（只有 ASCII 字母不分大小寫，其他字元要逐一相同）。UTF-8 用嚴格解碼（`TextDecoder` 的 `fatal`）。必須有 `[Content_Types].xml` 與 `ppt/presentation.xml`。
+- **關係檔**（名稱小寫後以 `.rels` 結尾的每一項）：解開後每個 ≤1 MB、合計 ≤10 MB。只收嚴格的格式，看不懂就拒：UTF-8（可有 BOM），可有 XML 宣告，接著是套件關係命名空間的 `<Relationships>`，裡面只有不帶前綴的 `<Relationship>`（自閉合或空的成對標籤）；元素之間的空白與換行允許；屬性只有 `Id`、`Type`、`Target`、`TargetMode`，不重複，單雙引號皆可；沒有 DOCTYPE、註解、CDATA 或其他元素。屬性值解一次字元參照（同 PDF 那個函式）後才比對：`Id` 只含 `A-Za-z0-9_.-`；`Type` 只含 `A-Za-z0-9:/._#-`；`TargetMode` 是 `External`、`Internal` 或沒寫；`Target` 以 `ppaction://` 開頭的，不論 `TargetMode` 都改寫成外部的 `about:blank`（投影片跳轉動作）；其他 `Internal`（含沒寫）的 `Target` 先解一次 `%XX`（照 UTF-8，不合法就拒），結果裡的 ASCII 只含 `A-Za-z0-9 ._~#/-`、首尾不是空白、不以 `//` 開頭，以來源部件的目錄（`ppt/slides/_rels/slide1.xml.rels` 是 `ppt/slides/`）解析（去掉 `#` 片段、正規化 `.`／`..`）後不得跑出套件根；含非 ASCII 字元的，解析結果還要和某個 zip 項目名完全相同；寫出原字串。寫出時屬性值一律跳脫，寫完用同一個解析器讀回，和原本的值不一致就拒。
+- **外部網址不交給轉檔器**：`External` 的關係不分 `Type`，重寫時 `Target` 一律換成 `about:blank`；超連結以外的另記 `blocked`。連結圖片、影音、物件因此不會載入（有內嵌預覽圖的照樣顯示）。
+- **轉檔**：在 `workDir` 裡開子資料夾（0700），`zip` 寫成 `input.pptx`（0600，`wx`），設定檔放子資料夾的 `profile/`（每個檔全新，不碰使用者的 LibreOffice 設定）。用 `pdf.mjs` 的 `tool`（它走 `runTool`）起 `REDPEN_SOFFICE` 或 `soffice`，參數固定、原檔名不進指令列：`-env:UserInstallation=<profile 的 file URL>`、`--headless`、`--norestore`、`--nolockcheck`、`--nodefault`、`--nofirststartwizard`、`--infilter=Impress MS PowerPoint 2007 XML`（不讓它看內容猜檔型）、`--convert-to`（PDF，帶 `ExportHiddenSlides`，隱藏投影片也出，所以頁碼＝投影片序號）、`--outdir`。
+- **防護**：轉檔前在設定檔寫入「擋掉不受信任文件的連結」（`BlockUntrustedRefererLinks`）、停用巨集，並把 HTTP／HTTPS／FTP 的 proxy 設為手動（`ooInetProxyType` 2）指到 `127.0.0.1:9`、不放過任何位址。兩層都要：前者擋不住背景圖與 OLE 連結。這是第二道；第一道是上面的檢查。不是作業系統層的隔離。
+- **成功條件**：結束碼 0，且子資料夾裡有 `input.pdf`、開頭是 `%PDF-`（LibreOffice 失敗時可能仍回 0）。然後把它交給 `renderPdf({data}, {workDir: 子資料夾, signal})`，回傳的 `kind` 改成 `pptx`。
+- **逾時**：`soffice` 120 秒；後面的 PDF 兩個子行程另計 120 秒，所以一個 PPTX 最多 240 秒。
+- **訊息**（不引用檔案內容與項目名）：檢查不過是「不能開這個 PPTX：<原因>（可以在 PowerPoint 或 Keynote 匯出成 PDF 再開）」；起不來是找不到 `soffice` 與怎麼裝（macOS `brew install --cask libreoffice`，Linux 裝 `libreoffice-impress`，不在 `PATH` 用 `REDPEN_SOFFICE`）；逾時同 PDF；其他是「soffice 轉不了這個 PPTX（結束碼 N）（可能檔案損壞）」。
+- **SVG 清空**（實測轉檔器只在 SVG 的 `file:` 參照上讀得到本機圖）：`Type` 以 `/image` 結尾的內部關係指到的項目（`svgBlip` 用的也是這種）。找項目用和上一條相同的解析，`Target` 解 `%XX` 前後兩種都找，ASCII 字母不分大小寫。先跳過開頭的 BOM（EF BB BF、FF FE、FE FF）、拿掉 NUL 位元組；第一個非空白的字是 `<` 且含 `<svg` 或 `<前綴:svg`（前綴＝不含空白、`<`、`>`、`/`、`:` 的字串；後接空白、`/`、`>`）的才是 SVG。解一次字元參照後有下列任一（不分大小寫）就整項寫成 0 byte 並設 `blocked`：`href` 屬性（含任何前綴的 `:href`；`=` 兩側可有空白、單雙引號皆可；`<?xml-stylesheet href=…?>` 這類處理指令裡的也算）的值不是以 `#` 或 `data:image/`（`data:image/svg` 除外）開頭；`url(` 之後（略過空白與引號）不是 `#`；外部實體（`<!ENTITY`，含參數實體 `<!ENTITY %`，名稱後是 `SYSTEM` 或 `PUBLIC`）；`@import`。DOCTYPE 自己的 `SYSTEM`／`PUBLIC` 不算（繪圖軟體匯出的一般 SVG 就有），那條路由 C-57 量。其他 SVG（一般圖示，含內部實體）原樣；投影片、`customXml`、`docProps` 不動。清空的圖是空白，不會退回 PNG 預覽（實測）。
 
 ## 9. JSON（schema 1）
 
@@ -546,7 +560,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 被圈 HTML 連外 | 臨時設定檔＋下列旗標＋攔截；權限、下載、彈窗、對話框一律拒 | C-27 |
 | 被圈 HTML 讀資料夾外的檔 | 假來源供應（下述） | C-28 |
 | 被圈 HTML 卡死拍圖 | 分段各 30 秒逾時、收掉 Chrome | C-26、C-113 |
-| PPTX 轉檔抓外部資源 | **還不能說擋住**；驗過才收 | C-23、C-56、C-57 |
+| PPTX 轉檔抓外部資源、讀本機檔 | 轉檔器拿到的是重打包檔，關係檔裡沒有外部網址；全新設定檔加封網設定。清空有外部參照的 SVG 圖；其他 XML 與內嵌內容不檢查，本機讀檔不保證擋住（第 12 節）。C-57 驗過才收 | C-23、C-57、C-131～C-134、C-141 |
 | 回覆檔（`redpen.json`）是怪資料 | 大小上限、逐欄檢查；讀哪些圖只看命令列參數、輸出檔名自取；錯誤訊息不引用檔案內容。它的 `comment` 會被當成指示，只餵信得過的回覆（驗寄件人是呼叫端的事） | C-85 |
 | `/tmp` 裡被別的帳號讀、預先放連結 | 新資料夾、0700／0600、不沿用既有名稱；寫、刪、發布前核對身分 | C-63、C-68 |
 | 安裝 skill 蓋掉別人的檔 | 只寫兩個 `redpen/`，另外只建缺少的上層資料夾與 `skills/` 裡的暫存檔；`redpen/` 或其中的 `SKILL.md` 是連結就不動（上層的 `skills/` 是連結照常跟隨）；非自己裝的不動 | C-73～C-77、C-107～C-110 |
@@ -576,6 +590,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - 安裝 skill 時，檢查與改寫之間有人同時改同一份檔，擋不住。
 - PDF：缺字型時用替代字型，文字框的高度跟著替代字型（量過同一個字 22 與 31 pt），可能比字高出一截；中文跨行的 `element_text` 中間多一個空白；`kill -9` `redpen` 會留下轉檔行程，沒有人替它計時。
 - PDF：轉檔工具的記憶體不設限，刻意構造的檔可能在逾時前吃光記憶體。兩個工具都回報成功、頁數也一致但內容缺漏的壞檔，看不出來；例如頁樹 `/Count` 寫錯時兩個工具一起照錯的數字走（實測 5 頁的檔：寫 2 只出 2 頁、寫 8 出 8 頁），沒有任何提示。
+- PPTX：版面是 LibreOffice 排的，和 PowerPoint／Keynote 不一定一樣（字型、換行、特效；Linux 要裝中文字型才有中文）；看不到動畫與備忘稿；隱藏投影片照出；連結（不是內嵌）的圖片與影音不載入；寫了外部參照（含網頁超連結）的 SVG 圖會是空白（有警告）。檢查很嚴，少見產生器存的合法檔（例如路徑裡有 `()+,;=@` 等符號）可能被拒，改匯出 PDF。**刻意做的檔仍可能讓本機的某張圖出現在投影片上**（例如宣告成非圖片的 SVG、壓縮的 `svgz`、用 CSS 跳脫或少見編碼偽裝的 SVG），開來路不明的簡報後送出前看一下截圖；EMF／WMF 裡的參照沒驗過。轉檔器的記憶體不設限；`kill -9` `redpen` 會留下轉檔行程。
 - 網頁用 iframe 嵌自己時，那一格是空白（主文件只供應一次）。
 - 尚未驗證：macOS 上的行為（含長頁拖框的順暢度與記憶體）、PDF／PPTX 轉檔、各 AI 工具實際執行與它們的指令沙箱能否開埠與啟動 Chrome。
 - 背景指令結束時，有些 AI 工具不會自動通知；送出後要跟它說一聲。
@@ -629,30 +644,38 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-20 文字檔元素行號正確；超過 6000 字與超長行不截斷；內容裡的 `<script>` 原樣顯示、不執行。
 - C-21 EXIF 轉向 6 的 JPEG → 頁寬高是轉正後的。
 - C-22 PDF 三頁：直的一頁、轉 90° 與轉 270° 的非正方形頁各一（旋轉頁有字落在未旋轉的寬高範圍外；其中一個字含 `&` 與 `<`）→ 3 頁，每頁都有元素、元素框蓋到字的像素、元素 `text` 是原字；純圖 PDF → `no_text_layer`、無元素。
-- C-23 PPTX 含超連結以外的外部關聯（連結圖片、連結媒體、OLE 連結、遠端範本各一）→ 1，假 `soffice` 沒被呼叫；只有超連結 → 照轉。
-- C-24 兩張投影片的 PPTX → 2 頁。
+- C-23 PPTX 的外部關聯（超連結、連結圖片、連結媒體、OLE 連結、遠端範本各一；另以單引號、`=` 前後有空白、`External` 或 `Type` 用字元參照寫的變體；另一份讓 `a:blip r:link` 指到超連結關係）→ 照轉，假 `soffice` 收到的檔裡沒有任何原網址；有超連結以外的外部關聯才記 `blocked`、警告 `external_blocked`（清空的 SVG 另記，見 C-141）。
+- C-24 兩張投影片的 PPTX → 2 頁；三張而中間隱藏（投影片 XML 有 `show="0"`）→ 3 頁，第 k 頁是第 k 張。（真 `soffice`。）
 - C-25 合計超過 100 塊 → 1。單一 HTML、文字檔自己就超過時，一塊都不拍就拒絕。
 - C-26 `while(true)` 的 HTML 在逾時內 → 1、Chrome 子行程收掉；`alert()` 不卡住。
 - C-27 惡意 HTML fixture（含 Web Worker、SharedWorker、WebRTC）→ 只聽 127.0.0.1 的 TCP、UDP 金絲雀 0 次、警告 `external_blocked`；對照組（拿掉旗標與攔截）>0 次。兩邊都關掉區域網路限制。（啟動參數的測試只看有沒有帶封網 proxy 與 WebRTC 限制，不代表這一條已驗到。）
 - C-28 同資料夾的 png／css／js 載得到；`../`、`%2e%2e/`、`%2f`、`%5c`、指到外面的連結、點開頭、非白名單副檔名、`file://`，以及用 meta refresh 或 iframe 拿以上任一，都拿不到。
 - C-115 主文件自己要求重新整理（`<meta http-equiv="refresh" content="0">`、延遲 2 秒的長頁、腳本呼叫 `location.reload()`）→ 照常拍完，圖與元素有頁面內容，沒有 `external_blocked`。
-- C-46 `pdftoppm`／`pdftotext`／`soffice` 指向不存在的路徑而輸入需要它 → 1、指出工具名與裝法；只開圖片不受影響。（`soffice` 的部分等支援 PPTX 時才算。）
+- C-46 `pdftoppm`／`pdftotext`／`soffice` 指向不存在的路徑而輸入需要它 → 1、指出工具名與裝法；只開圖片不受影響。
 - C-102 加密的 PDF，或工具讀不了（不符第 8 節成功條件）的 PDF → 1、指出哪個檔，不開埠、不留任何檔；訊息不含工具的輸出。
 - C-103 超過 100 頁的 PDF → 1，`pdftoppm` 沒被呼叫。
 - C-104 PDF 元素照第 8 節：id、順序、`parent`、`line` 是 null、`text` 最多 501 碼點、座標是夾進頁內的像素；沒字或兩個方向比例都差超過 1% 的頁沒有元素、該檔有一次 `no_text_layer`；旋轉頁的 XML fixture（頁 300×200、PNG 400×600、字框 y 超過 200）→ 元素座標是字框的 2 倍，不被丟掉或夾扁；近正方形旋轉頁（頁 200×201、PNG 402×400、字框靠右下）→ 座標是字框的 2 倍（±0.5 px）；字的內文 `A&amp;B &lt;x&gt;` → `text` 是 `A&B <x>`。
 - C-105 轉檔工具逾時或被中止 → 整個行程群組（含它起的子行程）收掉；工具正常結束但留下背景子行程，也收掉。轉檔中收到 SIGINT（含第二次）→ 2、不留任何檔、程序退出時工作資料夾已刪、沒有遺留的工具行程；逾時 → 1。兩個假工具各睡超過總時限的一半（用 `REDPEN_RENDER_TIMEOUT_MS` 改短）→ 1。轉檔成功後（印出網址時）工作資料夾已不存在。
-- C-106 `.pptx` 還不支援時 → 1，訊息提示先匯出 PDF。
+- C-106 撤銷（支援 PPTX 時沒有「還不支援」的提示）。
 - C-111 用假工具：任一個結束碼非 0、`bbox.html` 沒有 `<page>`、PNG 的編號和 1～N 不一致（少、多、跳號）→ 各自是 1、指出哪個檔與哪個工具，不開埠、不留任何檔。10 頁以上、編號補零時照頁號配對。
 - C-112 用假工具記下參數：輸入是子資料夾裡的 `input.pdf`、輸出也在同一個子資料夾、原檔名不在參數裡；工具讀 stdin 直接到結尾。
 - C-55 拍圖中的頁面 `isSecureContext` 為 false，沒有 `navigator.serviceWorker` 與 `WebTransport`。
-- C-56 PPTX 的 zip 重名條目、加密、超大 rels → 1；轉檔逾時 → 1、子行程收掉。
-- C-57 真的 `soffice` 帶正式參數轉通得過檢查的代表性 fixture（只有超連結；內嵌 SVG 寫外部網址等）→ 金絲雀 0 次；對照組（外部連結 fixture 不經檢查、不帶防護）>0 次。過不了或沒驗到就不收 PPTX（`.pptx` → 1、提示匯出 PDF；C-23、C-24、C-56 撤銷）。
+- C-56 撤銷（結構併入 C-131，逾時併入 C-134）。
+- C-57 真的 `soffice`，用 `convertPptx` 的正式參數與兩層防護；金絲雀聽 loopback 與非 loopback 兩個位址、數 TCP 連線。下列 fixture 稱「連結組」：連結圖片（`r:link`）、投影片背景、連結的 OLE、超連結 `Type` 被 `a:blip r:link` 引用。(a) 對照組：連結組不經檢查、不帶防護 → 每一個都 >0，0 次要紅。(b) 第二道單獨：連結組，加上 `r:embed`＋`r:link` 的圖片、連結的影片與音訊，不經檢查、帶防護 → 0 次。(c) 正式流程（先 `checkPptx`）：超連結與各種外部關聯、寫外部網址與 `file:` 路徑的 SVG、DOCTYPE 以 `SYSTEM` 指外部 DTD 的 SVG、以參數實體指外部的 SVG、自帶外部連結的內嵌物件、投影片 XML（`p:pict`）與 `vmlDrawing` 裡寫外部網址的 VML、加了假 `ppt/presentation.xml` 後改名成 `.pptx` 的 ODP → 0 次、本機圖不出現。(d) 轉得出來：(c) 的 PPTX（ODP 那份除外）都有 PDF 頁；`about:blank` 化之後的內嵌預覽圖、沒有外部參照的 SVG，各用一個專屬顏色，頁面圖上該色像素 >0。任一不過，不合併。
 - C-92 轉檔進行中收到 SIGINT → 不等轉完（遠早於 30 秒逾時）就回 2、不留任何檔、Chrome 收掉。
 - C-93 HTML、文字檔的元素 `text` 最多 501 個碼點；更長的元素，`feedback.json` 的 `element_text` 仍是 500 字＋`…`。
 - C-96 `.txt`／`.md`／`.markdown` 不是合法 UTF-8（含 UTF-16）→ 1、指出哪個檔、訊息說要 UTF-8，不開埠、不留任何檔；帶 BOM 的 UTF-8 照收，BOM 不出現在圖上與 `element_text`。
 - C-98 圖片寬或高超過 65535 px → 1、指出哪個檔與原因，不開埠、不留任何檔；剛好 65535 照收。`render` 一樣拒絕（指出第幾張）。
 - C-113 HTML、文字的逾時分段計：整檔花的時間超過單段上限、但每一段都在上限內 → 照常完成；任一段（含第二塊以後某一塊的拍圖）超過 → 拋「拍圖逾時」、關掉那個分頁。（用假的 `browser` 物件延遲指定的呼叫就能測，不靠機器快慢。）
 - C-114 跨多塊、有折行、最後一塊不滿 8000 px 的文字檔：每塊 PNG 的寬高等於該塊尺寸；最後一塊裡的行，元素框內有字的像素；沒有 `layout_moved`。
+- C-131 PPTX 結構：開頭不是 `PK\x03\x04`（含有密碼的 Office 檔）、真的用到 zip64、壓縮法不是 0 或 8、加密、超過 10000 項、壓縮項目宣告大小合計超過 1 GB、資料範圍重疊、大小或 CRC 不符、重名（含 ASCII 字母只差大小寫）、項目名含 `#` 或控制字元、非 ASCII 卻沒設 UTF-8 旗標或不是合法 UTF-8、`\`、`%20` 以外的 `%`、`..` 段或開頭 `/`、單一 rels >1 MB 或合計 >10 MB、缺 `[Content_Types].xml` 或 `ppt/presentation.xml` → 各自 1，假 `soffice` 沒被呼叫、不開埠、不留任何檔，訊息提示匯出 PDF。
+- C-132 PPTX 關係檔只收嚴格格式：DOCTYPE、註解、CDATA、帶前綴或別的元素、不認得或重複的屬性、UTF-16、`TargetMode` 是其他值；`Id`、`Type` 有字元集外的字（含 `Id` 解出 `"/>`）；`Internal` 的 `Target`（`ppaction://` 以外）的 `%XX` 不是合法 UTF-8，或解一次後有前後空白、`:`、`\`、`%`、`&`、以 `//` 開頭或跑出套件根；含非 ASCII 的 `Target` 解析後不是 zip 內的項目名（含全形 `／`、`：` 的寫法） → 各自拒（純函式就能測）。
+- C-133 `soffice` 拿到的是重打包的檔：原檔的本地檔頭名稱和中央目錄不同、有中央目錄沒列的項目、尾端有多餘資料時，假 `soffice` 收到的檔只有中央目錄列的項目、兩處名稱一致、沒有多餘資料，關係檔以外的項目解開後內容相同（第 8 節清空的項目除外）；關係檔的 `Id`、`Type`、`TargetMode` 和內部 `Target` 不變，外部 `Target` 與 `ppaction://` 是 `about:blank`。
+- C-134 用假 `soffice` 記下參數：順序固定如第 8 節；設定檔在工作資料夾裡且帶防護項；原檔名不在參數裡。結束碼非 0、結束碼 0 但沒有 `input.pdf` 或不是 PDF → 1、指出哪個檔與 `soffice`，訊息不含工具輸出；逾時 → 1、子行程收掉。
+- C-135 轉成功的 PPTX：`kind` 是 `pptx`，頁、元素、警告同 PDF（C-104），塊數算進 100 塊上限；印出網址時工作資料夾已不存在；`soffice` 轉檔中收到 SIGINT → 2、行程群組收掉、不留任何檔（C-105 同樣適用）。
+- C-139 正常檔要通過：縮排與換行的 rels、單引號屬性、成對的空 `<Relationship></Relationship>`、空的 `<Relationships/>`、指到投影片的內部超連結、沒寫 `TargetMode` 的 `ppaction://` 跳轉、`%20`、中文媒體名（UTF-8 旗標；rels 用 `%XX` 與原字兩種寫法，重打包後旗標還在）、很大的 stored 媒體、`docProps/`、`customXml/`、目錄項目、只用 `#` 與 `data:image/png` 參照的 SVG 圖示（內容不變、沒有警告）、data descriptor、zip64 extra 欄位或記錄但沒有佔位值（純函式）；真的 `soffice` 匯出的 pptx（含中文文字、插圖、超連結、表格、備忘稿）通過檢查並轉出；中文媒體名的那份真的 `soffice` 也轉得出來。
+- C-140 撤銷（VML 實測不連外、讀不到本機圖，沒有規則）。
+- C-141 SVG 清空：圖片關係指到的 SVG，含 `href="file:///…"`、`xlink:href = 'file:///…'`（`=` 兩側有空白）、外部網址、相對路徑、`url(file:…)`、外部實體（含參數實體）、`<?xml-stylesheet href=…?>`、`@import`、用字元參照寫的變體、`data:image/svg+xml`，以及帶 XML 宣告／DOCTYPE／UTF-8 或 UTF-16 的 BOM／前綴（含 `-`、`.`）／沒 BOM 的 UTF-16／檔名 `.png` 的寫法，以及用中文名、`%XX`、`%20`（含 zip 項目名字面就是 `%20`）指到的，以及 `x.svg#a`、`./` 開頭、大小寫不同的 `Target` → 假 `soffice` 收到的該項目是 0 byte、有警告 `external_blocked`。沒有上述參照的 SVG（含 `url("#a")`、`url(&quot;#a&quot;)`、`data:image/webp`、內部實體配字面命名空間、只有 `<!DOCTYPE svg PUBLIC …>` 的一般 SVG）、gzip 開頭的圖（`.emz`）、PNG（中繼資料寫著 `<svg `）、內含 SVG 字樣的投影片與 `customXml` → 內容不變、沒有警告。
 
 **服務**
 - C-29 只在 127.0.0.1 上聽。
@@ -736,7 +759,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 - `core`：純單元測試＋`vectors.json`，畫圖用記錄呼叫的假 ctx。
 - 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish|teardown` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
-- `REDPEN_RENDER_TIMEOUT_MS` 只供測試，改每一段逾時與 PDF 兩個子行程合計逾時的毫秒數；不是設定項，`--help` 與 README 不寫。
+- `REDPEN_RENDER_TIMEOUT_MS` 只供測試，改每一段逾時、PDF 兩個子行程合計逾時與 `soffice` 逾時的毫秒數；不是設定項，`--help` 與 README 不寫。
 - 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。
 - `render`：不監聽埠＝stderr 沒有 `redpen: http` 行，且用 `--import` 讓 `listen` 一呼叫就拋錯時仍回 0；不開視窗＝`CHROME` 指向「記下參數再轉給真 Chrome」的包裝，只被呼叫一次、帶 `--headless`、沒有 `http` 網址。停點靠標準輸入放行，所以停點測試的 `--marks` 用檔案。
 - skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。

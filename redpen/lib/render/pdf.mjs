@@ -9,8 +9,10 @@ export const MAX_PAGES = 100;
 const NAME_MAX = 501;              // 元素文字最多 501 碼點（同 page.mjs）
 const RATIO_TOLERANCE = 0.01;      // 圖文長寬比差超過 1% 就不信這一頁的文字框
 const TOTAL_MS = 120000;           // 每個 PDF 兩個子行程合計 120 秒（測試用 REDPEN_RENDER_TIMEOUT_MS 改短）
-const TOOL_ENV = { pdftotext: 'REDPEN_PDFTOTEXT', pdftoppm: 'REDPEN_PDFTOPPM' };
+const TOOL_ENV = { pdftotext: 'REDPEN_PDFTOTEXT', pdftoppm: 'REDPEN_PDFTOPPM', soffice: 'REDPEN_SOFFICE' };
 const INSTALL = 'PDF 需要 poppler（pdftotext、pdftoppm）：macOS 用 brew install poppler；Linux 用套件管理員裝 poppler-utils；也可以用 REDPEN_PDFTOTEXT、REDPEN_PDFTOPPM 指定路徑';
+const SOFFICE_INSTALL = 'PPTX 需要 LibreOffice（soffice）：macOS 用 brew install --cask libreoffice；Linux 用套件管理員裝 libreoffice-impress；也可以用 REDPEN_SOFFICE 指定路徑';
+const HELP = { pdftotext: INSTALL, pdftoppm: INSTALL, soffice: SOFFICE_INSTALL };
 
 // 一次解碼，不二次解：&amp;lt; 解成 &lt;，不解成 <（C-104）。
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -93,18 +95,15 @@ export function pngNames(names, n) {
 }
 
 const toolBin = name => process.env[TOOL_ENV[name]] || name;
-// 工具失敗的訊息不含工具的輸出；指出工具名。
-async function tool(name, args, { timeoutMs, signal, totalMs }) {
-  let outcome;
-  try { outcome = await runTool(toolBin(name), args, { timeoutMs, signal }); }
+// 起工具，回傳結束碼（null 表示被訊號結束）。失敗的訊息不含工具的輸出；指出工具名與怎麼裝。結束碼由呼叫端判斷。
+export async function tool(name, args, { timeoutMs, signal, totalMs }) {
+  try { return (await runTool(toolBin(name), args, { timeoutMs, signal })).code; }
   catch (error) {
     if (error.code === 'TOOL_ABORTED') throw error;
     if (error.code === 'TOOL_TIMEOUT') throw new Error(`轉檔逾時（超過 ${Math.round(totalMs / 1000)} 秒）`);
-    if (error.code === 'ENOENT' || error.code === 'EACCES') throw new Error(`找不到 ${name}（${INSTALL}）`);
+    if (error.code === 'ENOENT' || error.code === 'EACCES') throw new Error(`找不到 ${name}（${HELP[name]}）`);
     throw new Error(`無法執行 ${name}`);
   }
-  if (outcome.code === null) throw new Error(`${name} 被中途結束`);
-  if (outcome.code !== 0) throw new Error(`${name} 讀不了這個 PDF（結束碼 ${outcome.code}）（可能有密碼或檔案損壞）`);
 }
 
 // 轉一個 PDF 檔。workDir 必給（redpen 建、轉完就收）；轉換器不自己建。
@@ -119,7 +118,11 @@ export async function renderPdf(snap, { workDir, signal } = {}) {
   writeFileSync(input, snap.data, { flag: 'wx', mode: 0o600 });
   const bbox = path.join(dir, 'bbox.html');
   const prefix = path.join(dir, 'page');
-  const run = (name, args) => tool(name, args, { timeoutMs: deadline - Date.now(), signal, totalMs });
+  const run = async (name, args) => {
+    const code = await tool(name, args, { timeoutMs: deadline - Date.now(), signal, totalMs });
+    if (code === null) throw new Error(`${name} 被中途結束`);
+    if (code !== 0) throw new Error(`${name} 讀不了這個 PDF（結束碼 ${code}）（可能有密碼或檔案損壞）`);
+  };
   await run('pdftotext', ['-bbox-layout', '-cropbox', '-l', String(MAX_PAGES + 1), input, bbox]);
   let pages;
   try { pages = parseBbox(readFileSync(bbox, 'utf8')); }

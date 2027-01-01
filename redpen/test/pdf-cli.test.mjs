@@ -1,4 +1,4 @@
-// #87 命令列（C-46、C-105、C-106）：用假 Chrome（test/fake-chrome.mjs）與假工具，不拿瀏覽器鎖。
+// #87 命令列（C-46、C-105；C-106 已撤銷）：用假 Chrome（test/fake-chrome.mjs）與假工具，不拿瀏覽器鎖。
 // 每個測試都把 TMPDIR 指到自己的資料夾，工作資料夾是否刪掉看得到。只收自己記下的 pid。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,18 +58,6 @@ function alive(pid) {
   try { return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
 }
 const leftoverWork = tmp => readdirSync(tmp).filter(name => name.startsWith('redpen-work-'));
-
-test('C-106 .pptx 還不支援 → 1，訊息提示先匯出 PDF；不開 Chrome、不建輸出資料夾', () => {
-  const box = sandbox();
-  try {
-    writeFileSync(path.join(box.dir, 'deck.pptx'), 'not really');
-    const result = spawnSync(process.execPath, [redpen, '--out', box.out, path.join(box.dir, 'deck.pptx')], { env: box.env, encoding: 'utf8' });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /還不支援 \.pptx/);
-    assert.match(result.stderr, /匯出成 PDF/);
-    assert.equal(existsSync(box.out), false);
-  } finally { rmSync(box.dir, { recursive: true, force: true }); }
-});
 
 test('C-46 PDF 缺 poppler（REDPEN_PDFTOTEXT 指向不存在的路徑）→ 1，指出工具名與裝法；輸出資料夾與工作資料夾都清掉', async () => {
   const box = sandbox();
@@ -168,7 +156,7 @@ test('C-105 轉檔成功、印出網址時工作資料夾已不存在（全部�
   } finally { rmSync(box.dir, { recursive: true, force: true }); }
 });
 
-test('C-106 render 子指令收 .pptx 時照原本的「目前只支援…圖片」，不提匯出 PDF（render 不收 PDF）', () => {
+test('render 子指令不收 .pptx：照原本的「目前只支援…圖片」', () => {
   const box = sandbox();
   try {
     writeFileSync(path.join(box.dir, 'deck.pptx'), 'not really');
