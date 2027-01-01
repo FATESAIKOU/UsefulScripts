@@ -78,8 +78,8 @@ test('C-153 data-slide 跳號（1、3）→ 1，讀不懂', async () => {
   await expectFailure({ mode: 'raw', html }, /讀不懂/);
 });
 
-test('C-153 輸出超過 200 MiB → 1，「輸出太大」（先看大小、不讀進記憶體）', async () => {
-  await expectFailure({ mode: 'sparse', bytes: 200 * 1024 * 1024 + 1 }, /officecli 的輸出太大（超過 200 MiB）/);
+test('C-153 輸出超過 70 MiB → 1，「太大、請匯出成 PDF」（先看大小、不讀進記憶體）', async () => {
+  await expectFailure({ mode: 'sparse', bytes: 71 * 1024 * 1024 }, /這份簡報太大（轉成網頁超過 70 MiB），請匯出成 PDF 再開/);
 });
 
 test('C-154 101 張 → 1，一張都沒拍（在開分頁之前就擋）', async () => {
@@ -145,6 +145,44 @@ test('C-155 officecli 執行中收 SIGINT → 2；不留檔（工作資料夾與
     assert.equal(alive(grandchild), false, '孫行程已收掉');
     assert.equal(existsSync(box.out), false, '輸出資料夾已清');
     assert.deepEqual(leftovers(box), [], '工作資料夾已刪');
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+test('C-46 REDPEN_OFFICECLI 是含路徑分隔的相對路徑 → 照執行指令的資料夾解析（起得來，不是「找不到」）；單純的名字照舊走 PATH', async () => {
+  const box = sandbox();
+  try {
+    writeFileSync(box.pptx, 'fake pptx bytes');
+    // 假 officecli 的包裝就叫 officecli、放在 box.dir；redpen 在 box.dir 裡以 ./officecli 起它。silent → 有跑到、沒有輸出 → 讀不懂。
+    const relative = await runRedpen(['--no-open', '--out', box.out, box.pptx], env(box, { mode: 'silent' }, { REDPEN_OFFICECLI: './officecli' }), { cwd: box.dir });
+    assert.equal(relative.code, 1, relative.stderr);
+    assert.match(relative.stderr, /officecli 的輸出讀不懂/);
+    assert.doesNotMatch(relative.stderr, /找不到 officecli/);
+    // 單純的名字：靠 PATH 找到 box.dir 裡的 officecli。
+    rmSync(box.out, { recursive: true, force: true });
+    const bare = await runRedpen(['--no-open', '--out', box.out, box.pptx], env(box, { mode: 'silent' }, { REDPEN_OFFICECLI: 'officecli', PATH: `${box.dir}:${process.env.PATH}` })); 
+    assert.equal(bare.code, 1, bare.stderr);
+    assert.match(bare.stderr, /officecli 的輸出讀不懂/);
+  } finally { rmSync(box.dir, { recursive: true, force: true }); }
+});
+
+// 1×1 的 PNG（和 pdf-cli 測試同一張）：只開圖片時要用。
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=', 'base64');
+test('C-46 officecli 不存在時只開圖片不受影響：照常開埠（印出網址）；收到 SIGINT → 2', async () => {
+  const box = sandbox();
+  const image = path.join(box.dir, 'a.png');
+  writeFileSync(image, PNG);
+  const child = spawn(process.execPath, [REDPEN, '--no-open', '--out', box.out, image], { env: env(box, { mode: 'ok', slides: [] }, { REDPEN_OFFICECLI: '/nonexistent/officecli' }), stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  try {
+    assert.ok(await until(() => /redpen: http/.test(stderr)), `沒有開埠：${stderr}`);
+    assert.doesNotMatch(stderr, /找不到 officecli/);
+    const exit = new Promise(resolve => child.once('exit', code => resolve(code)));
+    child.kill('SIGINT');
+    assert.equal(await exit, 2, stderr);
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
     rmSync(box.dir, { recursive: true, force: true });

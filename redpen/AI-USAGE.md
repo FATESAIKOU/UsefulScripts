@@ -23,7 +23,7 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、PPTX、網頁（H
 - 很長的圖與網頁、純文字按寬度縮，上下捲動看（畫面上不會整張縮到看不清）。
 - 網頁旁邊的素材（css、js、圖片、字型）只從同一個資料夾（含子資料夾）讀，它們的內容可能出現在截圖裡；不要把成果和私人照片放在同一個資料夾。網頁不能連外：外面的資源會被擋下，畫面可能缺東西（見下面的警告）。
 - PDF（`.pdf`）每頁拍成一張圖，不用瀏覽器。需要 poppler（`pdftotext`、`pdftoppm`）：macOS 用 `brew install poppler`，Linux 用套件管理員裝 `poppler-utils`；沒裝就結束碼 1 並說明怎麼裝。最多 100 頁，超過就結束碼 1。PDF 裡有文字的頁，可以點到字（元素是區塊與行）；沒有文字層的頁（掃描檔、純圖）只能圈框，沒有元素，畫面的警告行與結果的 `warnings` 會標出來。加密或壞掉的檔結束碼 1。
-- PPTX（`.pptx`）每張投影片拍成一張圖，需要 officecli（`brew install officecli` 或 `npm install -g @officecli/officecli`；沒裝就結束碼 1 並說明怎麼裝）。最多 100 張，超過就結束碼 1。版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開。在 officecli 1.0.169 測過；其他版本的輸出結構不同時會結束碼 1。
+- PPTX（`.pptx`）每張投影片拍成一張圖，需要 officecli（`brew install officecli` 或 `npm install -g @officecli/officecli`；沒裝就結束碼 1 並說明怎麼裝）。最多 100 張，超過就結束碼 1。轉成網頁超過 70 MiB 也結束碼 1（圖很多的簡報可能這樣，匯出成 PDF 再開）。版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開。在 officecli 1.0.169 測過；其他版本的輸出結構不同時會結束碼 1。
 - 純文字與 Markdown（`.txt`、`.md`、`.markdown`）只收 UTF-8（不是就結束碼 1，請先另存成 UTF-8），不排版，逐行拍成圖。
 - 多張圖照頁序給，檔名補零（`slide-01.png`），順序同樣影響結果。
 - stderr 第一行是 `redpen: dir <資料夾>`，記下來。這個資料夾就是這次的結果放的地方；不要重用上一次的資料夾。

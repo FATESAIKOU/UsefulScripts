@@ -12,7 +12,7 @@ export const EXTENSIONS = new Map([
   ['.pdf', 'pdf'], ['.pptx', 'pptx'],
 ]);
 
-// options：{workDir, signal}，只有 PDF 用（工作資料夾與中止）；其他檔型不看。
+// options：{workDir, signal}，只有 PDF、PPTX 用（工作資料夾與中止）；其他檔型不看。
 export async function render(browser, snap, extension, options = {}) {
   const ext = extension.toLowerCase();
   const kind = EXTENSIONS.get(ext);
@@ -21,7 +21,7 @@ export async function render(browser, snap, extension, options = {}) {
   if (kind === 'image') return renderImage(browser, snap.data, ext);
   if (kind === 'pdf') return renderPdf(snap, options);
   if (kind === 'pptx') return renderPptx(browser, snap, options);
-  throw new Error('目前只支援 PNG、JPEG、WebP、GIF、HTML、純文字與 PDF');
+  throw new Error('目前只支援 PNG、JPEG、WebP、GIF、HTML、純文字、PDF 與 PPTX');
 }
 
 // 不開 Chrome 的預檢（DESIGN 第 8 節）：文字檔要是 UTF-8，不是就拋錯。redpen 只走這裡。

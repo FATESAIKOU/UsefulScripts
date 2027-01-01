@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
+import { randomFillSync } from 'node:crypto';
+import { crc32, deflateSync } from 'node:zlib';
 import path from 'node:path';
 import { launch } from '../lib/chrome.mjs';
 import { renderPptx } from '../lib/render/pptx.mjs';
@@ -209,4 +211,95 @@ test('C-152（假）officecli 的 HTML 含指向金絲雀的圖、樣式、背�
       rmSync(box.dir, { recursive: true, force: true });
     }
   } finally { await watch.close(); }
+});
+
+// H1：整份 HTML 用 base64 放進一則 CDP 訊息，單則上限約 75 MiB（實測 74 可、76 不行）。這個測試用真的 Chrome 開一份 69 MiB 的真內容 HTML。
+// 內容是真的：一張投影片、中央是隨機像素的 PNG（非壓縮，能解碼），大小撐到目標值。
+const MiB = 1024 * 1024;
+function noisePng(w, h) {
+  const row = 1 + w * 3;
+  const raw = Buffer.alloc(row * h);
+  randomFillSync(raw);
+  for (let y = 0; y < h; y++) raw[y * row] = 0;   // 每行的濾波方式：none
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 'latin1');
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, 'latin1'), data])), 0);
+    return Buffer.concat([head, data, tail]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 0 })), chunk('IEND', Buffer.alloc(0))]);
+}
+// 撐到目標位元組數的 HTML（一張投影片，中央是 base64 的 PNG）。
+function bigDeck(target) {
+  const head = '<!doctype html><html><head><meta charset="utf-8"></head><body><div class="main"><div class="slide-container" data-slide="1"><div class="slide-wrapper"><div class="slide" style="width:1280px;height:720px;background:#1d4ed8"><img alt="" style="position:absolute;left:0;top:0;width:1280px;height:720px" src="data:image/png;base64,';
+  const tail = '"></div></div></div></div></body></html>';
+  const budget = target - Buffer.byteLength(head) - Buffer.byteLength(tail);
+  const bytes = Math.floor(budget * 3 / 4);
+  const w = 2048, rowBytes = 1 + w * 3;
+  const h = Math.floor((bytes - 8 * Math.ceil(bytes / 16384) - 512) / rowBytes);
+  return head + noisePng(w, h).toString('base64') + tail;
+}
+
+test('C-153 69 MiB 的真內容 HTML（一張投影片、真的圖）→ 真的 Chrome 開得了，拍得出一頁', async t => {
+  const html = bigDeck(69 * MiB);
+  const size = Buffer.byteLength(html);
+  assert.ok(size >= 68.5 * MiB && size <= 69 * MiB, `HTML 大小 ${size} 位元組`);
+  const box = sandbox();
+  const work = mkdtempSync(path.join(tmpdir(), 'redpen-pptx-big-'));
+  Object.assign(process.env, officecliEnv(box, { mode: 'raw', html }));
+  const browser = await launch([], {});
+  const started = Date.now();
+  try {
+    const result = await renderPptx(browser, snap, { workDir: work });
+    const elapsed = Date.now() - started;
+    t.diagnostic(`69 MiB HTML 轉完拍完：${elapsed} ms`);
+    assert.equal(result.pages.length, 1);
+    assert.deepEqual([result.pages[0].width, result.pages[0].height], [2560, 1440]);
+    assert.ok(elapsed < 20000, `拍一頁花了 ${elapsed} ms（超過 20 秒就要回報）`);
+  } finally {
+    await browser.close();
+    for (const key of ENV_KEYS) delete process.env[key];
+    rmSync(work, { recursive: true, force: true });
+    rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+// M1：字型別名真的注入頁面。在真的 Chrome 裡，注入後 document.fonts 要有別名表的 family（抽樣：游明朝、Yu Gothic，400 與 700）。
+// 不為了測試在產品加出口：用包一層 browser.send 偷看 INJECT 之後的頁面。
+test('C-157 字型別名真的注入頁面：注入後 document.fonts 有游明朝、Yu Gothic 的 400 與 700', async () => {
+  const box = sandbox();
+  const work = mkdtempSync(path.join(tmpdir(), 'redpen-pptx-font-'));
+  Object.assign(process.env, officecliEnv(box, { mode: 'ok', slides: solidSlides(['#123456']) }));
+  const real = await launch([], {});
+  let probe;
+  const watched = {
+    send: async (method, params, sessionId) => {
+      const result = await real.send(method, params, sessionId);
+      if (method === 'Runtime.evaluate' && String(params.expression).includes('document.head.appendChild(style)') && probe === undefined) {
+        probe = await real.send('Runtime.evaluate', { expression: 'JSON.stringify([...document.fonts].map(f => [f.family.replace(/"/g, \'\'), String(f.weight)]))', returnByValue: true }, sessionId);
+      }
+      return result;
+    },
+    on: real.on,
+    close: real.close,
+  };
+  try {
+    await renderPptx(watched, snap, { workDir: work });
+    assert.ok(probe, '注入之後沒有探到頁面');
+    const faces = JSON.parse(probe.result.value);
+    for (const family of ['游明朝', 'Yu Gothic']) {
+      for (const weight of ['400', '700']) {
+        assert.ok(faces.some(([f, w]) => f === family && w === weight), `缺 ${family} ${weight}：注入的別名沒有進頁面`);
+      }
+    }
+  } finally {
+    await real.close();
+    for (const key of ENV_KEYS) delete process.env[key];
+    rmSync(work, { recursive: true, force: true });
+    rmSync(box.dir, { recursive: true, force: true });
+  }
 });

@@ -353,7 +353,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 文字、Markdown | 只收 UTF-8（開頭 BOM 去掉，不是就結束碼 1）；原文逐行跳脫後套固定版型，走 HTML 同一條；Markdown 不排版 | 每行一個，帶行號 |
 | 圖片 | 原檔一塊；大小用 Chrome 解碼取得（含 EXIF 轉向） | 無 |
 | PDF | `pdftoppm -png -scale-to 2000 -cropbox`＋`pdftotext -bbox-layout -cropbox` | 文字區塊與行；沒字或圖文長寬比對不上 → 無元素，警告 `no_text_layer` |
-| PPTX | officecli 轉成一份 HTML（全部投影片，200 MiB 上限；120 秒逾時）→ 隔離分頁裡一張投影片拍一頁（最多 100 張）。見第 8 節「PPTX」 | 同 HTML，每張投影片的元素 |
+| PPTX | officecli 轉成一份 HTML（全部投影片，70 MiB 上限；120 秒逾時）→ 隔離分頁裡一張投影片拍一頁（最多 100 張）。見第 8 節「PPTX」 | 同 HTML，每張投影片的元素 |
 
 **轉換器入口**：`lib/render/index.mjs` 出 `EXTENSIONS`（支援的副檔名）、`check(snap, ext)`（不開 Chrome 的預檢：文字檔要是 UTF-8，不是就拋錯；`redpen` 只走這裡，不碰轉換器內部）與 `render(browser, snap, ext, {workDir, signal}?) → {kind, type, warnings, pages}`。`snap` 是 `store.snapshot` 的結果；`type` 是分塊位元組的 MIME（圖片是原檔的，HTML、文字是 `image/png`），`server` 用它回 `/api/page`。`redpen` 不再自己留副檔名對 MIME 的表。
 
@@ -416,10 +416,10 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 **PPTX**（`render/pptx.mjs`；不解析 zip、不用 LibreOffice）。整份檔交給 officecli 轉成一份 HTML，隔離分頁裡一張投影片拍一頁，頁碼＝投影片序號。
 
 - **工具**：執行檔是 `REDPEN_OFFICECLI`，沒設就找 `officecli`；在 officecli 1.0.169 測過，其他版本的結構不同時由下面的結構檢查擋下。參數固定 `view <dir>/input.pptx html -o <dir>/out.html`，原檔名不進指令列。環境併入 `OFFICECLI_SKIP_UPDATE=1`、`OFFICECLI_NO_AUTO_RESIDENT=1`（`PATH`、`HOME` 保留）；`cwd` 是該資料夾。資料夾 0700、輸入檔 0600（`wx`），轉完由 `redpen` 刪整個工作資料夾。逾時 120 秒（`REDPEN_RENDER_TIMEOUT_MS` 可改短）；行程群組的收法同 PDF 的 `runTool`。
-- **輸出的檢查**（不成立就讀不懂，結束碼 1）：out.html 要在，而且不超過 200 MiB（先看大小才讀）；投影片容器 `<div class="slide-container" data-slide="N">` 的序號必須是 1～N 依序；超過 100 張在開分頁之前就擋；每張要有 `.slide`，它的量得的邊長是整數 1～5400 CSS px。
+- **輸出的檢查**（不成立就讀不懂，結束碼 1）：out.html 要在，而且不超過 70 MiB（先看大小才讀；整份 HTML 以 base64 放進一則 CDP 訊息，單則約 75 MiB 以上會斷線，實測 74 可、76 不行）；投影片容器 `<div class="slide-container" data-slide="N">` 的序號必須是 1～N 依序；超過 100 張在開分頁之前就擋；每張要有 `.slide`，它的量得的邊長是整數 1～5400 CSS px。
 - **拍圖**：用 `openPage`（和網頁同一套隔離：旗標、請求攔截、對話框與彈窗一律拒；主文件名 `deck.html`，沒有素材資料夾）。第一段（載入、注入樣式、檢查結構）30 秒；每張各 30 秒。每張依序：(1) `scrollTo(0,0)`，只在該容器設 `data-redpen`；(2) 讀 `.slide` 的 `offsetWidth`、`offsetHeight`，視窗設成它、`deviceScaleFactor: 2`；(3) 圖改成 `loading="eager"` 並等 `decode()`，空的 `.katex-formula` 填入原始碼（officecli 自己的後備），等字型與兩個畫格；(4) 原點是 `.slide` 的框，換算同元素（×2、取 floor），元素只收 `.slide` 的後代；(5) `captureScreenshot`，`captureBeyondViewport`，clip 從原點÷2 起、寬高是設計尺寸；(6) 元素框減原點後夾進 `W×2`、`H×2`，寬或高 <1 的丟掉；(7) 拿掉 `data-redpen`。
 - **樣式**：注入一個 `<style>`：隱藏側欄、頁碼、標籤、備忘稿、檔名標題；`.main`、`.slide-container`、`.slide-wrapper` 改成區塊；`.slide` 的 `transform:none` 用 `!important` 蓋過 officecli 寫的縮放（inline transform 與 wrapper 寬高）。隱藏的投影片照拍，頁碼才等於序號。版面固定，不做 `layout_moved`、`clipped_width`。
-- **字型別名**（`fontAliasCss()`，`@font-face` 加 `local()`，不改 officecli 的 HTML）。Mac 的 Chrome 載不到 `Yu Gothic`、`Yu Mincho`（內文指定最多的兩個），日文會落到中文字形，所以用別名。每個名字各一組 400、700；**自己的名字放第一個**，機器上真的有就不被蓋掉。
+- **字型別名**（`fontAliasCss()`，`@font-face` 加 `local()`，不改 officecli 的 HTML）。Mac 的 Chrome 載不到 `Yu Gothic`、`Yu Mincho`，日文會落到中文字形，所以用別名。每個名字各一組 400、700；**自己的名字放第一個**，機器上真的有就不被蓋掉。
 
 | 別名（family） | 400 的來源（依序） | 700 的來源（依序） |
 |---|---|---|
@@ -427,7 +427,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 游ゴシック、游ゴシック Light、游ゴシック Medium、Yu Gothic、Yu Gothic Light、Yu Gothic Medium、Yu Gothic UI、ＭＳ ゴシック、ＭＳ Ｐゴシック、MS Gothic、MS PGothic、メイリオ、Meiryo | 自己的名字、`YuGo-Medium`、`HiraKakuProN-W3` | 自己的名字加 ` Bold`、`YuGo-Bold`、`HiraKakuProN-W6` |
 
 - **外部資源與特殊內容**：連結圖片是灰色佔位框（officecli 不抓）；公式向外抓 KaTeX 被攔截，圖上是 LaTeX 原始碼，並記 `external_blocked`；3D 模型不保證；沒有公式與 3D 的簡報不送外部請求。連結的背景與填色會缺，只列為已知限制。不清洗 zip、rels、SVG：officecli 輸出 HTML 時不抓網路、不讀外部本機檔（契約 C-152 用金絲雀驗；只代表測過的種類，紅就不收 PPTX）。
-- **上限**：100 張、轉檔 120 秒、拍每張 30 秒、HTML 200 MiB；每張一塊，全部檔合計的 100 塊照 `redpen` 既有的規則。
+- **上限**：100 張、轉檔 120 秒、拍每張 30 秒、HTML 70 MiB；每張一塊，全部檔合計的 100 塊照 `redpen` 既有的規則。
 - **錯誤**（全部結束碼 1；訊息不含工具的輸出與檔案內容；不開埠、不留檔）：
 
 | 情況 | 訊息 |
@@ -438,7 +438,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 結束碼非 0 | officecli 讀不了這個 PPTX（結束碼 N）（可能有密碼或檔案損壞；也可以匯出成 PDF 再開） |
 | 被訊號結束 | officecli 被中途結束 |
 | 輸出不合上面的檢查 | officecli 的輸出讀不懂（在 officecli 1.0.169 測過） |
-| 輸出超過 200 MiB | officecli 的輸出太大（超過 200 MiB） |
+| 超過 70 MiB | 這份簡報太大（轉成網頁超過 70 MiB），請匯出成 PDF 再開 |
 | 超過 100 張 | 投影片最多 100 張 |
 
 - **使用者看得到的說明**：`--help`、README、AI-USAGE 寫明 PPTX 需要 officecli（裝法同上，在 1.0.169 測過）、最多 100 張，以及「版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開」。不自動判斷版面對不對。
@@ -613,7 +613,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - 尚未驗證：macOS 上長頁拖框的順暢度與記憶體、PPTX 轉檔、各 AI 工具實際執行與它們的指令沙箱能否開埠與啟動 Chrome。
 - 背景指令結束時，有些 AI 工具不會自動通知；送出後要跟它說一聲。
 
-- PPTX：版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開；不自動判斷版面對不對。連結圖片是灰色佔位框、連結的背景與填色會缺；公式顯示 LaTeX 原始碼、3D 模型不保證；動畫與轉場只拍靜態；沒指定字型的日文可能是中文字形；`游ゴシック Light` 會用 Medium；officecli 換版後舊草稿的元素可能對不上；其他版本的 officecli 沒試過（結構對不上就讀不懂）；Mac 上字型別名（C-157 只驗表的內容，效果要人工看）與沙箱開著的 Chrome 沒驗；HTML 與記憶體（Node 峰值約為 HTML 大小的數倍）未量；officecli、Chrome 的記憶體不設限。
+- PPTX：轉成網頁超過 70 MiB 不收（整份 HTML 以 base64 放進一則 CDP 訊息）；圖很多的簡報可能開不了，匯出成 PDF 再開。版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開；不自動判斷版面對不對。連結圖片是灰色佔位框、連結的背景與填色會缺；公式顯示 LaTeX 原始碼、3D 模型不保證；動畫與轉場只拍靜態；沒指定字型的日文可能是中文字形；`游ゴシック Light` 會用 Medium；officecli 換版後舊草稿的元素可能對不上；其他版本的 officecli 沒試過（結構對不上就讀不懂）；Mac 上字型別名（C-157 只驗表的內容，效果要人工看）與沙箱開著的 Chrome 沒驗；HTML 與記憶體（Node 峰值約為 HTML 大小的數倍）未量；officecli、Chrome 的記憶體不設限。
 
 **捨棄的方案**：活網頁圈選；單一 HTML 檔下載 JSON（指令拿不到）；`file://` 拍圖（能讀本機檔）；開 CDP 偵錯埠（任何本機程式可接管）；固定埠；pid 鎖檔（pid 重用會鎖住）；結果與草稿放同一處（`/tmp` 會清、家目錄會越積越多）；要求 `redpen` 在 PATH（AI 工具的 shell 環境不一定一樣）；用連結把 skill 指回 repo（帶不了指令路徑、分不出有沒有被改過，且不是每個工具都寫明支援）。
 
@@ -781,7 +781,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - **C-150**（真）字有畫出來：英文與日文文字框裡有非底色像素；兩張同位置、同字數、不同日文字的框，像素不同（擋豆腐框）。
 - **C-151**（真）第 2 張的內嵌圖片與一張背景圖片都畫在對應頁上。
 - **C-152**（真）含連結圖片、連結背景、連結媒體、OLE 連結、超連結（指向只聽本機的金絲雀）、指向本機檔的連結圖片，以及內嵌 SVG（內含指向金絲雀的 `http:` 與指向本機圖檔的 `file:` 參照；一張當圖片、一張當背景填色，照 PowerPoint 的結構用 `asvg:svgBlip` 引用、`r:embed` 是點陣後備圖；SVG 裡另畫一個色塊）→ 金絲雀 0 次、本機檔的圖沒有出現在任何一頁、SVG 的色塊有畫出來（證明 SVG 真的被載入）；**本條紅就不收 PPTX**。對照：同一金絲雀由測試程式連得到。officecli 拒收某一種時，該種分開一個檔、斷言結束碼 1 且 0 次。
-- **C-153**（假）失敗各一：起不來、結束碼非 0、被訊號結束、結束碼 0 但沒輸出、沒有投影片、`data-slide` 跳號、缺 `.slide`、邊長 0 與超過 5400、輸出超過上限 → 1、指出哪個檔與原因，訊息不含假工具印的字與檔案內容，不開埠、不留檔、workDir 已刪。
+- **C-153**（假）失敗各一：起不來、結束碼非 0、被訊號結束、結束碼 0 但沒輸出、沒有投影片、`data-slide` 跳號、缺 `.slide`、邊長 0 與超過 5400、輸出超過 70 MiB → 1（訊息：這份簡報太大，請匯出成 PDF 再開）、指出哪個檔與原因，訊息不含假工具印的字與檔案內容，不開埠、不留檔、workDir 已刪。
 - **C-154**（假）100 張可開；101 張 → 1，一張都沒拍。
 - **C-155**（假）officecli 逾時 → 1、整個行程群組收掉；執行中收 SIGINT → 2、不留檔、workDir 已刪、沒有遺留行程。
 - **C-156**（假）有空的 `.katex-formula` 且頁面向外抓資源 → 元素文字含公式原始碼，`warnings` 含 `external_blocked`。

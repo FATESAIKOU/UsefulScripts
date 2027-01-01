@@ -8,7 +8,8 @@ import { COLLECT, SCALE, checkItems, openPage, segmentMs, withTimeout } from './
 // 不解析 zip、不用 LibreOffice；版面是 officecli 排的。
 export const MAX_SLIDES = 100;
 const TOOL_MS = 120000;                  // officecli 轉檔 120 秒（測試用 REDPEN_RENDER_TIMEOUT_MS 改短，同 PDF）
-const MAX_HTML = 200 * 1024 * 1024;      // officecli 輸出的 HTML 上限
+// 整份 HTML 以 base64 放進一則 CDP 訊息，超過約 75 MiB 會斷線（實測 74 可、76 不行），所以上限是 70 MiB。
+const MAX_HTML = 70 * 1024 * 1024;
 const MAX_SIDE = 5400;                   // 投影片邊長（CSS px）在 1～5400 之間
 const INSTALL = 'PPTX 需要它：brew install officecli 或 npm install -g @officecli/officecli；也可以用 REDPEN_OFFICECLI 指定路徑';
 const UNREADABLE = 'officecli 的輸出讀不懂（在 officecli 1.0.169 測過）';
@@ -60,7 +61,9 @@ export function slideCount(html) {
 async function convert(input, out, dir, { timeoutMs, signal, totalMs }) {
   let outcome;
   try {
-    outcome = await runTool(process.env.REDPEN_OFFICECLI || 'officecli', ['view', input, 'html', '-o', out], {
+    // 含路徑分隔的相對路徑照執行指令時的資料夾解析（起行程時 cwd 已是工作資料夾）；單純的名字照舊走 PATH。
+    const bin = process.env.REDPEN_OFFICECLI || 'officecli';
+    outcome = await runTool(bin.includes(path.sep) ? path.resolve(bin) : bin, ['view', input, 'html', '-o', out], {
       timeoutMs, signal, cwd: dir, env: { OFFICECLI_SKIP_UPDATE: '1', OFFICECLI_NO_AUTO_RESIDENT: '1' },
     });
   } catch (error) {
@@ -73,11 +76,11 @@ async function convert(input, out, dir, { timeoutMs, signal, totalMs }) {
   if (outcome.code !== 0) throw new Error(`officecli 讀不了這個 PPTX（結束碼 ${outcome.code}）（可能有密碼或檔案損壞；也可以匯出成 PDF 再開）`);
 }
 
-// 輸出的 HTML：要在，而且先看大小再讀（超過 200 MiB 不進記憶體）。
+// 輸出的 HTML：要在，而且先看大小再讀（超過上限不進記憶體）。
 function readOutput(out) {
   let size;
   try { size = statSync(out).size; } catch { throw new Error(UNREADABLE); }
-  if (size > MAX_HTML) throw new Error('officecli 的輸出太大（超過 200 MiB）');
+  if (size > MAX_HTML) throw new Error('這份簡報太大（轉成網頁超過 70 MiB），請匯出成 PDF 再開');
   return readFileSync(out);
 }
 

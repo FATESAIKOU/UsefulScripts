@@ -93,9 +93,9 @@ export const near = (target, tol = 12) => ([r, g, b]) => Math.abs(r - target[0])
 export const hex = value => [parseInt(value.slice(1, 3), 16), parseInt(value.slice(3, 5), 16), parseInt(value.slice(5, 7), 16)];
 
 // 跑 redpen 到結束（或逾時強殺）；回傳結束碼與兩個串流。
-export function runRedpen(args, env, { input, timeoutMs = 60000 } = {}) {
+export function runRedpen(args, env, { input, timeoutMs = 60000, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [REDPEN, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [REDPEN, ...args], { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
