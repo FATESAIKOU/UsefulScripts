@@ -73,7 +73,7 @@ test('C-39 巨框、排序及異常值仍結束', () => {
   const m = c.numberMarks([mark([1,2,3,4]),mark([2,20,3,4]),mark([0,9000,5,5]),mark(null)]);
   const s = c.planShots(p,m);
   assert.deepEqual(s.map(x=>x.ns),[[1,2],[3],[4]]);
-  assert.equal(s[2].h,10000);
+  assert.equal(s[2].h,1600);   // 整頁意見的頁高 10000 > 2·hmax：只附最上面一段（C-126）
   const giant = c.planShots(p,c.numberMarks([mark([0,500,10,8000])]));
   assert.ok(giant[0].height<=1600 && giant[0].y0<=500 && giant[0].y0+giant[0].h>=8500);
   const bad = c.planShots(p,c.numberMarks([mark([0,NaN,1,1])]));
@@ -82,9 +82,28 @@ test('C-39 巨框、排序及異常值仍結束', () => {
   assert.deepEqual([fractional[0].y0,fractional[0].h],[2100,1801]);
   const wide = c.planShots(page(3000,10000),c.numberMarks([mark([0,2500,1,1]),mark(null)]));
   assert.equal(wide[0].h,3000);
-  assert.equal(wide[1].scale,.16);
+  assert.equal(wide[1].scale,1600/3000);
   const unordered = c.numberMarks([mark([0,500,1,1]),mark([0,400,1,1])]);
   assert.deepEqual(c.planShots(page(100,5000),unordered)[0].ns,[1,2]);
+});
+
+test('C-126 H > hmax 的頁有整頁意見：H ≤ 2·hmax 整頁縮圖（scale 1600/H）；更長只附最上面一段（h=hmax、scale=s）', () => {
+  const cases = [[500,3200,3200,1600/3200],[500,3201,1600,1],[2560,5120,5120,1600/5120],[2560,5121,2560,1600/2560],[3000,6000,6000,1600/6000],[3000,6001,3000,1600/3000]];
+  for (const [W,H,h,scale] of cases) {
+    const shots = c.planShots(page(W,H), c.numberMarks([mark(null)]));
+    assert.equal(shots.length, 1, `${W}×${H} 只有一張`);
+    assert.equal(shots[0].y0, 0, `${W}×${H} 從頂端`);
+    assert.equal(shots[0].h, h, `${W}×${H} 的 h`);
+    assert.ok(Math.abs(shots[0].scale - scale) < 1e-9, `${W}×${H} 的 scale 是 ${shots[0].scale}`);
+    assert.deepEqual(shots[0].ns, [1]);
+  }
+});
+
+test('C-126 長頁的整頁意見排在最後，框的截圖在前', () => {
+  const shots = c.planShots(page(500,4000), c.numberMarks([mark(null), mark([0,100,10,10])]));
+  assert.deepEqual(shots.at(-1).ns, [1]);
+  assert.equal(shots.at(-1).h, 1600);
+  assert.deepEqual(shots[0].ns, [2]);
 });
 
 test('C-41 模組純度、短語及固定向量', () => {

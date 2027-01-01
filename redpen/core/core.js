@@ -94,7 +94,7 @@ export function planShots(page, marks) {
     shots.push(make(y0,h,Math.min(s,1600/h),selected.map(m=>m.n)));
     pending = pending.filter(m=>!selected.includes(m));
   }
-  if (whole.length) shots.push(make(0,H,Math.min(1,1600/Math.max(W,H)),whole.map(m=>m.n)));
+  if (whole.length) { const wholeH = H <= 2*hmax ? H : hmax; shots.push(make(0,wholeH,Math.min(s,1600/wholeH),whole.map(m=>m.n))); }
   return shots;
 }
 function shotBox(shot, r) {
