@@ -11,6 +11,7 @@
   <header>
     <b>圈選意見</b>
     <span id="status" role="status">載入中</span>
+    <button id="retry" hidden>再試一次</button>
     <button id="cancel">不送了</button>
   </header>
   <nav id="side">
@@ -27,11 +28,14 @@
   <main id="stage">
     <div class="bar">
       <strong id="title"></strong>
-        <button id="whole">整頁<span class="hint">意見（Enter）</span></button>
+      <button id="whole">整頁<span class="hint">意見（Enter）</span></button>
     </div>
-    <div id="warnings" role="status" hidden></div>
-    <div id="restored" hidden>這些是上次寫的，請看框的位置</div>
-    <div id="done" hidden>要接著圈，請 AI 用同樣的檔再開一次，會接在上次送出的意見之後（改過的檔不會記得）</div>
+    <div id="band">
+      <p id="notice" aria-hidden="true" hidden></p>
+      <div id="warnings" role="status" hidden></div>
+      <div id="restored" hidden>這些是上次寫的，請看框的位置</div>
+      <div id="done" hidden>要接著圈，請 AI 用同樣的檔再開一次，會接在上次送出的意見之後（改過的檔不會記得）</div>
+    </div>
     <div id="sheet"><canvas id="canvas"></canvas></div>
   </main>
   <section id="page-notes" aria-label="這一頁的意見">

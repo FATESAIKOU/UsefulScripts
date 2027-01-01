@@ -90,6 +90,10 @@ main {
 .bar strong { flex: 1; overflow-wrap: anywhere; }
 .bar button, #whole { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: var(--paper); }
 #restored, #warnings { padding: 6px 16px; background: var(--warn); }
+/* 提示列：電腦寬度不佔位（子元素照舊排在圖區裡）；窄版見下面的 @media */
+:root { --banner: 0px; }
+#band { display: contents; }
+#notice { display: none; }
 #stage { overflow: auto; position: relative; scrollbar-gutter: stable; }
 #sheet { position: relative; margin: 24px auto; line-height: 0; box-shadow: 0 2px 12px #0003; }
 #sheet canvas { display: block; background: #fff; cursor: crosshair; touch-action: none; }
@@ -194,7 +198,7 @@ main {
   button { min-height: 44px; min-width: 44px; }
 
   /* 頂列：檔名（單行省略）、狀態、不送了（看起來 32 高，按得到的範圍 44，離邊 12） */
-  header { position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: 44px; padding: 0; display: flex; justify-content: flex-end; align-items: center; background: var(--paper); border-bottom: 1px solid var(--ink); }
+  header { position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: 44px; padding: 0; gap: 0; display: flex; justify-content: flex-end; align-items: center; background: var(--paper); border-bottom: 1px solid var(--ink); }
   header b { display: none; }
   #status { flex: none; max-width: 90px; margin-right: 8px; font-size: 13px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   header #cancel { position: relative; z-index: 0; height: 44px; min-width: 80px; margin: 0 12px 0 0; padding: 0 10px; border: 0; background: none; }
@@ -202,13 +206,22 @@ main {
   .bar { position: fixed; top: 0; left: 12px; right: 214px; z-index: 5; height: 44px; display: flex; align-items: center; padding: 0; background: none; border: 0; }
   .bar strong { flex: 1; min-width: 0; font-size: 15px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #whole .hint, #close .hint { display: none; }
+  /* 提示列（頂列下面）：沒字時不佔位；要看的說明整段排出來（可換行、不蓋按鈕）；圖區的頂端跟著它（--banner） */
+  #band { display: block; position: fixed; top: 44px; left: 0; right: 0; z-index: 5; max-height: 30vh; overflow: auto; }
+  #notice:not([hidden]) { display: block; margin: 0; padding: 8px 12px; font-size: 15px; line-height: 1.4; background: var(--warn); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  #band #warnings, #band #restored, #band #done { padding: 8px 12px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+  /* 只在視覺上收起：報讀軟體仍靠它的 role=status 唸出說明（#notice 是 aria-hidden） */
+  html[data-banner] #status { position: absolute; width: 1px; height: 1px; margin: 0; clip-path: inset(50%); }
+  html[data-banner] .bar { right: 100px; }
+  html[data-retry] .bar { right: 192px; }
+  #retry:not([hidden]) { display: block; flex: none; height: 44px; min-width: 84px; margin: 0 8px 0 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); font-size: 14px; }
 
   /* 圖區：頂列下面，高是中間可用高的 55%，圖置中 */
-  main#stage { position: fixed; top: 44px; left: 0; right: 0; height: calc((100% - 96px) * .55); z-index: 5; display: flex; flex-direction: column; }
+  main#stage { position: fixed; top: calc(44px + var(--banner)); left: 0; right: 0; height: max(0px, calc((100% - 96px - var(--banner)) * .55)); z-index: 5; display: flex; flex-direction: column; }
   #sheet { margin: auto; }
 
   /* 這一頁的意見：圖下面，標題列（意見 n ▲）＋清單，可捲 */
-  #page-notes { display: flex; position: fixed; z-index: 2; left: 0; right: 0; top: calc(44px + (100% - 96px) * .55); bottom: 52px; flex-direction: column; padding: 0 12px; background: var(--paper); border-top: 1px solid var(--line); }
+  #page-notes { display: flex; position: fixed; z-index: 2; left: 0; right: 0; top: calc(44px + var(--banner) + max(0px, (100% - 96px - var(--banner)) * .55)); bottom: 52px; flex-direction: column; padding: 0 12px; background: var(--paper); border-top: 1px solid var(--line); }
   #page-notes .ph { display: flex; align-items: center; height: 44px; flex: none; }
   #page-notes .ph strong { flex: 1; font-size: 15px; font-weight: 400; }
   #open-notes { display: block; position: relative; width: 44px; height: 44px; padding: 0; font-size: 0; color: var(--muted); }
@@ -216,7 +229,7 @@ main {
   #page-list { flex: 1; min-height: 0; overflow: auto; }
 
   /* 底列：‹ 2／5 ›（一組外框）、整頁、撤銷、送出 n（紅、撐滿剩下的寬）；四組左右 16 */
-  .pager { position: fixed; z-index: 4; left: 16px; bottom: 4px; width: 132px; margin: 0; height: 44px; display: flex; align-items: center; border-radius: 6px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+  .pager { position: fixed; z-index: 4; left: 16px; bottom: 4px; width: 132px; margin: 0; gap: 0; height: 44px; display: flex; align-items: center; border-radius: 6px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
   .pager button { width: 44px; height: 44px; padding: 0; border: 0; background: none; font-size: 18px; }
   .pager #page-number { flex: 1; min-width: 44px; font-size: 15px; text-align: center; color: var(--ink); }
   #whole { position: fixed; z-index: 4; left: 156px; bottom: 4px; width: 51px; height: 44px; padding: 0; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
@@ -281,9 +294,11 @@ main {
   header { left: auto; width: 256px; }
   #status { max-width: 40px; }
   .bar { top: 0; left: auto; right: 148px; width: 96px; padding: 0; }
+  #band { top: 44px; left: auto; right: 0; width: 256px; max-height: 30vh; }
+  html[data-retry] .bar { width: 52px; }
   main#stage { top: 0; bottom: 0; right: 256px; height: auto; }
   #page-notes { display: none; }
-  #notes { display: flex; flex-direction: column; position: fixed; top: 44px; bottom: 100px; right: 0; width: 256px; z-index: 3; padding: 0 8px 0 12px; background: var(--paper); border-left: 1px solid var(--line); }
+  #notes { display: flex; flex-direction: column; position: fixed; top: calc(44px + var(--banner)); bottom: 100px; right: 0; width: 256px; z-index: 3; padding: 0 8px 0 12px; background: var(--paper); border-left: 1px solid var(--line); }
   #list { display: block; flex: 1; min-height: 0; overflow: auto; }
   #resend { display: block; flex: none; height: 44px; margin: 0; text-decoration: underline; }
   html[data-drawer="pages"] #list, html[data-drawer="pages"] #resend { display: none; }
@@ -300,6 +315,8 @@ main {
   header, body::after, #notes { width: 49vw; }
   main#stage { right: 49vw; }
   .bar { display: flex; top: 44px; left: auto; right: 0; width: 49vw; padding: 0 8px; }
+  html[data-banner] .bar, html[data-retry] .bar { right: 0; width: 49vw; }
+  #band { top: 88px; left: auto; right: 0; width: 49vw; max-height: 90px; }
   #whole, #list, #resend { display: none; }
   html[data-drawer="notes"] #notes { display: flex; bottom: 52px; top: 44px; }
   html[data-drawer="notes"] #list { display: block; }
@@ -309,8 +326,8 @@ main {
 }
 
 /* 短版（可用高 < 240，小框開著；不管寬度）：只剩一行輸入框與右邊的取消；超字的提示在輸入框下面 */
-html[data-short][data-editing] :is(header, .bar, #side, #notes, #page-notes) { display: none !important; }
-html[data-short][data-editing] main#stage { top: 0; bottom: 0; height: auto; }
+html[data-short][data-editing] :is(header, .bar, #side, #notes, #page-notes, #band) { display: none !important; }
+html[data-short][data-editing] main#stage { top: 0; bottom: 0; left: 0; right: 0; height: auto; }
 html[data-short][data-editing] body::after { display: none; }
 html[data-short][data-editing] #editor { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 6px; left: 8px; right: 8px; bottom: 8px; padding: 6px; }
 html[data-short][data-editing] #editor .head { display: contents; }
@@ -318,6 +335,15 @@ html[data-short][data-editing] #target, html[data-short][data-editing] #parent, 
 html[data-short][data-editing] #comment { grid-column: 1; grid-row: 1; height: 44px; margin: 0; }
 html[data-short][data-editing] #close { grid-column: 2; grid-row: 1; }
 html[data-short][data-editing] #limit { grid-column: 1 / -1; grid-row: 2; }
+
+/* 很窄（寬 < 360，例如 320）：底列左右 8、按鈕 44，送出鈕留字的寬 */
+@media (max-width: 359px) {
+  .pager { left: 8px; width: 132px; }
+  .pager #page-number { font-size: 14px; }
+  #whole { left: 148px; width: 44px; }
+  #undo { left: 200px; width: 44px; }
+  #send { left: 252px; right: 8px; font-size: 15px; }
+}
 
 /* 觸控裝置不顯示快捷鍵提示 */
 @media (pointer: coarse) {

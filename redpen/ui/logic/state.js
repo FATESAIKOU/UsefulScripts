@@ -36,6 +36,9 @@ export const unsaved = text => !s.finished && (s.files.some(f => f.savedVersion 
 export const hasSent = () => current().marks.some(m => m.sent);
 
 // 畫面上方的狀態（代碼）。次序：結束、送出中、衝突、存不到、被拒、通知、超限、小框未存、存中、已存
+// 短的狀態留在頂列；其餘要使用者看的說明，窄版改放頂列下的提示列（C-197、C-198）
+export const QUIET_CODES = Object.freeze(['saved', 'saving', 'typed', 'busy']);
+
 export function statusCode(text) {
   if (s.finished) return { code: s.finishedKind };
   if (s.busy) return { code: 'busy' };

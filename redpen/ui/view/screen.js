@@ -1,5 +1,5 @@
 // 畫面的清單與頁（view）：檔案、頁縮圖、意見清單、狀態列；換頁、跳到某則意見。
-import { COMMENT_LIMIT, s, current, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
+import { COMMENT_LIMIT, QUIET_CODES, s, current, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
@@ -40,7 +40,13 @@ export function statusLine() {
 
 export function refresh() {
   const text = commentText();
-  $('status').textContent = statusLine();
+  const line = statusLine();
+  // 短的留在頂列；要看的說明，窄版時改放頂列下的提示列（同一段字，#status 仍照舊有全文）
+  const banner = !QUIET_CODES.includes(statusCode(text).code);
+  $('status').textContent = line;
+  $('notice').textContent = line;
+  $('notice').hidden = !banner;
+  $('retry').hidden = s.notice?.code !== 'tile_failed';
   $('done').hidden = !s.sentDone;
   $('send').disabled = !canSend(text);
   $('resend').hidden = !hasSent();
@@ -54,7 +60,8 @@ export function refresh() {
   // 超過字數的提示放在輸入框下面（短版時狀態列看不到）
   $('limit').hidden = !overLimit(text);
   $('limit').textContent = `超過 ${COMMENT_LIMIT} 字（目前 ${lengthOf(text)} 字），請縮短；字沒有被動過`;
-  syncLayout();
+  // 提示列的高度變了，圖區的大小也跟著變：重畫
+  if (syncLayout(banner, !$('retry').hidden)) scheduleDraw();
 }
 
 function fileButton(item, i) {

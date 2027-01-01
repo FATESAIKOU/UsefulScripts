@@ -165,6 +165,8 @@ export function attach() {
   $('cancel').onclick = requestCancel;
   $('undo').onclick = undo;
   $('open-notes').onclick = () => toggleDrawer('notes');
+  // 圖讀不到：清掉錯誤、重畫；缺的那塊會再取一次（成功時 drawTiles 會清掉錯誤，失敗再顯示）
+  $('retry').onclick = () => { s.notice = null; refresh(); scheduleDraw(); };
   $('drawer-close').onclick = closeDrawer;
   $('page-number').onclick = () => toggleDrawer('pages');
   $('nl').onclick = newline;
