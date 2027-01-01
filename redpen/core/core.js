@@ -52,7 +52,7 @@ export function rebind(page, marks) {
   return marks.map(mark => {
     if (mark.itemId === null) return {...mark};
     const item = page.items.find(i => i.id === mark.itemId), name = item && nameOf(item);
-    const valid = item && mark.box && inside(box(mark.box), ...center(item.box)) && (mark.label === name || new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}等 [0-9]+ 個$`).test(mark.label));
+    const valid = item && mark.box && (inside(box(mark.box), ...center(item.box)) || inside(item.box, ...center(box(mark.box)))) && (mark.label === name || new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}等 [0-9]+ 個$`).test(mark.label));
     return {...mark, itemId:valid ? mark.itemId : null};
   });
 }

@@ -1231,5 +1231,113 @@
       ],
       "moved": 3
     }
+  },
+  {
+    "name": "C-128 元素比框大：元素中心不在框內、框中心在元素內 → 保留（新規則）",
+    "fn": "rebind",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "big",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 100,
+              "h": 100
+            },
+            "parent": null,
+            "text": "x",
+            "line": null
+          }
+        ]
+      },
+      [
+        {
+          "page": 1,
+          "box": [
+            5,
+            5,
+            10,
+            10
+          ],
+          "itemId": "big",
+          "label": "「x」",
+          "comment": "c",
+          "input": "typed"
+        }
+      ]
+    ],
+    "out": [
+      {
+        "page": 1,
+        "box": [
+          5,
+          5,
+          10,
+          10
+        ],
+        "itemId": "big",
+        "label": "「x」",
+        "comment": "c",
+        "input": "typed"
+      }
+    ]
+  },
+  {
+    "name": "C-128 反方向：框比元素大、元素中心在框內 → 保留（現行規則）",
+    "fn": "rebind",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "small",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "x",
+            "line": null
+          }
+        ]
+      },
+      [
+        {
+          "page": 1,
+          "box": [
+            0,
+            0,
+            100,
+            100
+          ],
+          "itemId": "small",
+          "label": "「x」",
+          "comment": "c",
+          "input": "typed"
+        }
+      ]
+    ],
+    "out": [
+      {
+        "page": 1,
+        "box": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "itemId": "small",
+        "label": "「x」",
+        "comment": "c",
+        "input": "typed"
+      }
+    ]
   }
 ]
