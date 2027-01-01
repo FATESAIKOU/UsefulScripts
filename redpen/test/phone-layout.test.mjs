@@ -596,7 +596,8 @@ t('C-208 圖自動取回成功（沒有手動點）：狀態與重試鈕收起�
     // 一次失敗、之後自動取回：提示列出現 → 高度變了 → 重畫 → 取回成功 → 狀態與重試鈕收起
     s.state.failOnce = '/api/page/0/1/0';
     await s.page.evaluate("document.querySelector('#next').click()");
-    await s.page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#canvas').dataset.drawn !== undefined", 8000);
+    // 換頁的當下舊頁也是「已存」：等這一頁取過兩次（失敗、成功）才看
+    await s.page.waitFor("performance.getEntriesByType('resource').filter(e => e.name.includes('/api/page/0/1/0')).length >= 2 && document.querySelector('#status').textContent === '已存' && document.querySelector('#canvas').dataset.drawn !== undefined", 8000);
     assert.equal(await s.page.evaluate("document.querySelector('#retry').hidden"), true, '恢復後還留著重試鈕');
     assert.equal(await s.page.evaluate("document.querySelector('#notice').hidden"), true, '恢復後提示列還在');
   } finally { await s.done(); }

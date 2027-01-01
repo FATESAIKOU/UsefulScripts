@@ -4,6 +4,7 @@ import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
 import { closeEditor, openEditor, commentText } from './editor.js';
+import { resetTouch } from './touch.js';
 import { syncLayout, narrow } from './layout.js';
 
 // 狀態與通知的字句（中文只在這裡）
@@ -205,6 +206,7 @@ export function navigate(f, p) {
   s.wholePending = '';
   if (!closeEditor(true)) return;
   if (moveTo(f, p)) {
+    if (deps.touch) resetTouch();   // 換頁的倍率重設由 canvas 的 layoutKey 換了就做（drawTiles）
     stage.scrollTop = 0;
     stage.scrollLeft = 0;
   }

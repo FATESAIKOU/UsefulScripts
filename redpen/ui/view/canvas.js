@@ -24,6 +24,7 @@ export { sheet, stage };
 // 畫面的解碼圖只留保留範圍內的塊（DESIGN 第 8 節）。放掉只走 releaseTile：close、移出快取（含載入中）；畫布點陣設 0×0 在 drawTiles 裡做。
 let layoutKey = '';
 let frameReq = 0;
+let pendingZoom = null;
 
 // ---- 畫面 ----
 
@@ -32,13 +33,13 @@ let openingScale = 1;
 let resetScale = true;
 export const opening = () => openingScale;
 export function resetZoom() { resetScale = true; }
-export function zoom(scale) { live.scale = scale; drawTiles(); }
+export function zoom(scale, done, allowed) { pendingZoom = { scale, done, allowed }; scheduleDraw(); }
 
 // 顯示縮放：長頁只按寬度縮、上下捲；一般頁整張塞進視窗（DESIGN 第 8 節）
 function scaleFor(pg) {
   const wv = stage.clientWidth - 2 * sidePad();
   if (isLong(pg)) return deps.touch ? wv / pg.width : Math.min(1, wv / pg.width);
-  const hv = stage.clientHeight - sheet.offsetTop - 24;
+  const hv = stage.clientHeight - (deps.touch ? 48 : sheet.offsetTop + 24);
   return Math.max(0.05, Math.min(1, wv / pg.width, hv / pg.height));
 }
 
@@ -56,7 +57,12 @@ function frame([x, y, w, h], color, dashed) {
 export function scheduleDraw() {
   frameReq ||= requestAnimationFrame(() => {
     frameReq = 0;
+    const request = pendingZoom;
+    pendingZoom = null;
+    const apply = request && request.allowed();
+    if (apply) live.scale = request.scale;
     drawTiles();
+    request?.done(Boolean(apply));
   });
 }
 

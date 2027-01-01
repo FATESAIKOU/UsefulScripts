@@ -1,5 +1,5 @@
 // 輸入（view）：指標（圈選、點元素）、鍵盤、按鈕與短語的接線。決定（能不能圈、要不要換頁）在 logic 與其他 view 檔。
-import { PHRASES, hitTest, parentOf, markFromItem, markFromArea, boundsOf } from '../../core/core.js';
+import { PHRASES, parentOf, markFromItem, markFromArea, boundsOf } from '../../core/core.js';
 import { s, current, page, typed, undoLast, resendAll, innermost } from '../logic/state.js';
 import { narrow } from './layout.js';
 import { touch } from './touch.js';
@@ -8,14 +8,14 @@ import { toggleDrawer, closeDrawer } from './drawer.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { live, point, unit, visibleReady, scheduleDraw, sheet, stage } from './canvas.js';
-import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText, adjustForKeyboard } from './editor.js';
+import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText, adjustForKeyboard, selectPoint } from './editor.js';
 import { render, refresh, step, watchBand } from './screen.js';
 import { requestSubmit, requestCancel, confirmSend, closeConfirm } from './submit.js';
 
 // ---- 指標：綁在 #sheet 上，事件冒泡上來（每一塊畫布都不必各綁一次）----
 
 function onPointerDown(e) {
-  if (deps.touch && e.pointerType === 'touch') { if (e.target.tagName === 'CANVAS') touch(e, 'down'); return; }
+  if (deps.touch && e.pointerType === 'touch') return;
   // 圖還沒畫好（或載入失敗）時不能圈，不然會圈在舊圖上
   if (e.target.tagName !== 'CANVAS' || s.busy || s.finished || e.button !== 0 || !visibleReady()) return;   // 只有畫布接指標（sheet 本身不接）
   const previous = s.editor?.target;
@@ -24,14 +24,14 @@ function onPointerDown(e) {
   e.target.setPointerCapture(e.pointerId);
 }
 function onPointerMove(e) {
-  if (deps.touch && e.pointerType === 'touch') { touch(e, 'move'); return; }
+  if (deps.touch && e.pointerType === 'touch') return;
   if (!live.drag) return;
   live.drag.last = e;
   live.drag.end = point(e);
   scheduleDraw();
 }
 function onPointerUp(e) {
-  if (deps.touch && e.pointerType === 'touch') { touch(e, 'up'); return; }
+  if (deps.touch && e.pointerType === 'touch') return;
   if (!live.drag) return;
   const d = live.drag;
   live.drag = null;
@@ -40,13 +40,10 @@ function onPointerUp(e) {
     openEditor(markFromArea(page(), boundsOf([d.start, end])));
     return;
   }
-  let item = hitTest(page(), ...d.start);
-  // 再點同一個元素就往外擴一層
-  if (item && d.previous?.itemId === item.id) item = parentOf(page(), item) || item;
-  openEditor(markFromItem(page(), item, ...d.start, unit()));
+  selectPoint(d.start, d.previous);
 }
 function onPointerCancel(e) {
-  if (deps.touch && e.pointerType === 'touch') { touch(e, 'cancel'); return; }
+  if (deps.touch && e.pointerType === 'touch') return;
   live.drag = null;
   scheduleDraw();
 }
@@ -82,7 +79,7 @@ const keepFocus = b => { b.onpointerdown = e => e.preventDefault(); b.onmousedow
 
 function onKey(e) {
   // 送出中、完成後：Esc 仍能關已開的抽屜（小框與確認框不在這裡處理，照舊）
-  if (e.key === 'Escape' && (s.busy || s.finished) && !s.confirming && !s.editor && s.drawer) {
+  if (e.key === 'Escape' && (s.busy || s.finished) && innermost() === 'drawer') {
     e.preventDefault();
     closeDrawer();
     return;
@@ -144,15 +141,18 @@ function onCommentKey(e) {
 // 接上所有的事件。只在 mount 時呼叫一次
 export function attach() {
   watchBand();
+  for (const [event, type] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'cancel']]) {
+    stage.addEventListener(event, e => { if (deps.touch && e.pointerType === 'touch') touch(e, type); });
+  }
   sheet.onpointerdown = onPointerDown;
   sheet.onpointermove = onPointerMove;
   sheet.onpointerup = onPointerUp;
   sheet.onpointercancel = onPointerCancel;
   addEventListener('keydown', onKey);
-  let orientation = screen.orientation?.angle ?? (innerWidth > innerHeight ? 90 : 0);
+  let orientation = `${screen.orientation?.angle ?? ''}/${innerWidth > innerHeight}`;
   let viewportWidth = innerWidth;
   addEventListener('resize', () => {
-    const now = screen.orientation?.angle ?? (innerWidth > innerHeight ? 90 : 0);
+    const now = `${screen.orientation?.angle ?? ''}/${innerWidth > innerHeight}`;
     if (innerWidth !== viewportWidth) {
       if (deps.touch && now !== orientation) resetZoom();
       orientation = now;

@@ -14,13 +14,15 @@ const drafts = [];
 window.__drafts = drafts;
 // host 從網址來：?hidden 轉背景存一則；?typing 停打暫存（測試用，預設全關）
 const query = new URLSearchParams(location.search);
+const imageWidth = query.has('wide') ? 1600 : 100;
+const imageHeight = query.has('long') ? (query.has('wide') ? 4800 : 400) : (query.has('wide') ? 900 : 100);
 const host = { touch: query.has('touch'), commitOnHidden: query.has('hidden'), saveWhileTyping: query.has('typing') };
 // ?sent：初始的意見都帶「已送出」（測試用）
 
 const tilePng = await new Promise(resolve => {
   const c = document.createElement('canvas');
-  c.width = 100;
-  c.height = query.has('long') ? 400 : 100;
+  c.width = imageWidth;
+  c.height = imageHeight;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#c8c8c8';
   ctx.fillRect(0, 0, c.width, c.height);
@@ -35,7 +37,7 @@ const tilePng = await new Promise(resolve => {
 const doc = {
   files: [{
     name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed', ...(query.has('sent') ? { sent: true } : {}) })), restored: false,
-    pages: Array.from({ length: query.has('multi') ? 2 : 1 }, () => ({ width: 100, height: query.has('long') ? 400 : 100, items: [], tiles: [{ y: 0, height: query.has('long') ? 400 : 100 }] })),
+    pages: Array.from({ length: query.has('multi') ? 2 : 1 }, () => ({ width: imageWidth, height: imageHeight, items: [], tiles: [{ y: 0, height: imageHeight }] })),
   }],
 };
 let saved = [];

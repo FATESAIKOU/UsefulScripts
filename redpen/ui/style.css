@@ -352,4 +352,6 @@ html[data-short][data-editing] #limit { grid-column: 1 / -1; grid-row: 2; }
 }
 
 /* 觸控時保留可捲空間，讓鍵盤上方仍能看到圈選的位置。 */
-#stage.touch #sheet { flex-shrink: 0; margin-top: 24px; margin-bottom: 100vh; }
+#stage.touch { touch-action: none; }
+#stage.touch #sheet { flex-shrink: 0; }
+#stage.touch.editing #sheet { margin-top: var(--touch-top); margin-bottom: 100vh; }
