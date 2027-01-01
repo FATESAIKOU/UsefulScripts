@@ -558,3 +558,50 @@ test('C-227 取消：停打計時器一律收掉；還沒暫存過就不存；�
   await g.saving;
   assert.deepEqual(saved, [{ index: 1, comments: ['第三'] }], '只有 B 檔照自己的計時器存了暫存');
 });
+
+// ---- C-231 追加 3：空字（清空）收計時器；還沒暫存過就不存；暫存在途時清空，最後送的是原清單 ----
+
+test('C-231 清空：第一次暫存前不存、沒有待觸發的計時器；暫存在途時清空，最後送的是原清單', async () => {
+  reset([file('a.html', 1)]);
+  const f = s.files[0];
+  Object.assign(f, { index: 0, version: 0, savedVersion: 0, rev: 1, marks: [] });
+  let box = '';
+  const timer = fakeTimer();
+  const saved = [];
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => { saved.push(marks.length); return { rev: rev + 1 }; },
+    notify: () => {}, timer, snapshot: g => snapshotOf(g, box, true), saveWhileTyping: true,
+  });
+  const pendingTimers = () => timer.timers.filter(t => !timer.cleared.includes(t.id));
+
+  // A：打了字、還沒暫存就清空：收計時器，不存
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  box = '甲';
+  sync.typing(f);
+  box = '';
+  sync.abandon(f);                       // 視圖在空字時呼叫
+  assert.deepEqual(saved, [], '第一次暫存前清空：0 次存檔');
+  assert.deepEqual(pendingTimers(), [], '沒有待觸發的計時器');
+
+  // B：暫存在途時清空：在途的那次回來後，最後送的是原清單（0 則）
+  const sent = [];
+  const release = [];
+  const sync2 = createSync({
+    saveDraft: (index, marks, rev) => new Promise(resolve => { sent.push(marks.length); release.push(() => resolve({ rev: rev + 1 })); }),
+    notify: () => {}, timer: fakeTimer(), snapshot: g => snapshotOf(g, box, true), saveWhileTyping: true,
+  });
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm2' };
+  box = '乙';
+  sync2.typing(f);
+  // 讓暫存在途：直接送一次暫存（和計時器到了一樣）
+  sync2.dirty(f);
+  assert.deepEqual(sent, [1], '暫存在途');
+  box = '';
+  sync2.abandon(f);                      // 清空：已在途，要再存回原清單
+  release[0]();
+  await new Promise(resolve => setImmediate(resolve));   // 讓在途的那次回來、接著送第二次（不是等時間）
+  assert.equal(release.length, 2, '接著送第二次');
+  release[1]();
+  await f.saving;
+  assert.deepEqual(sent, [1, 0], '最後送的是原清單');
+});

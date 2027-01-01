@@ -150,10 +150,11 @@ export function attach() {
     }
     refresh();
   })));
-  // 清空也要排：已暫存過的字全刪掉，草稿要回到原清單（空字＝原清單，不新增意見）
+  // 有字：排暫存。空字：收計時器；送過或在途的暫存才馬上存回原清單（沒暫存過就什麼都不存）
   $('comment').oninput = () => {
     refresh();
-    deps.sync.typing(current());
+    if (typed(commentText())) deps.sync.typing(current());
+    else deps.sync.abandon(current());
   };
   $('comment').onkeydown = onCommentKey;
 }
