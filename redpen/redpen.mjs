@@ -16,7 +16,7 @@ import { escapeControls } from './lib/safe.mjs';
 import { parseReply, readReply } from './lib/reply.mjs';
 import { runSkill } from './lib/skill.mjs';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const usage = '用法: redpen [--no-open] [--out <資料夾>] [--] <檔案...>';
 const renderUsage = '用法: redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片...>';
 const skillUsage = '用法: redpen skill install | remove | status';
@@ -27,8 +27,10 @@ const help = [
   '  redpen render --marks <檔|-> [--out <資料夾>] [--] <圖片> [<圖片> …]',
   '  redpen skill install | remove | status',
   '  redpen --help | --version',
-  '支援：圖片（PNG、JPEG、WebP、GIF）、網頁（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown，只收 UTF-8）、PDF（.pdf，最多 100 頁）。render 只收圖片。',
+  '支援：圖片（PNG、JPEG、WebP、GIF）、網頁（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown，只收 UTF-8）、PDF（.pdf，最多 100 頁）、PPTX（.pptx，最多 100 張）。render 只收圖片。',
   'PDF 需要 poppler（pdftotext、pdftoppm）：macOS 用 brew install poppler；Linux 用套件管理員裝 poppler-utils。沒有文字層的頁點不到字（只有圖）。',
+  'PPTX 需要 officecli：brew install officecli 或 npm install -g @officecli/officecli；也可以用 REDPEN_OFFICECLI 指定路徑。在 officecli 1.0.169 測過。',
+  '版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開。',
   '',
   'skill 把使用說明裝成 Claude Code、Codex、Antigravity 的 skill（寫家目錄）。',
   '  install 建立缺的資料夾（權限 0700），每建一個就印一行「已建立資料夾」。',
@@ -171,8 +173,7 @@ async function main() {
     const snaps = options.inputs.map(input => {
       try {
         const ext = path.extname(input).toLowerCase();
-        if (!options.render && ext === '.pptx') throw new Error('還不支援 .pptx：請先在 PowerPoint 或 Keynote 匯出成 PDF 再開');
-        if (!exts.has(ext)) throw new Error(options.render ? '目前只支援 PNG、JPEG、WebP、GIF 圖片' : '目前只支援 PNG、JPEG、WebP、GIF、HTML（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown）、PDF（.pdf）');
+        if (!exts.has(ext)) throw new Error(options.render ? '目前只支援 PNG、JPEG、WebP、GIF 圖片' : '目前只支援 PNG、JPEG、WebP、GIF、HTML（.html、.htm）、純文字與 Markdown（.txt、.md、.markdown）、PDF（.pdf）、PPTX（.pptx）');
         if (!statSync(input, { throwIfNoEntry: false })?.isFile()) throw new Error('不是一般檔案或不存在');
         const snap = snapshot(input);
         if (seen.has(snap.realpath)) throw new Error('重複檔案');
@@ -187,8 +188,8 @@ async function main() {
     if (reply) checkReply(reply, snaps);
     output = reserveOutput(options.out);
     console.error(`redpen: dir ${escapeControls(output.dir)}`);
-    // 工作資料夾只有有 PDF 時才建（只開圖片、網頁時不需要 poppler，也不建）。
-    if (snaps.some(({ ext }) => ext === '.pdf')) workDir = makeWorkDir();
+    // 工作資料夾只有有 PDF、PPTX 時才建（只開圖片、網頁時不需要 poppler、officecli，也不建）。
+    if (snaps.some(({ ext }) => ext === '.pdf' || ext === '.pptx')) workDir = makeWorkDir();
     browser = await launch([], { signal: abortTools.signal });
     if (finished) return 2;
     if (reply) {
