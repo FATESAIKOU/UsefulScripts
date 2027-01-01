@@ -50,15 +50,21 @@ const regionBytes = (img, { x, y, w, h }) => {
 const WHITE = [255, 255, 255];
 const SLIDE = { w: 1280, h: 720 };
 
-test('C-24 兩張投影片的 PPTX → 2 頁', { skip }, async () => {
-  const bytes = deck({ slides: [{ bg: bgSolid('#c8102e') }, { bg: bgSolid('#1d4ed8') }] });
-  const result = await renderDeck(bytes);
+test('C-24 兩張投影片的 PPTX → 2 頁；兩頁各自的底色正確', { skip }, async () => {
+  const colors = ['c8102e', '1d4ed8'];
+  const result = await renderDeck(deck({ slides: colors.map(c => ({ bg: bgSolid(c) })) }));
   assert.equal(result.pages.length, 2);
+  result.pages.forEach((page, k) => {
+    const img = decodePng(page.tiles[0].png);
+    assert.deepEqual(rgbAt(img, Math.floor(img.w / 2), Math.floor(img.h / 2)), hex(`#${colors[k]}`), `第 ${k + 1} 頁的底色`);
+  });
 });
 
 test('C-149 5 張（含 1 張隱藏）各一個底色 → 5 頁，第 k 頁中央是第 k 色；隱藏的也拍；warnings 為 []', { skip }, async () => {
   const colors = ['#c8102e', '#0b6e4f', '#1d4ed8', '#7c2d12', '#4c1d95'];
-  const bytes = deck({ slides: colors.map((c, i) => ({ bg: bgSolid(c), hidden: i === 2 })) });
+  // 寫進檔的是不帶 # 的；檢查時用帶 # 的 hex()
+
+  const bytes = deck({ slides: colors.map((c, i) => ({ bg: bgSolid(c.slice(1)), hidden: i === 2 })) });
   const result = await renderDeck(bytes);
   assert.equal(result.pages.length, 5);
   assert.deepEqual(result.warnings, []);
@@ -73,7 +79,7 @@ test('C-150 字有畫出來：英文與日文框裡有墨色像素；同位置�
   const japanese = value => ({ shapes: [text({ id: 2, ...box, value, lang: 'ja-JP', font: 'Noto Sans CJK JP', sz: 4800 })] });
   const bytes = deck({
     slides: [
-      { bg: bgSolid('#ffffff'), shapes: [text({ id: 2, ...box, value: 'Hello World 123', sz: 4800 })] },
+      { bg: bgSolid('ffffff'), shapes: [text({ id: 2, ...box, value: 'Hello World 123', sz: 4800 })] },
       japanese('こんにちは世界元'),
       japanese('さようなら未来図'),
     ],
@@ -93,7 +99,7 @@ test('C-151 第 1 張的背景圖與第 2 張的內嵌圖片都畫在對應頁�
   const bytes = deck({
     slides: [
       { bg: bgBlip('rId2'), rels: [['rId2', RELTYPE.image, '../media/bg.png']] },
-      { bg: bgSolid('#ffffff'), shapes: [pic({ id: 2, x: 200, y: 200, w: 400, h: 300, rid: 'rId2' })], rels: [['rId2', RELTYPE.image, '../media/inline.png']] },
+      { bg: bgSolid('ffffff'), shapes: [pic({ id: 2, x: 200, y: 200, w: 400, h: 300, rid: 'rId2' })], rels: [['rId2', RELTYPE.image, '../media/inline.png']] },
     ],
     media: { 'media/bg.png': green, 'media/inline.png': red },
   });
@@ -136,6 +142,12 @@ test('C-152 外部與本機參照（連結圖片、連結背景、連結媒體�
     'embedded SVG (background)': { slides: [{ bg: bgBlipSvg('rId2', 'rId3'), rels: [['rId2', RELTYPE.image, '../media/fallback.png'], ['rId3', RELTYPE.svg, '../media/bg.svg']] }], media: { 'media/fallback.png': png(8, 8, [0, 0, 255]), 'media/bg.svg': Buffer.from(svgBody(watch.url)) } },
   };
   try {
+    // 正對照：本機色（LOCAL）畫得出來時，偵測能數到它（否則下面「本機圖不出現」是空轉）。
+    const control = (await renderDeck(deck({
+      slides: [{ bg: bgSolid('ffffff'), shapes: [pic({ id: 2, x: 100, y: 100, w: 200, h: 200, rid: 'rId2' })], rels: [['rId2', RELTYPE.image, '../media/local-colour.png']] }],
+      media: { 'media/local-colour.png': png(64, 64, LOCAL) },
+    }))).pages[0];
+    assert.ok(countPixels(decodePng(control.tiles[0].png), near(LOCAL, 6)) > 0, '正對照：嵌入的本機色有畫出來（偵測數得到）');
     await reachable(watch.url);
     assert.equal(watch.hits(), 1, '對照組：測試程式連得到金絲雀');
     for (const [name, spec] of Object.entries(cases)) {

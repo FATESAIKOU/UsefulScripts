@@ -3,6 +3,11 @@
 import { crc32, deflateSync } from 'node:zlib';
 
 const EMU = 9525;   // 1 CSS px
+// srgbClr 的 val 是 6 位十六進位、不含 #；帶 # 或格式不對就拋錯（CI 曾因 # 讓底色無效而假紅）。
+export const srgb = v => {
+  if (!/^[0-9A-Fa-f]{6}$/.test(v)) throw new Error(`srgbClr 要 6 位十六進位、不含 #：${JSON.stringify(v)}`);
+  return v;
+};
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -55,9 +60,9 @@ export function zip(entries) {
 }
 
 // 形狀（座標與尺寸是 CSS px）。
-export const text = ({ id, x, y, w, h, value, lang = 'en-US', sz = 2400, color = '000000', font = 'Arial', fill, link }) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="t${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x * EMU}" y="${y * EMU}"/><a:ext cx="${w * EMU}" cy="${h * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill ? `<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>` : '<a:noFill/>'}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/><a:p><a:r><a:rPr lang="${lang}" sz="${sz}"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="${font}"/><a:ea typeface="${font}"/>${link ? `<a:hlinkClick r:id="${link}"/>` : ''}</a:rPr><a:t>${esc(value)}</a:t></a:r></a:p></p:txBody></p:sp>`;
+export const text = ({ id, x, y, w, h, value, lang = 'en-US', sz = 2400, color = '000000', font = 'Arial', fill, link }) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="t${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x * EMU}" y="${y * EMU}"/><a:ext cx="${w * EMU}" cy="${h * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill ? `<a:solidFill><a:srgbClr val="${srgb(fill)}"/></a:solidFill>` : '<a:noFill/>'}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/><a:p><a:r><a:rPr lang="${lang}" sz="${sz}"><a:solidFill><a:srgbClr val="${srgb(color)}"/></a:solidFill><a:latin typeface="${font}"/><a:ea typeface="${font}"/>${link ? `<a:hlinkClick r:id="${link}"/>` : ''}</a:rPr><a:t>${esc(value)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 // 矩形色塊。
-export const rect = ({ id, x, y, w, h, fill }) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="r${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x * EMU}" y="${y * EMU}"/><a:ext cx="${w * EMU}" cy="${h * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${fill}"/></a:solidFill></p:spPr></p:sp>`;
+export const rect = ({ id, x, y, w, h, fill }) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="r${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x * EMU}" y="${y * EMU}"/><a:ext cx="${w * EMU}" cy="${h * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${srgb(fill)}"/></a:solidFill></p:spPr></p:sp>`;
 // 圖片：linked 為 true 用 r:link（連結圖片），否則 r:embed；svg 是 SVG 的關係 id（內嵌 SVG，點陣後備圖是 rid）。
 export const pic = ({ id, x, y, w, h, rid, linked = false, svg }) => {
   const attr = linked ? `r:link="${rid}"` : `r:embed="${rid}"`;
@@ -70,7 +75,7 @@ export const ole = ({ id, x, y, w, h, rid }) => `<p:graphicFrame><p:nvGraphicFra
 export const bgBlip = (rid, linked = false) => `<p:bg><p:bgPr><a:blipFill><a:blip ${linked ? 'r:link' : 'r:embed'}="${rid}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>`;
 // 背景：點陣後備圖＋SVG（asvg:svgBlip，照 PowerPoint 的結構）。
 export const bgBlipSvg = (rid, svg) => `<p:bg><p:bgPr><a:blipFill><a:blip r:embed="${rid}"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="${svg}"/></a:ext></a:extLst></a:blip><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>`;
-export const bgSolid = color => `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
+export const bgSolid = color => `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${srgb(color)}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
 
 // 一整份 PPTX：slides 每張 {shapes, bg, rels, hidden}，rels 是 [id, type, target, external]；media 是 {路徑: Buffer}（壓進 ppt/ 底下的絕對名）。
 export function deck({ slides, media = {} }) {
@@ -100,5 +105,5 @@ export function deck({ slides, media = {} }) {
   ]);
 }
 
-const color = v => `<a:srgbClr val="${v}"/>`;
+const color = v => `<a:srgbClr val="${srgb(v)}"/>`;
 const THEME = `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="t"><a:themeElements><a:clrScheme name="c"><a:dk1>${color('000000')}</a:dk1><a:lt1>${color('FFFFFF')}</a:lt1><a:dk2>${color('1F2937')}</a:dk2><a:lt2>${color('F3F4F6')}</a:lt2><a:accent1>${color('2563EB')}</a:accent1><a:accent2>${color('DC2626')}</a:accent2><a:accent3>${color('16A34A')}</a:accent3><a:accent4>${color('CA8A04')}</a:accent4><a:accent5>${color('9333EA')}</a:accent5><a:accent6>${color('0891B2')}</a:accent6><a:hlink>${color('0563C1')}</a:hlink><a:folHlink>${color('954F72')}</a:folHlink></a:clrScheme><a:fontScheme name="f"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="x"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
