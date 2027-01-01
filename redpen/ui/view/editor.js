@@ -3,8 +3,19 @@ import { parentOf } from '../../core/core.js';
 import { s, current, page, pageKey, typed, overLimit, commitEditor, newId } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
-import { clientBox, visibleReady } from './canvas.js';
+import { clientBox, visibleReady, stage, scheduleDraw } from './canvas.js';
 import { narrow } from './layout.js';
+
+let savedScroll = null;
+let editorHeight = 0;
+export function adjustForKeyboard() {
+  if (!deps.touch || !s.editor?.target.box || !window.visualViewport) return;
+  if (window.visualViewport.height >= editorHeight - 1) return;
+  savedScroll ??= { top: stage.scrollTop, left: stage.scrollLeft };
+  const box = clientBox(s.editor.target.box);
+  stage.scrollTop += box.top - stage.getBoundingClientRect().top - 16;
+  scheduleDraw();
+}
 
 export const commentText = () => $('comment').value;
 
@@ -42,6 +53,7 @@ export function placeEditor() {
 export function openEditor(target, index = null, text = '', id = null) {
   s.wholePending = '';
   if (s.busy || s.finished) return;
+  if (!s.editor) editorHeight = window.visualViewport?.height ?? innerHeight;
   s.drawer = '';   // 一次只開一個內層：小框開的時候抽屜收起
   s.editor = { target: { box: target.box, itemId: target.itemId, label: target.label }, index, id: index === null ? (id ?? newId()) : null };
   $('target').textContent = target.label;
@@ -52,11 +64,13 @@ export function openEditor(target, index = null, text = '', id = null) {
   placeEditor();
   deps.render();
   $('comment').focus();
+  if (deps.touch) requestAnimationFrame(adjustForKeyboard);
 }
 
 // 收起小框時先離開焦點：不然隱藏中的輸入框還拿著焦點，快速按的鍵會被它吃掉
 export function closeBox() {
   s.editor = null;
+  if (savedScroll) { stage.scrollTop = savedScroll.top; stage.scrollLeft = savedScroll.left; savedScroll = null; scheduleDraw(); }
   $('comment').blur();
   $('editor').hidden = true;
   $('comment').value = '';

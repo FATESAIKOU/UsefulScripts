@@ -2,17 +2,20 @@
 import { PHRASES, hitTest, parentOf, markFromItem, markFromArea, boundsOf } from '../../core/core.js';
 import { s, current, page, typed, undoLast, resendAll, innermost } from '../logic/state.js';
 import { narrow } from './layout.js';
+import { touch } from './touch.js';
+import { resetZoom } from './canvas.js';
 import { toggleDrawer, closeDrawer } from './drawer.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { live, point, unit, visibleReady, scheduleDraw, sheet, stage } from './canvas.js';
-import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText } from './editor.js';
+import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText, adjustForKeyboard } from './editor.js';
 import { render, refresh, step, watchBand } from './screen.js';
 import { requestSubmit, requestCancel, confirmSend, closeConfirm } from './submit.js';
 
 // ---- 指標：綁在 #sheet 上，事件冒泡上來（每一塊畫布都不必各綁一次）----
 
 function onPointerDown(e) {
+  if (deps.touch && e.pointerType === 'touch') { if (e.target.tagName === 'CANVAS') touch(e, 'down'); return; }
   // 圖還沒畫好（或載入失敗）時不能圈，不然會圈在舊圖上
   if (e.target.tagName !== 'CANVAS' || s.busy || s.finished || e.button !== 0 || !visibleReady()) return;   // 只有畫布接指標（sheet 本身不接）
   const previous = s.editor?.target;
@@ -21,12 +24,14 @@ function onPointerDown(e) {
   e.target.setPointerCapture(e.pointerId);
 }
 function onPointerMove(e) {
+  if (deps.touch && e.pointerType === 'touch') { touch(e, 'move'); return; }
   if (!live.drag) return;
   live.drag.last = e;
   live.drag.end = point(e);
   scheduleDraw();
 }
 function onPointerUp(e) {
+  if (deps.touch && e.pointerType === 'touch') { touch(e, 'up'); return; }
   if (!live.drag) return;
   const d = live.drag;
   live.drag = null;
@@ -40,7 +45,8 @@ function onPointerUp(e) {
   if (item && d.previous?.itemId === item.id) item = parentOf(page(), item) || item;
   openEditor(markFromItem(page(), item, ...d.start, unit()));
 }
-function onPointerCancel() {
+function onPointerCancel(e) {
+  if (deps.touch && e.pointerType === 'touch') { touch(e, 'cancel'); return; }
   live.drag = null;
   scheduleDraw();
 }
@@ -143,13 +149,22 @@ export function attach() {
   sheet.onpointerup = onPointerUp;
   sheet.onpointercancel = onPointerCancel;
   addEventListener('keydown', onKey);
+  let orientation = screen.orientation?.angle ?? (innerWidth > innerHeight ? 90 : 0);
+  let viewportWidth = innerWidth;
   addEventListener('resize', () => {
+    const now = screen.orientation?.angle ?? (innerWidth > innerHeight ? 90 : 0);
+    if (innerWidth !== viewportWidth) {
+      if (deps.touch && now !== orientation) resetZoom();
+      orientation = now;
+      viewportWidth = innerWidth;
+    }
     if (!narrow()) s.drawer = '';   // 變寬了就沒有抽屜（電腦寬度用不到）
     if (!s.files.length) return;    // 還沒載好：畫面還沒有東西可以重排
     refresh();
     scheduleDraw();
+    if (deps.touch) requestAnimationFrame(adjustForKeyboard);
   });
-  visualViewport?.addEventListener('resize', () => { placeEditor(); if (s.files.length) refresh(); });
+  visualViewport?.addEventListener('resize', () => { placeEditor(); if (s.files.length) { refresh(); requestAnimationFrame(adjustForKeyboard); } });
   stage.addEventListener('scroll', scheduleDraw);
 
   $('parent').onclick = () => {

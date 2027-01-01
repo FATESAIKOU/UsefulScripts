@@ -14,23 +14,28 @@ const drafts = [];
 window.__drafts = drafts;
 // host 從網址來：?hidden 轉背景存一則；?typing 停打暫存（測試用，預設全關）
 const query = new URLSearchParams(location.search);
-const host = { commitOnHidden: query.has('hidden'), saveWhileTyping: query.has('typing') };
+const host = { touch: query.has('touch'), commitOnHidden: query.has('hidden'), saveWhileTyping: query.has('typing') };
 // ?sent：初始的意見都帶「已送出」（測試用）
 
 const tilePng = await new Promise(resolve => {
   const c = document.createElement('canvas');
   c.width = 100;
-  c.height = 100;
+  c.height = query.has('long') ? 400 : 100;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#c8c8c8';
-  ctx.fillRect(0, 0, 100, 100);
+  ctx.fillRect(0, 0, c.width, c.height);
+  if (query.has('long')) {
+    ctx.fillStyle = '#555';
+    ctx.font = '12px sans-serif';
+    for (let y = 30; y < 400; y += 40) { ctx.fillText(`Page ${y}`, 8, y); ctx.fillRect(8, y + 5, 80, 1); }
+  }
   c.toBlob(resolve, 'image/png');
 });
 
 const doc = {
   files: [{
     name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed', ...(query.has('sent') ? { sent: true } : {}) })), restored: false,
-    pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }],
+    pages: Array.from({ length: query.has('multi') ? 2 : 1 }, () => ({ width: 100, height: query.has('long') ? 400 : 100, items: [], tiles: [{ y: 0, height: query.has('long') ? 400 : 100 }] })),
   }],
 };
 let saved = [];

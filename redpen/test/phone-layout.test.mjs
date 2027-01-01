@@ -608,9 +608,14 @@ t('C-208 圖自動取回成功（沒有手動點）：狀態與重試鈕收起�
     await t2.page.evaluate("document.querySelector('#next').click()");
     await t2.page.waitFor("document.querySelector('#status').textContent === '圖片載入失敗'");
     const count = () => t2.page.evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('/api/page/0/1/')).length");
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    const frames = () => t2.page.evaluate(`new Promise(resolve => {
+      let left = 30;
+      const next = () => --left ? requestAnimationFrame(next) : resolve();
+      requestAnimationFrame(next);
+    })`);
+    await frames();
     const first = await count();
-    await new Promise(resolve => setTimeout(resolve, 2500));
+    await frames();
     const second = await count();
     assert.ok(first <= 4, `一開始就取了 ${first} 次`);
     assert.equal(second, first, `持續失敗時還在自己重取（${first} → ${second}）`);

@@ -4,6 +4,8 @@ import { s, current, page, pageKey } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
 import { narrow, sidePad } from './layout.js';
+import { bitmaps, keep, setKeep, tileKey, releaseTile, tileImage, singleTileKey, trimCache } from './tiles.js';
+export { decodeTile } from './tiles.js';
 
 const canvas = $('canvas');
 let ctx = canvas.getContext('2d');
@@ -20,85 +22,31 @@ export { sheet, stage };
 
 // ---- 圖片 ----
 // 畫面的解碼圖只留保留範圍內的塊（DESIGN 第 8 節）。放掉只走 releaseTile：close、移出快取（含載入中）；畫布點陣設 0×0 在 drawTiles 裡做。
-const bitmaps = new Map();   // key（file/page/tile）→ ImageBitmap，只有保留範圍內的
-const loading = new Map();   // key → 載入中的 promise
-let keep = new Set();        // 目前保留範圍的 key
-let layoutKey = '';          // 目前排版的是哪一頁（file/page）
+let layoutKey = '';
 let frameReq = 0;
-const tileKey = (f, p, t) => `${f}/${p}/${t}`;
-
-function releaseTile(key) {
-  bitmaps.get(key)?.close();
-  bitmaps.delete(key);
-  loading.delete(key);
-}
-
-function tileImage(f, p, t) {
-  const key = tileKey(f, p, t);
-  if (!loading.has(key)) {
-    const pending = deps.io.tile(f, p, t)
-      .then(blob => createImageBitmap(blob))
-      .then(bitmap => {
-        // 載完時已不在保留範圍（或已換頁）：直接 close，不進快取
-        // 一般頁（單塊）換頁後才載完的圖留在快取裡（上限由 trimCache 管）；其他不在範圍的直接 close
-        if (!keep.has(key) && !singleTileKey(key)) {
-          bitmap.close();
-          loading.delete(key);
-          return null;
-        }
-        // 同一把 key 已經有圖（換頁前的載入還沒結束）：關掉新的，沿用快取裡的，不留兩份
-        if (bitmaps.has(key)) {
-          bitmap.close();
-          return bitmaps.get(key);
-        }
-        bitmaps.set(key, bitmap);
-        return bitmap;
-      });
-    pending.catch(() => loading.delete(key));
-    loading.set(key, pending);
-  }
-  return loading.get(key);
-}
-
-// 一般頁（單塊）的解碼圖換頁後保留，合計超過上限就放最久沒看的；目前頁的不放
-const CACHE_PX = 64e6;
-const singleTileKey = key => {
-  const [f, p] = key.split('/');
-  return s.files[f].pages[p].tiles.length === 1;
-};
-function trimCache() {
-  let total = 0;
-  for (const b of bitmaps.values()) total += b.width * b.height;
-  for (const key of [...bitmaps.keys()]) {
-    if (total <= CACHE_PX) break;
-    if (keep.has(key)) continue;
-    total -= bitmaps.get(key).width * bitmaps.get(key).height;
-    releaseTile(key);
-  }
-}
-
-// 縮圖與送出截圖各自解碼：不讀寫畫面的快取，用完即 close
-export async function decodeTile(f, p, t) {
-  return createImageBitmap(await deps.io.tile(f, p, t));
-}
 
 // ---- 畫面 ----
 
-const isLong = pg => ['html', 'text'].includes(current().kind) || pg.height > 3 * pg.width;
+const isLong = pg => ['html', 'text'].includes(current().kind) || (deps.touch ? pg.height >= 3 * pg.width : pg.height > 3 * pg.width);
+let openingScale = 1;
+let resetScale = true;
+export const opening = () => openingScale;
+export function resetZoom() { resetScale = true; }
+export function zoom(scale) { live.scale = scale; drawTiles(); }
 
 // 顯示縮放：長頁只按寬度縮、上下捲；一般頁整張塞進視窗（DESIGN 第 8 節）
 function scaleFor(pg) {
   const wv = stage.clientWidth - 2 * sidePad();
-  if (isLong(pg)) return Math.min(1, wv / pg.width);
+  if (isLong(pg)) return deps.touch ? wv / pg.width : Math.min(1, wv / pg.width);
   const hv = stage.clientHeight - sheet.offsetTop - 24;
   return Math.max(0.05, Math.min(1, wv / pg.width, hv / pg.height));
 }
 
 // 窄版：線寬與虛線照螢幕像素（和稿的 3px 框一樣）；電腦寬度照圖寬算，不變
 function frame([x, y, w, h], color, dashed) {
-  const k = narrow() ? 1 / live.scale : 1;
+  const k = (deps.touch || narrow()) ? 1 / live.scale : 1;
   ctx.strokeStyle = color;
-  ctx.lineWidth = narrow() ? 3 * k : Math.max(2, page().width / 500);
+  ctx.lineWidth = (deps.touch || narrow()) ? 3 * k : Math.max(2, page().width / 500);
   ctx.setLineDash(dashed ? [8 * k, 5 * k] : []);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
@@ -136,7 +84,7 @@ function drawCanvas(c, tile, image, shot, numbered) {
   ctx.save();
   ctx.translate(0, -tile.y);
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
-  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered, narrow() ? 1 / live.scale : undefined);
+  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered, (deps.touch || narrow()) ? 1 / live.scale : undefined);
   for (const mark of current().marks) {
     if (mark.sent && mark.page === s.pageIndex + 1 && mark.box) frame(mark.box, GRAY, true);
   }
@@ -158,8 +106,9 @@ export function drawTiles() {
   const pg = page();
   if (layoutKey !== pageKey()) {
     for (const key of [...bitmaps.keys()]) if (!singleTileKey(key)) releaseTile(key);
-    keep = new Set();
+    setKeep(new Set());
     layoutKey = pageKey();
+    resetScale = true;
   }
   const tiles = pg.tiles;
   const numbered = numberMarks(f.marks.filter(m => !m.sent));
@@ -167,7 +116,11 @@ export function drawTiles() {
   const shot = { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns };
   // 警告列先顯示（它的高度影響 Hv）；版面先行：只由分塊資料與 s 決定，不等圖
   renderWarnings(f.warnings || []);
-  live.scale = scaleFor(pg);
+  if (!deps.touch || resetScale) {
+    live.scale = scaleFor(pg);
+    openingScale = live.scale;
+    resetScale = false;
+  }
   while (tileCanvases.length < tiles.length) tileCanvases.push(addTileCanvas());
   for (const extra of tileCanvases.splice(tiles.length)) extra.remove();
   shownTiles = tiles;
@@ -183,7 +136,7 @@ export function drawTiles() {
     scrollToBox(box);
   }
   if (live.drag?.last) live.drag.end = point(live.drag.last);
-  keep = new Set();
+  setKeep(new Set());
   const [lo, hi] = keepRange(tiles);
   for (let i = lo; i <= hi; i++) keep.add(tileKey(s.fileIndex, s.pageIndex, i));
   let ready = true;

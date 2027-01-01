@@ -24,10 +24,12 @@ export function mount(io, host = {}) {
   Object.assign(deps, {
     io,
     sync,
+    touch: Boolean(host.touch),
     render,
     refresh,
     afterDraw: () => { flushWhole(); placeEditor(); },
   });
+  document.getElementById('stage').classList.toggle('touch', Boolean(host.touch));
   attach();
   loadDoc(io);
   // 小框的字存成一則；超過上限就留著框。超限的截斷複本只在開了 host 時存；沒開就和以前一樣不多存
