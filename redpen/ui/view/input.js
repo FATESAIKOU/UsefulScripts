@@ -1,12 +1,14 @@
 // 輸入（view）：指標（圈選、點元素）、鍵盤、按鈕與短語的接線。決定（能不能圈、要不要換頁）在 logic 與其他 view 檔。
 import { PHRASES, hitTest, parentOf, markFromItem, markFromArea, boundsOf } from '../../core/core.js';
-import { s, current, page, typed, undoLast, resendAll } from '../logic/state.js';
+import { s, current, page, typed, undoLast, resendAll, innermost } from '../logic/state.js';
+import { narrow } from './layout.js';
+import { toggleDrawer, closeDrawer } from './drawer.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { live, point, unit, visibleReady, scheduleDraw, sheet, stage } from './canvas.js';
-import { closeEditor, openEditor, openWhole, saveEditor, commentText } from './editor.js';
-import { render, refresh, step } from './screen.js';
-import { requestSubmit, closeConfirm, submit, cancel } from './submit.js';
+import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText } from './editor.js';
+import { render, refresh, step, watchBand } from './screen.js';
+import { requestSubmit, requestCancel, confirmSend, closeConfirm } from './submit.js';
 
 // ---- 指標：綁在 #sheet 上，事件冒泡上來（每一塊畫布都不必各綁一次）----
 
@@ -45,16 +47,40 @@ function onPointerCancel() {
 
 // ---- 復原（⌘Z）----
 
+// 小框開著時撤銷＝取消（不存）；沒開時拿掉這次新加的最後一則
 function undo() {
+  if (s.editor) { closeEditor(false); return; }
   const f = current();
   if (!undoLast()) return;
   deps.sync.dirty(f);
   render();
 }
 
+// 換行鈕（手機沒有 Shift＋Enter）：游標處插一個換行，輸入框留著焦點
+function newline() {
+  const box = $('comment');
+  box.focus();
+  if (!document.execCommand('insertText', false, '\n')) {
+    const a = box.selectionStart;
+    box.value = `${box.value.slice(0, a)}\n${box.value.slice(box.selectionEnd)}`;
+    box.setSelectionRange(a + 1, a + 1);
+    deps.sync.typing(current());   // 改 value 不會觸發 input 事件
+  }
+  refresh();
+}
+
+// 觸控的按鈕按下時不搶焦點：輸入框不失焦、鍵盤不收起
+const keepFocus = b => { b.onpointerdown = e => e.preventDefault(); b.onmousedown = e => e.preventDefault(); };
+
 // ---- 鍵盤：小框開著時輸入框自己處理；整頁 Enter、換頁鍵、⌘Z、Esc 在這裡 ----
 
 function onKey(e) {
+  // 送出中、完成後：Esc 仍能關已開的抽屜（小框與確認框不在這裡處理，照舊）
+  if (e.key === 'Escape' && (s.busy || s.finished) && !s.confirming && !s.editor && s.drawer) {
+    e.preventDefault();
+    closeDrawer();
+    return;
+  }
   if (e.isComposing || e.keyCode === 229 || s.busy || s.finished) return;
   // 按住 Enter 的重複鍵不算新的一下（不然關掉確認框後會開出整頁意見）
   if (e.key === 'Enter' && e.repeat && !(e.shiftKey && e.target === $('comment'))) { e.preventDefault(); return; }
@@ -65,9 +91,12 @@ function onKey(e) {
   }
   const typing = e.target.matches('textarea, input');
   const cmd = e.metaKey || e.ctrlKey;
-  if (e.key === 'Escape' && s.editor) {
+  const inner = innermost();
+  if (e.key === 'Escape' && inner) {
+    // 和 back() 同一套次序：小框 → 抽屜（確認框已在上面處理）
     e.preventDefault();
-    closeEditor(false);
+    if (inner === 'editor') closeEditor(false);
+    else closeDrawer();
   } else if (cmd && s.editor && e.key.toLowerCase() === 'z') {
     // 小框開著：不攔，交給輸入框的原生復原／重做（只動打的字）
     $('comment').focus();
@@ -108,12 +137,19 @@ function onCommentKey(e) {
 
 // 接上所有的事件。只在 mount 時呼叫一次
 export function attach() {
+  watchBand();
   sheet.onpointerdown = onPointerDown;
   sheet.onpointermove = onPointerMove;
   sheet.onpointerup = onPointerUp;
   sheet.onpointercancel = onPointerCancel;
   addEventListener('keydown', onKey);
-  addEventListener('resize', () => scheduleDraw());
+  addEventListener('resize', () => {
+    if (!narrow()) s.drawer = '';   // 變寬了就沒有抽屜（電腦寬度用不到）
+    if (!s.files.length) return;    // 還沒載好：畫面還沒有東西可以重排
+    refresh();
+    scheduleDraw();
+  });
+  visualViewport?.addEventListener('resize', () => { placeEditor(); if (s.files.length) refresh(); });
   stage.addEventListener('scroll', scheduleDraw);
 
   $('parent').onclick = () => {
@@ -135,8 +171,15 @@ export function attach() {
   $('confirm-back').onclick = closeConfirm;
   // 點到遮罩不搶焦點：焦點留在確認框裡（連按兩下時第二下不會把焦點丟到背景）
   $('confirm').addEventListener('mousedown', e => { if (e.target === e.currentTarget) e.preventDefault(); });
-  $('confirm-send').onclick = () => { closeConfirm(); submit(); };
-  $('cancel').onclick = cancel;
+  $('confirm-send').onclick = confirmSend;
+  $('cancel').onclick = requestCancel;
+  $('undo').onclick = undo;
+  $('open-notes').onclick = () => toggleDrawer('notes');
+  // 圖讀不到：清掉錯誤、重畫；缺的那塊會再取一次（成功時 drawTiles 會清掉錯誤，失敗再顯示）
+  $('retry').onclick = () => { s.notice = null; refresh(); scheduleDraw(); };
+  $('drawer-close').onclick = closeDrawer;
+  $('page-number').onclick = () => toggleDrawer('pages');
+  $('nl').onclick = newline;
   $('phrases').replaceChildren(...PHRASES.map((phrase, i) => button(`${i + 1} ${phrase}`, () => {
     if (!typed(commentText())) return saveEditor(phrase, 'phrase');
     // 已經打了字：接在後面，不換掉。用 execCommand 才進得了復原歷史；不支援時退回直接改 value
@@ -150,6 +193,8 @@ export function attach() {
     }
     refresh();
   })));
+  keepFocus($('nl'));
+  for (const b of $('phrases').children) keepFocus(b);
   // 有字：排暫存。空字：收計時器；送過或在途的暫存才馬上存回原清單（沒暫存過就什麼都不存）
   $('comment').oninput = () => {
     refresh();

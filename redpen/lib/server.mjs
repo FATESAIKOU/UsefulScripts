@@ -18,6 +18,8 @@ const assets = {
   '/view/screen.js': ['../ui/view/screen.js', 'text/javascript; charset=utf-8'],
   '/view/input.js': ['../ui/view/input.js', 'text/javascript; charset=utf-8'],
   '/view/submit.js': ['../ui/view/submit.js', 'text/javascript; charset=utf-8'],
+  '/view/layout.js': ['../ui/view/layout.js', 'text/javascript; charset=utf-8'],
+  '/view/drawer.js': ['../ui/view/drawer.js', 'text/javascript; charset=utf-8'],
   '/core/core.js': ['../core/core.js', 'text/javascript; charset=utf-8'],
 };
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";

@@ -5,6 +5,7 @@ import { $ } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile } from './canvas.js';
 import { closeEditor } from './editor.js';
+import { narrow } from './layout.js';
 
 // 確認框開著時背景設為 inert：Tab 走不到後面的畫面
 function setBackgroundInert(on) {
@@ -18,26 +19,60 @@ function restWords() {
   return r.first === r.total ? `第 ${r.total} 張還沒有意見` : `第 ${r.first}～${r.total} 張還沒有意見`;
 }
 
-export function requestSubmit() {
-  s.wholePending = '';
-  if (s.busy || s.finished || s.confirming || !closeEditor(true)) return;
-  if (!unsentAny()) return;
-  const rest = restWords();
-  $('confirm-text').textContent = `送出 ${unsentCount()} 則意見？`;
+// 開框前的焦點：關框時還原（按鈕停用或看不到時用後備，C-209）
+let focusBack = null;
+
+// 共用的確認框：kind 是 'send' 或 'cancel'（窄版的「不送了」先再問一次）；鈕的字跟著 kind
+function ask(kind, text, rest = '') {
+  focusBack = document.activeElement;
+  $('confirm-text').textContent = text;
   $('confirm-rest').textContent = rest;
   $('confirm-rest').hidden = !rest;
-  s.confirming = true;
+  $('confirm-send').textContent = kind === 'cancel' ? '不送了' : '送出';
+  s.confirming = kind;
   setBackgroundInert(true);
   $('confirm').hidden = false;
   $('confirm-back').focus();
 }
 
+export function requestSubmit() {
+  s.wholePending = '';
+  if (s.busy || s.finished || s.confirming || !closeEditor(true)) return;
+  if (!unsentAny()) return;
+  ask('send', `送出 ${unsentCount()} 則意見？`, restWords());
+}
+
+// 電腦寬度照舊直接取消；窄版先再問一次
+export function requestCancel() {
+  s.wholePending = '';
+  if (s.busy || s.finished || s.confirming) return;
+  if (!narrow()) return cancel();
+  ask('cancel', '不送了？這次的意見不會送出。');
+}
+
+// 確認框的送出鈕：依開的是哪一種決定做什麼
+export function confirmSend() {
+  const kind = s.confirming;
+  closeConfirm();
+  if (kind === 'cancel') cancel();
+  else submit();
+}
+
 export function closeConfirm() {
-  s.confirming = false;
+  s.confirming = '';
   setBackgroundInert(false);
   $('confirm').hidden = true;
-  $('send').focus();
+  restoreFocus();
   deps.refresh();
+}
+
+// 還原焦點：小框開著時回輸入框（字在那裡）；否則回開框前的那顆；都用不了（看不到或停用）就給看得到的後備
+function restoreFocus() {
+  // body 不算：沒有焦點的時候 activeElement 是 body，還原到它等於沒還原
+  const usable = el => Boolean(el) && el !== document.body && el.isConnected && !el.disabled && el.getClientRects().length > 0;
+  const target = [s.editor ? $('comment') : null, focusBack, ...['send', 'cancel', 'open-notes'].map(id => $(id))].find(usable);
+  focusBack = null;
+  target?.focus();
 }
 
 // 送出的一張截圖：畫面自己畫（分塊的圖由 io 取，畫法同 core）
@@ -59,6 +94,7 @@ async function renderShot(fi, shot, marks) {
 export async function submit() {
   if (s.busy || s.finished || !closeEditor(true)) return;
   if (!unsentAny()) return;
+  s.drawer = '';   // 完成後抽屜不能還開著（關不掉）
   s.notice = null;
   s.busy = true;
   deps.refresh();
@@ -80,6 +116,7 @@ export async function submit() {
 }
 
 export async function cancel() {
+  s.drawer = '';
   try {
     await deps.io.cancel();
     s.finished = true;

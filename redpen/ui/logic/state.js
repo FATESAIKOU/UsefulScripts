@@ -13,7 +13,8 @@ export const s = {
   pageIndex: 0,
   editor: null,        // {target:{box,itemId,label}, index}；index 為 null 是新的一則
   added: [],           // 這次新加的意見（⌘Z 只撤這些）
-  confirming: false,   // 送出確認框開著
+  confirming: '',      // 確認框開著：'send'（送出）、'cancel'（窄版的「不送了」先再問一次）；'' 是沒開
+  drawer: '',          // 窄版的抽屜：'notes'（意見清單）、'pages'（檔與頁）；'' 是沒開（電腦寬度不用）
   sentDone: false,     // 已送出成功，畫面顯示接著圈的說明
   wholePending: '',    // 整頁意見的 Enter 按在圖還沒畫完時記下的頁（file/page）；換頁、開小框、開確認框就作廢
   busy: false,
@@ -35,6 +36,9 @@ export const unsaved = text => !s.finished && (s.files.some(f => f.savedVersion 
 export const hasSent = () => current().marks.some(m => m.sent);
 
 // 畫面上方的狀態（代碼）。次序：結束、送出中、衝突、存不到、被拒、通知、超限、小框未存、存中、已存
+// 短的狀態留在頂列；其餘要使用者看的說明，窄版改放頂列下的提示列（C-197、C-198）
+export const QUIET_CODES = Object.freeze(['saved', 'saving', 'typed', 'busy']);
+
 export function statusCode(text) {
   if (s.finished) return { code: s.finishedKind };
   if (s.busy) return { code: 'busy' };
@@ -129,6 +133,17 @@ export function undoLast() {
     return true;
   }
   return false;
+}
+
+// 撤銷能不能按：小框開著（等同取消）或還有這次新加、還在的一則
+export const canUndo = () => Boolean(s.editor) || s.added.some(m => current().marks.includes(m));
+
+// back() 關哪一層：確認框 → 小框 → 抽屜，一次一層；都沒開回 ''
+export function innermost() {
+  if (s.confirming) return 'confirm';
+  if (s.editor) return 'editor';
+  if (s.drawer) return 'drawer';
+  return '';
 }
 
 // 整檔重新再送：送過的意見拿掉「已送出」

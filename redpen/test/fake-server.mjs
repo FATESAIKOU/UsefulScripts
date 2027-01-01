@@ -57,6 +57,8 @@ const assets = {
   '/view/screen.js': ['../ui/view/screen.js', 'text/javascript'],
   '/view/input.js': ['../ui/view/input.js', 'text/javascript'],
   '/view/submit.js': ['../ui/view/submit.js', 'text/javascript'],
+  '/view/layout.js': ['../ui/view/layout.js', 'text/javascript'],
+  '/view/drawer.js': ['../ui/view/drawer.js', 'text/javascript'],
   '/core/core.js': ['../core/core.js', 'text/javascript'],
   '/fake-io.js': ['./fake-io.js', 'text/javascript'],
 };
@@ -73,6 +75,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
     aliveConnections: 0,
     draftPuts: 0,
     failCancel: false,
+    docFail: false,   // 只有 /api/doc 回 500（載入失敗的測試用）
     failSubmit: null,   // 只有 /api/submit 回這個代碼（送出時的衝突測試用）
     aliveOpen: 0,       // 目前連著的存活連線數（斷線時扣回）
     pageHold: null,
@@ -116,7 +119,7 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
       res.on('close', () => { streams.delete(res); state.aliveOpen--; state.onAlive?.(); });
       return;
     }
-    if (path === '/api/doc') return json(200, { files: state.files });
+    if (path === '/api/doc') return state.docFail ? fail('internal') : json(200, { files: state.files });
     if (path.startsWith('/api/page/')) {
       if (state.pageFail) { res.statusCode = 500; return res.end(); }
       if (state.failOnce === path) { state.failOnce = null; res.statusCode = 500; return res.end(); }

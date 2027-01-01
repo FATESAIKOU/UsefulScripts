@@ -1,9 +1,10 @@
 // 畫面的清單與頁（view）：檔案、頁縮圖、意見清單、狀態列；換頁、跳到某則意見。
-import { COMMENT_LIMIT, s, current, pagesBefore, hasSent, canSend, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
+import { COMMENT_LIMIT, QUIET_CODES, s, current, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
 import { closeEditor, openEditor, commentText } from './editor.js';
+import { syncLayout, narrow } from './layout.js';
 
 // 狀態與通知的字句（中文只在這裡）
 const CONFLICT = {
@@ -22,6 +23,8 @@ const TEXT = {
   saving: '儲存中',
   saved: '已存',
 };
+// 窄版頂列只用短句（不會被截成「…」）；電腦寬度的字不變
+const SHORT = { typed: '打字中', saving: '存檔中', saved: '已存' };
 const NOTICE = {
   tile_failed: () => '圖片載入失敗',
   open_failed: n => `打不開：${n.message}`,
@@ -34,15 +37,56 @@ export function statusLine() {
   const st = statusCode(commentText());
   if (st.code === 'notice') return NOTICE[st.notice.code]?.(st.notice) ?? CONFLICT[st.notice.code];
   if (st.code === 'over_limit') return `小框裡的字超過 ${COMMENT_LIMIT} 字（目前 ${st.count} 字），請縮短；字沒有被動過`;
+  if (narrow() && SHORT[st.code]) return SHORT[st.code];
   return CONFLICT[st.code] ?? TEXT[st.code];
 }
 
+// 頂列的狀態、頂列下的提示列、再試一次：一個函式寫（refresh 與載入失敗都呼叫；沒有檔時也不丟錯）
+export function showStatus() {
+  const text = commentText();
+  const line = statusLine();
+  // 短的留在頂列；要看的說明，窄版時改放頂列下的提示列（同一段字，#status 仍照舊有全文）
+  const banner = !QUIET_CODES.includes(statusCode(text).code);
+  $('status').textContent = line;
+  $('notice').textContent = line;
+  $('notice').hidden = !banner;
+  $('retry').hidden = s.notice?.code !== 'tile_failed';
+  syncLayout(banner, !$('retry').hidden);
+}
+
+// 提示列的實際高寫到 --banner，圖區的頂端跟著它；高度變了才寫、才重畫（文字換行、內容增減、視窗寬度都會讓它變）
+export function watchBand() {
+  const band = $('band');
+  const fit = () => {
+    const value = `${band.offsetHeight}px`;
+    if (document.documentElement.style.getPropertyValue('--banner') === value) return;
+    document.documentElement.style.setProperty('--banner', value);
+    if (s.files.length) scheduleDraw();   // 還沒有檔（剛開的觀察器第一次會呼叫）就不畫
+  };
+  new ResizeObserver(fit).observe(band);
+}
+
+// 控制鈕停用規則：busy 或完成時全部停用，但抽屜的開關與頁碼不停（看清單、換頁鈕本身照舊）
+const KEEP_ENABLED = new Set(['drawer-close', 'page-number', 'open-notes']);
+
 export function refresh() {
-  $('status').textContent = statusLine();
+  const text = commentText();
+  showStatus();
   $('done').hidden = !s.sentDone;
-  $('send').disabled = !canSend(commentText());
+  $('send').disabled = !canSend(text);
   $('resend').hidden = !hasSent();
-  for (const control of document.querySelectorAll('button:not(#send)')) control.disabled = s.busy || s.finished;
+  for (const control of document.querySelectorAll('button:not(#send)')) {
+    if (!KEEP_ENABLED.has(control.id)) control.disabled = s.busy || s.finished;
+  }
+  $('undo').disabled = s.busy || s.finished || !canUndo();
+  // 這一頁的標題與抽屜的標題（電腦寬度不顯示）；送出鈕的則數用 data-n 由 CSS 接在字後面
+  $('page-title').textContent = `意見 ${current().marks.filter(m => m.page === s.pageIndex + 1).length}`;
+  $('open-notes').textContent = '▲';
+  document.querySelector('#notes h2 .cnt').textContent = ` ${current().marks.length}`;
+  $('send').dataset.n = String(unsentCount());
+  // 超過字數的提示放在輸入框下面（短版時狀態列看不到）
+  $('limit').hidden = !overLimit(text);
+  $('limit').textContent = `超過 ${COMMENT_LIMIT} 字（目前 ${lengthOf(text)} 字），請縮短；字沒有被動過`;
 }
 
 function fileButton(item, i) {
@@ -97,12 +141,13 @@ function drawThumb(thumb, f, p) {
   });
 }
 
-function noteRow(mark, i, number) {
+// 一則意見的列：清單（抽屜）與這一頁的意見（strip）共用；strip 沒有「刪」，小字只有名稱
+function noteRow(mark, i, number, strip = false) {
   const row = document.createElement('div');
   row.className = mark.sent ? 'note sent' : 'note';
   const dot = document.createElement('i');
   dot.textContent = number ? String(number) : '—';
-  const where = button(`第 ${pagesBefore() + mark.page} 頁　${mark.label}${mark.sent ? '　已送出過' : ''}`, () => jumpTo(i), 'where');
+  const where = button(strip ? mark.label : `第 ${pagesBefore() + mark.page} 頁　${mark.label}${mark.sent ? '　已送出過' : ''}`, () => jumpTo(i), 'where');
   const del = button('刪', () => {
     if (!closeEditor(true)) return;
     removeMark(i);
@@ -120,8 +165,10 @@ function noteRow(mark, i, number) {
     if (m.box) live.pendingJump = m.box;   // 捲到框，小框開在框旁（畫好之後才捲，同清單的跳轉）
     openEditor(m, i, m.comment);
   }, 'say');
-  row.append(dot, where, del, say);
-  if (mark.sent) {
+  // 手機的列把名稱接在意見文字下面（CSS 讀 data-name），所以那顆名稱鈕在手機不顯示；點文字一樣會跳到框
+  say.dataset.name = where.textContent;
+  row.append(dot, where, ...(strip ? [] : [del]), say);
+  if (mark.sent && !strip) {
     row.append(button('再送', () => {
       delete mark.sent;
       deps.sync.dirty(current());
@@ -148,6 +195,7 @@ export function render() {
   const numbers = new Map();
   f.marks.forEach((mark, i) => { if (!mark.sent) numbers.set(i, numbers.size + 1); });
   $('list').replaceChildren(...f.marks.map((mark, i) => noteRow(mark, i, numbers.get(i))));
+  $('page-list').replaceChildren(...f.marks.map((mark, i) => (mark.page === s.pageIndex + 1 ? noteRow(mark, i, numbers.get(i), true) : null)).filter(Boolean));
   refresh();
   scheduleDraw();
 }
