@@ -10,6 +10,10 @@ import { openBrowser, openPage } from './browser.mjs';
 // 可視範圍（用 #stage 的框）裡至少一塊、而且每一塊都畫好（visibleReady 的條件；只等一塊不夠，鄰塊晚畫好就收不到點擊）
 export const ALL_VISIBLE_DRAWN = "(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const vis = [...document.querySelectorAll('#sheet canvas')].filter(c => { const r = c.getBoundingClientRect(); return r.bottom > sr.top && r.top < sr.bottom; }); return vis.length > 0 && vis.every(c => c.dataset.drawn !== undefined); })()";
 
+// 等排好的畫格跑完（兩個 requestAnimationFrame）。點清單的跳轉是在下一個畫格才捲（pendingJump），
+// 在那之前自己改 scrollTop，遲來的捲動會把位置蓋掉。
+export const frames = page => page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+
 export const DOC = "fetch('/api/doc', { headers: { 'x-redpen-token': sessionStorage.getItem('redpen-token') } }).then(r => r.json())";
 
 // 版面的數字：畫布的顯示寬、捲動能力、舞台的可視寬高（都是畫面上的 CSS 像素）

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { openPage } from './browser.mjs';
 import { grayPng, fakeServer } from './fake-server.mjs';
-import { setupUi, LAYOUT } from './ui-helpers.mjs';
+import { setupUi, LAYOUT, frames } from './ui-helpers.mjs';
 
 const { browser, start, openUi } = await setupUi('redpen-ui-page-');
 // 假伺服器：測試中途失敗（例如開頁面逾時）時在檔案結束前收掉，不讓行程留住測試行程（close 重複呼叫是安全的）
@@ -13,7 +13,6 @@ after(() => Promise.all(fakes.map(s => s.close())));
 async function fake(options) { const s = await fakeServer(options); fakes.push(s); return s; }
 
 // 等兩個畫格：排程中的重畫都做完
-const frames = page => page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
 
 
 // 有透明度的 PNG（RGBA）；fn(x, y) 回 [r, g, b, a]

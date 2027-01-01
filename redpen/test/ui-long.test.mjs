@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { grayPng } from './fake-server.mjs';
-import { setupUi, ALL_VISIBLE_DRAWN, DOC, LAYOUT } from './ui-helpers.mjs';
+import { setupUi, ALL_VISIBLE_DRAWN, DOC, LAYOUT, frames } from './ui-helpers.mjs';
 
 const { start, openUi } = await setupUi('redpen-ui-long-');
 
@@ -390,7 +390,8 @@ test('C-120 小框已開著時點同一則的意見文字：框捲進可視範�
     await page.waitFor("!document.querySelector('#editor').hidden && document.getElementById('comment').value === '舊字'");
     // 打到一半（還沒存）
     await page.type('打到一半');
-    // 捲到另一端：框跑出可視範圍
+    // 捲到另一端：框跑出可視範圍。先等排好的跳轉畫格跑完（點清單的捲動是下一個畫格才做），不然遲來的捲動會把位置捲回去。
+    await frames(page);
     await page.evaluate("document.getElementById('stage').scrollTop = document.getElementById('stage').scrollHeight");
     const inView = `(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); const top = r.top + ${box[1]} * r.width / 2560; return top >= sr.top && top <= sr.bottom; })()`;
     await page.waitFor(`!(${inView})`);
