@@ -1,0 +1,13 @@
+[
+  "core/core.js",
+  "ui/app.js",
+  "ui/logic/state.js",
+  "ui/logic/sync.js",
+  "ui/view/deps.js",
+  "ui/view/dom.js",
+  "ui/view/canvas.js",
+  "ui/view/editor.js",
+  "ui/view/screen.js",
+  "ui/view/input.js",
+  "ui/view/submit.js"
+]

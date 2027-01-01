@@ -9,7 +9,16 @@ const assets = {
   '/desktop.js': ['../ui/desktop.js', 'text/javascript; charset=utf-8'],
   '/io-http.js': ['../ui/io-http.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['../ui/style.css', 'text/css; charset=utf-8'],
-  '/core.js': ['../core/core.js', 'text/javascript; charset=utf-8'],
+  '/logic/state.js': ['../ui/logic/state.js', 'text/javascript; charset=utf-8'],
+  '/logic/sync.js': ['../ui/logic/sync.js', 'text/javascript; charset=utf-8'],
+  '/view/deps.js': ['../ui/view/deps.js', 'text/javascript; charset=utf-8'],
+  '/view/dom.js': ['../ui/view/dom.js', 'text/javascript; charset=utf-8'],
+  '/view/canvas.js': ['../ui/view/canvas.js', 'text/javascript; charset=utf-8'],
+  '/view/editor.js': ['../ui/view/editor.js', 'text/javascript; charset=utf-8'],
+  '/view/screen.js': ['../ui/view/screen.js', 'text/javascript; charset=utf-8'],
+  '/view/input.js': ['../ui/view/input.js', 'text/javascript; charset=utf-8'],
+  '/view/submit.js': ['../ui/view/submit.js', 'text/javascript; charset=utf-8'],
+  '/core/core.js': ['../core/core.js', 'text/javascript; charset=utf-8'],
 };
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const statusCodes = { 400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 413: 'too_large', 500: 'internal' };

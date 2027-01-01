@@ -39,7 +39,7 @@ redpen/
   lib/hold.mjs    只供測試的停點（沒設 REDPEN_TEST_HOLD 就不動作）
   lib/safe.mjs    印到 stderr 或錯誤訊息前，把控制字元跳脫掉
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
-  ui/             index.html、desktop.js（電腦版入口）、app.js（畫面）、io-http.js（電腦版的傳輸）、style.css
+  ui/             index.html、desktop.js（電腦版入口）、app.js（組裝）、logic/（狀態與決定）、view/（畫面）、io-http.js（電腦版的傳輸）、shared-files.json（手機會一起拷的檔）、style.css
   package.json    只有 `"type": "module"`
   test/  README.md  AI-USAGE.md  DESIGN.md
 ```
@@ -54,11 +54,19 @@ redpen/
 | `desktop-core` | 電腦版專用的接回、截圖切法、回饋組裝（為什麼不在 `core`：手機回覆不用，C-200） | 畫圖、讀寫檔、UI |
 | `reply` | 讀 `redpen.json`、檢查外形 | 讀圖、寫任何檔 |
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
-| `ui/app.js` | 畫面、互動、存檔狀態、用 `core` 畫截圖；圖、存、送、取消都經傳進來的 `io` | 碰網路、讀 token、決定存哪、組 JSON、顯示任何原始 HTML |
+| `ui/app.js` | 組裝：建立存檔（`sync`）、接上 logic 與 view、匯出 `mount(io)` → `{ back, flush, dirty }` | 做決定、碰網路、讀 token、組 JSON、顯示任何原始 HTML |
+| `ui/logic/state.js` | 選頁、小框、復原、未送出、能不能換頁、開始位置、狀態代碼、意見的 id；只回代碼與數字，不含中文 | 碰 DOM、網路、計時器、量尺寸（C-170） |
+| `ui/logic/sync.js` | 草稿的存、重試、送出前確認存好；傳輸、通知、計時器用參數傳進來 | 碰網路、畫面（C-174） |
+| `ui/view/screen.js` | 檔案與頁的清單、頁縮圖、意見清單、狀態列的字句、換頁與跳到意見 | 畫圖、小框的位置 |
+| `ui/view/canvas.js` | 分塊畫布、解碼圖的快取、畫框、座標換算（圖經 `io.tile`） | 決定選哪頁、存與送 |
+| `ui/view/editor.js` | 小框：開、收、存成一則、位置、整頁意見 | 存草稿的傳輸 |
+| `ui/view/input.js` | 指標（綁在 `#sheet`）、鍵盤、按鈕與短語的接線 | 決定（由 logic 與其他 view 檔做） |
+| `ui/view/submit.js` | 確認框、送出（截圖由畫面畫、上傳經 `io`）、不送了 | 傳輸的細節 |
+| `ui/view/deps.js`、`ui/view/dom.js` | 共用的接頭（`io`、`sync`、重畫、存檔）與 DOM 小工具 | 決定 |
 | `ui/io-http.js` | 連本機服務：token、路徑、標頭、存活連線（C-165、C-166） | 畫面、存檔狀態 |
-| `ui/desktop.js` | 電腦版入口：建立 `io`、啟動畫面、離頁與回頁的事件 | 畫面邏輯 |
+| `ui/desktop.js` | 電腦版入口：建立 `io`、呼叫 `mount`、離頁與回頁的事件 | 畫面邏輯 |
 
-依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, desktop-core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器；`pptx` 另用 `page` 開分頁、`run` 起 officecli）；`result → {core, desktop-core, store, hold}`；`desktop-core → core`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`chrome → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
+依賴（由外往內，C-169）：`ui/logic` 只 import `logic`、`core`；`ui/view` 只 import `logic`、`view`、`core`；`ui/app.js` 只 import `logic`、`view`、`core`；`io-http.js` 不 import 畫面。`view` 內的檔共用 `deps.js` 的接頭，不互相 import 成循環。依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, desktop-core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器；`pptx` 另用 `page` 開分頁、`run` 起 officecli）；`result → {core, desktop-core, store, hold}`；`desktop-core → core`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`chrome → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
 
 | SOLID | 結果 |
 |---|---|
@@ -218,7 +226,7 @@ type ApiError  = {error:ErrorCode; message:string}
 
 | 方法 路徑 | 請求本體 | 成功 | 錯誤（共通的見下） |
 |---|---|---|---|
-| `GET /`、`/desktop.js`、`/app.js`、`/io-http.js`、`/style.css`、`/core.js` | — | 200 固定靜態檔（`text/html`、`text/javascript`、`text/css`，`charset=utf-8`） | |
+| `GET /`、`/desktop.js`、`/app.js`、`/io-http.js`、`/style.css`、`/logic/*.js`、`/view/*.js`、`/core/core.js` | — | 200 固定靜態檔（`text/html`、`text/javascript`、`text/css`，`charset=utf-8`） | |
 | `POST /api/session` | `{code:string}` | 200 `{token:string}` | 403 碼不對或用過 |
 | `GET /api/doc` | — | 200 `Doc` | |
 | `GET /api/page/<f>/<p>/<t>` | — | 200 該塊圖的位元組（`image/png`；圖片檔是原檔與它的 `image/*`） | 404 超出範圍 |
@@ -300,7 +308,7 @@ export function drawShot(ctx:Ctx, tiles:Tile[], shot:Shot, marks:Numbered[], uni
 
 `clamp`、`center`、`inside`、`box`、`shotBox` 匯出只給 `lib/desktop-core.mjs` 用（它們是幾何，沒有電腦版的格式在裡面）。
 
-`lib/desktop-core.mjs` 的簽章與型別在 `lib/desktop-core.d.ts`：`rebind`、`restore`、`planShots`、`buildFeedback`（同原本的簽章），以及 `ShotFile`、`FeedbackInput`、`Screenshot`、`FeedbackComment`、`Feedback`。
+`lib/desktop-core.mjs` 的簽章與型別在 `lib/desktop-core.d.mts`：`rebind`、`restore`、`planShots`、`buildFeedback`（同原本的簽章），以及 `ShotFile`、`FeedbackInput`、`Screenshot`、`FeedbackComment`、`Feedback`。
 
 **共通**：座標是該頁圖的像素，`page` 從 1 起。不改傳入的東西。不看 `sent`、不驗輸入（兩者是 `result` 的事）。字數與截斷以 Unicode 碼點計。下文「夾進頁內」：`left = min(max(x, 0), W−1)`、`right = max(min(x+w, W), left+1)`，上下同理。
 
@@ -712,12 +720,12 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-40 端到端（非紅底的圖）：截圖在 `box_px` 四邊上是紅色，沒撞到時編號圓點在框角。
 - C-126 `planShots`，`H > hmax` 的頁有整頁意見：`H ≤ 2·hmax` → 一張 `y0` 0、`h` H、`scale` 1600/H；`H > 2·hmax` → 一張 `y0` 0、`h` hmax、`scale` s。兩者都排最後、`ns` 是全部整頁意見。邊界：寬 500 時 H＝3200／3201，寬 2560（HTML 的實際寬）時 H＝5120／5121，寬 3000 時 H＝6000／6001。`H ≤ hmax` 的頁不變。
 - C-127 `H > 2·hmax` 且上下顏色不同的頁做整頁意見，圈選送出與 `render` 兩條路各自產出的 PNG：寬 `min(W, 1600)`、`region` `[0, 0, W, hmax]`、下半部取樣點仍是頁面頂端那段的顏色。`AI-USAGE.md` 寫明這種圖只有最上面一段（審查看文字）。
-- C-41 `core.js` 沒有 `import`、不提 `document`／`window`／`Date`／`Math.random`，Node 可直接載入，兩份 `vectors.json` 全過。
+- C-41 `core.js` 沒有 `import`、不提 `document`／`window`／`Date`／`Math.random`，Node 可直接載入。`core/vectors.json` 只由 `core.js` 的函式跑，`lib/desktop-vectors.json` 只由 `desktop-core.mjs` 的函式跑（各自的檔，不合併；放錯檔就紅）。
 - C-42 `hitTest` 取容許距離內面積最小者、同面積取後者；框到多個 → 名稱為「…等 N 個」。
 - C-52 `rebind`：元素還在、和框對得上（C-128）、名稱相符 → 保留 `itemId`；否則 null；框與 `sent` 不動。
 - C-128 `rebind` 的對得上：元素中心在框內而框中心在元素框外（大框裡的小元素）→ 保留；框中心在元素框內而元素中心在框外（大元素裡的小框、比頁面寬的元素）→ 保留；框中心正好在元素框的角上也保留；兩個中心都對不上 → null。
 - C-200 `core` 不匯出 `rebind`、`restore`、`planShots`、`buildFeedback`；它們在 `lib/desktop-core.mjs`（第 7 節）。
-- C-201 `drawShot` 的第 5 個參數 `unit`：有傳 → 圓點半徑 `10·unit`、編號字 `12·unit`、線寬 `3·unit`；沒傳與原來一樣（圖寬 640 時半徑 10、線寬 3）。
+- C-201 `drawShot` 的第 5 個參數 `unit`：有傳 → 圓點半徑 `10·unit`、編號字 `12·unit`、線寬 `3·unit`；沒傳與原來一樣（圖寬 640 時半徑 10、線寬 3）；傳 `null` 當沒給，畫得與沒傳一樣（紅框不消失）。整頁意見（`box:null`）的起點也照 `unit`：圖寬 640、高 400、`unit` 2 時圓點在 (20, 372)，半徑 20（C-201 的整頁意見一則）。
 - C-202 `restore` 換版後：`itemId` 指到已不存在的元素 → 清成 null；框與其餘欄位不動（`rebind` 在 `restore` 的尾巴上，少了它舊的 `itemId` 會留著）。
 - C-91 `restore`：頁內的框原樣；部分超出 → 交集、四個整數、寬高 ≥1；整個在頁外 → `box: null`、`itemId: null`。`comment`、`label`、`input`、`sent` 一字不動；`moved` 等於 `box` 被改的則數；不改傳入的東西。結果都通過 C-32。
 - C-58 兩則同框、圖放得下：兩圓點不重疊且不出圖；1×1 的圖同框兩則：不丟例外、各有 `n`、截圖仍 1×1。
@@ -799,7 +807,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - **C-161** 網頁用到的素材（同資料夾，含子資料夾；白名單副檔名）：70 MiB 過、拍得出一頁、沒有警告（真的 Chrome）；資料夾裡沒被網頁用到的 71 MiB 大檔 → 照常拍、沒有警告；被用到的 71 MiB → 拍圖立刻失敗（不等 30 秒逾時），訊息含相對路徑與「超過 70 MiB」；CLI 結束碼 1、stdout 空、不建輸出資料夾、stderr 沒有 `redpen: http`（沒有開埠）。先看大小再讀，超過的不進記憶體。
 - **C-162** 圖片檔（`.png`、`.jpg`、`.jpeg`、`.webp`、`.gif`）位元組超過 70 MiB → `check` 拒絕（不開 Chrome），訊息含「檔案太大」「70 MiB」「改小」，`redpen` 與 `redpen render` 都是：結束碼 1、stdout 空、不建輸出資料夾；正好 70 MiB 過、多 1 位元組就拒絕（PNG、JPEG）。69 MiB 的 PNG 與 JPEG 開得了、解碼出圖、沒有警告（真的 Chrome）。文字檔上限用位元組算：24Mi 個日文字（約 72 MiB 位元組、字數少於 70 MiB）→ 拒絕。網頁引用的白名單外大檔（71 MiB 影片）不是素材：照常拍、沒有警告。素材超限而頁面 load 不觸發（素材請求在 load 之前就到）→ 拍圖立刻失敗，第一段的 30 秒計時器同時清掉。
 
-**畫面與傳輸的界線**（C-163 至 C-167）。畫面（`app.js`）經 `start(io)` 拿傳輸；電腦版的 `io` 在 `io-http.js`，入口 `desktop.js` 建立它並接離頁事件。
+**畫面與傳輸的界線**（C-163 至 C-167）。畫面（`app.js`）經 `mount(io)` 拿傳輸；電腦版的 `io` 在 `io-http.js`，入口 `desktop.js` 建立它並接離頁事件。
 
 ```ts
 interface RedpenIo {
@@ -821,13 +829,26 @@ interface RedpenIo {
 - **C-165** 電腦版的 HTTP 動作照舊：存草稿、`plan`、取圖、上傳截圖、`submit` 的方法、路徑、`X-Redpen-Token` 與順序不變；`cancel` 同樣帶 token。
 - **C-166** `pagehide` 中止存活連線且不重連；`pageshow`（`persisted`）後再連一條。
 - **C-167** 衝突字句：存草稿收到 `stale_page`、`published`，送出收到 `stale_plan`，畫面顯示第 6 節對應的說明，未存的字與意見留著（`taken_over` 見 C-47）。
+- **C-168** logic 在沒有網頁的 Node 直接載入（測試前 `fetch` 換成會丟錯）：狀態代碼的次序、小框的字成為一則、撤銷、換頁的目標、還沒有意見的頁、開始位置、未存與能不能送。`test/layers.test.mjs` 的單元測試；改壞（例如 `statusCode` 把已存排在超限之前）會紅。
+- **C-169** 依賴方向：`logic` 只 import `logic`、`core`；`view` 只 import `logic`、`view`、`core`；`app.js` 只 import `logic`、`view`、`core`；`io-http.js` 不 import 畫面。掃描 import 語句（只允許相對路徑，認不得的檔也算錯）；例如 logic 加一行 `import` 畫面的檔就紅。
+- **C-170** logic 沒有 `document`、`window`、`fetch`、`sessionStorage`、`location`、`visualViewport`、`addEventListener`、`requestAnimationFrame`、計時器（`setTimeout`、`clearTimeout`）、`getBoundingClientRect`、`dataset`、`client*`、`offset*`、`scroll*`、`inner*`。掃描時註解不算；中文字不查。
+- **C-171** 共用檔（`ui/shared-files.json` 列的檔）不含 `fetch`、`eval`、`new Function`、動態 `import(`、`innerHTML`、`insertAdjacentHTML`、外部網址。每一項各有改壞會紅的證據。
+- **C-172** 共用清單：列的檔都存在；清單內的檔只 import 清單內的檔；`logic`、`view`、`app.js`、`core/core.js` 都在清單裡（手機才不會少拷）。
+- **C-173** 每則意見有穩定的 `id`：畫面新增時給、改的時候保留、載入時沒有的補上、有的不換；送出內容不變（伺服器的驗證不收 `id`，`validateMarks` 只取已知欄位）。
+- **C-174** 草稿存檔（`logic/sync.js`，傳輸與計時器用參數傳進來）：存成功標已存；存不到用計時器 1500 ms 重送；衝突代碼停下、不重試；`bad_request` 標被拒、不重試；送出前三次存不到就丟 `unsaved`。
+- **C-175** 畫面的每個檔不超過 300 行（`ui/app.js`、`ui/desktop.js`、`ui/io-http.js`、`ui/logic/`、`ui/view/` 底下的檔）。超過要在這裡寫理由；目前沒有超過的。
+- **C-176** `mount` 回傳的 `back`：先關確認框、再關小框，關了回 `true`，沒有可關的回 `false`；`dirty()` 看小框的字與未存的版號；`flush()` 把小框的字存成一則，並把草稿存到最新版。電腦版不自動呼叫它們（`test/ui-io.test.mjs`，假 io 的頁）。
+- **C-177** 重新整理後仍認得連線：網址的代碼換成 token 後存進 `sessionStorage`，重新整理後不用代碼也讀得到畫面（狀態列是「已存」）。改壞（不存 token）會紅。
+- **C-178** 網址的一次性代碼兌換後清掉：網址列的 hash 不再有 `c=`。改壞（不呼叫 `history.replaceState`）會紅。
+- **C-179** `pageshow` 只在 `persisted` 為真時重連：`persisted` 為假時不連、也不送任何請求；為真時送一條 `/api/alive`。改壞（不看 `persisted`）會紅。
+- **C-180** 取圖失敗不當成功：圖拿不到時狀態列顯示「圖片載入失敗」，畫布沒有畫上（沒有 `dataset.drawn`），不顯示「已存」。改壞（失敗時回一張合法的 PNG）會紅。
 
 ## 14. 測試
 
 - `core`：純單元測試＋`vectors.json`，畫圖用記錄呼叫的假 ctx。
 - 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish|teardown` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
 - `REDPEN_RENDER_TIMEOUT_MS` 只供測試，改每一段逾時與 PDF 兩個子行程合計逾時的毫秒數；不是設定項，`--help` 與 README 不寫。
-- 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。畫面與傳輸的界線（C-163～C-167）在 `test/ui-io.test.mjs`；假 `io` 的頁由假服務的 `/fake-io.html` 載入 `test/fake-io.js`。
+- 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。畫面與傳輸的界線（C-163～C-167、C-176～C-180）在 `test/ui-io.test.mjs`；畫面的層次、依賴方向與共用檔（C-168～C-175）在 `test/layers.test.mjs`（純 Node）；假 `io` 的頁由假服務的 `/fake-io.html` 載入 `test/fake-io.js`。
 - `render`：不監聽埠＝stderr 沒有 `redpen: http` 行，且用 `--import` 讓 `listen` 一呼叫就拋錯時仍回 0；不開視窗＝`CHROME` 指向「記下參數再轉給真 Chrome」的包裝，只被呼叫一次、帶 `--headless`、沒有 `http` 網址。停點靠標準輸入放行，所以停點測試的 `--marks` 用檔案。
 - skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。
 - PDF／PPTX：缺工具時印「略過」；CI 設 `REDPEN_REQUIRE_ALL=1`，缺就紅。

@@ -1,7 +1,7 @@
 // 假 io 的入口（只由 fake-server 的 /fake-io.html 載入）：畫面照常啟動，傳輸是這裡的假物件，不碰網路。
 // 呼叫紀錄放在 window.__calls，測試從頁面讀。
-import { start } from '/app.js';
-import { numberMarks } from '/core.js';
+import { mount } from '/app.js';
+import { numberMarks } from '/core/core.js';
 import { planShots } from '/lib/desktop-core.mjs';
 
 // 任何 fetch 都是錯的：畫面只該經 io 拿圖、存、送
@@ -28,7 +28,7 @@ const doc = {
 };
 let saved = [];
 
-start({
+const screen = mount({
   async load() {
     return doc;
   },
@@ -57,3 +57,5 @@ start({
   close() {},
   resume() {},
 });
+// 測試用：從頁面呼叫 back、flush、dirty
+window.__screen = screen;

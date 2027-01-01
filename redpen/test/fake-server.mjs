@@ -46,9 +46,17 @@ const assets = {
   '/desktop.js': ['../ui/desktop.js', 'text/javascript'],
   '/io-http.js': ['../ui/io-http.js', 'text/javascript'],
   '/style.css': ['../ui/style.css', 'text/css'],
-  '/core.js': ['../core/core.js', 'text/javascript'],
   // 電腦版專用的模組由假 io 的頁載入；它 import '../core/core.js'，瀏覽器裡解析成 /core/core.js
   '/lib/desktop-core.mjs': ['../lib/desktop-core.mjs', 'text/javascript'],
+  '/logic/state.js': ['../ui/logic/state.js', 'text/javascript'],
+  '/logic/sync.js': ['../ui/logic/sync.js', 'text/javascript'],
+  '/view/deps.js': ['../ui/view/deps.js', 'text/javascript'],
+  '/view/dom.js': ['../ui/view/dom.js', 'text/javascript'],
+  '/view/canvas.js': ['../ui/view/canvas.js', 'text/javascript'],
+  '/view/editor.js': ['../ui/view/editor.js', 'text/javascript'],
+  '/view/screen.js': ['../ui/view/screen.js', 'text/javascript'],
+  '/view/input.js': ['../ui/view/input.js', 'text/javascript'],
+  '/view/submit.js': ['../ui/view/submit.js', 'text/javascript'],
   '/core/core.js': ['../core/core.js', 'text/javascript'],
   '/fake-io.js': ['./fake-io.js', 'text/javascript'],
 };

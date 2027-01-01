@@ -1,0 +1,93 @@
+// 小框（view）：開、收、存成一則，小框貼在框旁邊；整頁意見。決定（字數、有沒有小框）在 logic。
+import { parentOf } from '../../core/core.js';
+import { s, current, page, pageKey, typed, overLimit, commitEditor } from '../logic/state.js';
+import { $ } from './dom.js';
+import { deps } from './deps.js';
+import { clientBox, visibleReady } from './canvas.js';
+
+export const commentText = () => $('comment').value;
+
+// 小框放在框旁邊：右、左、下、上，哪邊放得下用哪邊；都放不下就貼著視窗邊
+export function placeEditor() {
+  if (!s.editor) return;
+  const el = $('editor');
+  const box = s.editor.target.box;
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  const clamp = (v, max) => Math.min(Math.max(v, 8), Math.max(8, max));
+  if (!box) {
+    el.style.left = `${clamp((innerWidth - w) / 2, innerWidth - w - 8)}px`;
+    el.style.top = `${clamp((innerHeight - h) / 2, innerHeight - h - 8)}px`;
+    return;
+  }
+  const { left, top, right, bottom } = clientBox(box);
+  const spots = [[right + 12, top], [left - w - 12, top], [left, bottom + 12], [left, top - h - 12]];
+  const fits = ([x, y]) => x >= 8 && y >= 8 && x + w <= innerWidth - 8 && y + h <= innerHeight - 8;
+  const [x, y] = spots.find(fits) || spots[0];
+  el.style.left = `${clamp(x, innerWidth - w - 8)}px`;
+  el.style.top = `${clamp(y, innerHeight - h - 8)}px`;
+}
+
+export function openEditor(target, index = null, text = '') {
+  s.wholePending = '';
+  if (s.busy || s.finished) return;
+  s.editor = { target: { box: target.box, itemId: target.itemId, label: target.label }, index };
+  $('target').textContent = target.label;
+  const item = page().items.find(x => x.id === target.itemId);
+  $('parent').hidden = !(item && parentOf(page(), item));
+  $('comment').value = text;
+  $('editor').hidden = false;
+  placeEditor();
+  deps.render();
+  $('comment').focus();
+}
+
+// 收起小框時先離開焦點：不然隱藏中的輸入框還拿著焦點，快速按的鍵會被它吃掉
+export function closeBox() {
+  s.editor = null;
+  $('comment').blur();
+  $('editor').hidden = true;
+  $('comment').value = '';
+  // value 清空不會清掉復原歷史：移出再插回，下一個小框的 ⌘Z 就碰不到這一框的字
+  const box = $('comment'), after = box.nextSibling, parent = box.parentNode;
+  box.remove();
+  parent.insertBefore(box, after);
+}
+
+// 回傳 false 表示小框還留著（字超過上限），呼叫端不要換頁、不要刪東西
+export function closeEditor(commit = false) {
+  if (!s.editor) return true;
+  if (commit && typed(commentText())) {
+    if (overLimit(commentText())) return false;
+    saveEditor(commentText(), 'typed');
+    return true;
+  }
+  closeBox();
+  deps.render();
+  return true;
+}
+
+// 小框的字成為一則（或改舊的一則）：存進草稿，收起小框
+export function saveEditor(text, input) {
+  const f = current();
+  if (!commitEditor(text, input)) return;
+  closeBox();
+  deps.dirty(f);
+  deps.render();
+}
+
+export function openWhole() {
+  if (s.busy || s.finished) return;
+  // 圖還沒畫完：記下來，畫好後補開，不默默丟掉這一下
+  if (!visibleReady()) { s.wholePending = pageKey(); return; }
+  if (!closeEditor(true)) return;
+  openEditor({ box: null, itemId: null, label: '整頁' });
+}
+
+// 畫完一輪後：整頁意見的 Enter 若記在這一頁，補開（換了頁或已開小框就作廢）
+export function flushWhole() {
+  if (!(visibleReady() && s.wholePending)) return;
+  const want = s.wholePending;
+  s.wholePending = '';
+  if (want === pageKey() && !s.editor && !s.confirming) queueMicrotask(openWhole);
+}

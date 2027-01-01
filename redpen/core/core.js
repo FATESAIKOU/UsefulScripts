@@ -64,7 +64,7 @@ export function drawShot(ctx, tiles, shot, marks, unit) {
   }
   const selected=marks.filter(m=>shot.ns.includes(m.n)).sort((a,b)=>a.n-b.n);
   // unit：一個螢幕像素等於幾個圖像素；有傳就圓點、編號字、線寬都照它放大，沒傳照圖寬算
-  const u=unit ?? Math.max(1,shot.width/640), r=10*u, lw=unit===undefined?Math.max(1,Math.round(2.5*u)):3*unit;
+  const u=unit ?? Math.max(1,shot.width/640), r=10*u, lw=unit==null?Math.max(1,Math.round(2.5*u)):3*unit;
   ctx.fillStyle='#d9351f';
   for (const m of selected) if (m.box) {
     const [x,y,w,h]=shotBox(shot,m.box), t=Math.min(lw,w,h);

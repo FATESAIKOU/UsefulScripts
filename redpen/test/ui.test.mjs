@@ -87,7 +87,8 @@ t('C-31 檔名、元素文字、意見裡的 <img onerror> 在畫面上是字', 
 });
 
 t('C-31 ui 原始碼沒有 innerHTML、insertAdjacentHTML、eval', async () => {
-  for (const file of ['index.html', 'app.js', 'style.css']) {
+  // 畫面的每個檔（含電腦版的傳輸與入口、新拆的 logic、view）；新檔要加進來
+  for (const file of ['index.html', 'style.css', 'desktop.js', 'io-http.js', 'app.js', 'logic/state.js', 'logic/sync.js', 'view/deps.js', 'view/dom.js', 'view/canvas.js', 'view/editor.js', 'view/screen.js', 'view/input.js', 'view/submit.js']) {
     assert.doesNotMatch(await readFile(new URL(`../ui/${file}`, import.meta.url), 'utf8'), /innerHTML|insertAdjacentHTML|\beval\s*\(/);
   }
 });
