@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { holdSync } from './hold.mjs';
-import { numberMarks, planShots, buildFeedback } from '../core/core.js';
+import { numberMarks } from '../core/core.js';
+import { planShots, buildFeedback } from './desktop-core.mjs';
 import { assertOutput, writeOutput, publishOutput, readDraft, saveDraft, markSent, snapshotChanged } from './store.mjs';
 
 const fail = (status, code, message = code) => { throw Object.assign(new Error(message), { status, code }); };

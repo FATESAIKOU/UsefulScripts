@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
-import { numberMarks, planShots } from '../core/core.js';
+import { numberMarks } from '../core/core.js';
+import { planShots } from '../lib/desktop-core.mjs';
 
 // 假圖：整張淺灰的 PNG（測試用，內容固定）
 function crc32(buffer) {
@@ -46,6 +47,9 @@ const assets = {
   '/io-http.js': ['../ui/io-http.js', 'text/javascript'],
   '/style.css': ['../ui/style.css', 'text/css'],
   '/core.js': ['../core/core.js', 'text/javascript'],
+  // 電腦版專用的模組由假 io 的頁載入；它 import '../core/core.js'，瀏覽器裡解析成 /core/core.js
+  '/lib/desktop-core.mjs': ['../lib/desktop-core.mjs', 'text/javascript'],
+  '/core/core.js': ['../core/core.js', 'text/javascript'],
   '/fake-io.js': ['./fake-io.js', 'text/javascript'],
 };
 

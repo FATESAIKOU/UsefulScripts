@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import * as c from '../core/core.js';
+import * as core from '../core/core.js';
+import * as desk from '../lib/desktop-core.mjs';
+const c = {...core, ...desk};
 
 const item = (id, x, y, w, h, text = id, parent = null, line = null) => ({id, box:{x,y,w,h}, text, parent, line});
 const page = (width = 100, height = 100, items = []) => ({width, height, items});
@@ -110,7 +112,7 @@ test('C-41 模組純度、短語及固定向量', () => {
   const source = readFileSync(new URL('../core/core.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/\bimport\b|\bdocument\b|\bwindow\b|\bDate\b|Math\.random/);
   assert.deepEqual(c.PHRASES,['字太小','看不懂','刪掉','位置怪','數字不對','太長']);
-  const vectors = JSON.parse(readFileSync(new URL('../core/vectors.json',import.meta.url)));
+  const vectors = [...JSON.parse(readFileSync(new URL('../core/vectors.json',import.meta.url))), ...JSON.parse(readFileSync(new URL('../lib/desktop-vectors.json',import.meta.url)))];
   for (const v of vectors) {
     assert.deepEqual(c[v.fn](...v.args),v.out,v.name);
   }
@@ -162,7 +164,7 @@ test('C-42 命中與框選向量', () => {
 });
 
 test('C-52 接回向量', () => {
-  const vectors = JSON.parse(readFileSync(new URL('../core/vectors.json',import.meta.url)));
+  const vectors = JSON.parse(readFileSync(new URL('../lib/desktop-vectors.json',import.meta.url)));
   for (const v of vectors.filter(v=>v.fn==='rebind')) {
     assert.deepEqual(c[v.fn](...v.args),v.out,v.name);
   }
@@ -183,11 +185,36 @@ test('C-58 圓點靠邊時收進圖片', () => {
 });
 
 test('C-128 接回規則：元素中心在框內、或框中心在元素內（任一）就保留；兩個方向各由一條向量守住', () => {
-  const vectors = JSON.parse(readFileSync(new URL('../core/vectors.json', import.meta.url)));
+  const vectors = JSON.parse(readFileSync(new URL('../lib/desktop-vectors.json', import.meta.url)));
   const named = ['C-128 元素比框大：元素中心不在框內、框中心在元素內 → 保留（新規則）', 'C-128 反方向：框比元素大、元素中心在框內 → 保留（現行規則）'];
   for (const name of named) {
     const v = vectors.find(x => x.name === name);
     assert.ok(v, `向量要存在：${name}`);
     assert.deepEqual(c.rebind(...v.args), v.out, name);
   }
+});
+
+test('C-200 core 不提供電腦版專用的函式；它們在 lib/desktop-core.mjs', () => {
+  for (const name of ['rebind', 'restore', 'planShots', 'buildFeedback']) {
+    assert.equal(core[name], undefined, `core 不該有 ${name}`);
+    assert.equal(typeof desk[name], 'function', `lib/desktop-core.mjs 要有 ${name}`);
+  }
+});
+
+test('C-201 drawShot 的 unit：有傳圓點半徑 10×unit、編號字 12×unit、線寬 3×unit；沒傳照舊（圖寬 640 時半徑 10、線寬 3）', () => {
+  const shot = {y0:0,w:640,h:400,scale:1,width:640,height:400,ns:[1]};
+  const marks = c.numberMarks([mark([100,100,50,40])]);
+  const scaled = recording();
+  c.drawShot(scaled.ctx,[],shot,marks,2);
+  assert.deepEqual(scaled.calls.filter(x=>x[0]==='arc').map(x=>x.slice(1,4)),[[88,88,20]]);
+  assert.deepEqual(scaled.calls.filter(x=>x[1]==='font'),[['set','font','700 24px sans-serif']]);
+  assert.deepEqual(scaled.calls.filter(x=>x[0]==='fillRect'),[
+    ['fillRect',100,100,50,6], ['fillRect',100,134,50,6], ['fillRect',100,100,6,40], ['fillRect',144,100,6,40]
+  ]);
+  const plain = recording();
+  c.drawShot(plain.ctx,[],shot,marks);
+  assert.deepEqual(plain.calls.filter(x=>x[0]==='arc').map(x=>x.slice(1,4)),[[94,94,10]]);
+  assert.deepEqual(plain.calls.filter(x=>x[0]==='fillRect'),[
+    ['fillRect',100,100,50,3], ['fillRect',100,137,50,3], ['fillRect',100,100,3,40], ['fillRect',147,100,3,40]
+  ]);
 });

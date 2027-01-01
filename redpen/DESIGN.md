@@ -34,6 +34,7 @@ redpen/
   lib/render/     檔型判斷；html（含文字檔）、image（含 `render` 的畫紅框）、pdf、pptx；run（起外部工具）
   lib/server.mjs  loopback HTTP、碼與 token、路由、存活偵測
   lib/result.mjs  驗證送來的東西、送出計畫、核對截圖、組 JSON
+  lib/desktop-core.mjs  電腦版專用的規則：接回（rebind、restore）、截圖切法（planShots）、回饋組裝（buildFeedback）；型別 desktop-core.d.ts，向量 desktop-vectors.json
   lib/reply.mjs   讀手機回覆的 redpen.json
   lib/hold.mjs    只供測試的停點（沒設 REDPEN_TEST_HOLD 就不動作）
   lib/safe.mjs    印到 stderr 或錯誤訊息前，把控制字元跳脫掉
@@ -49,20 +50,21 @@ redpen/
 | `render` | 輸入快照 → `{kind, type, warnings, pages:[{width, height, tiles:[{png, y, height}], items}]}`，頁面圖放記憶體 | 知道 UI、草稿、結果 JSON |
 | `server` | 傳輸與驗身分；把請求交給傳進來的回呼 | 存檔、組 JSON、拍圖 |
 | `store` | 本機資料（草稿、輸出、工作資料夾） | 知道 HTTP、碰 skill 位置 |
-| `result` | 驗證、送出計畫、組最後結果並寫出（用 `core`；圈選與 `render` 共用） | 畫圖 |
+| `result` | 驗證、送出計畫、組最後結果並寫出（用 `core` 與 `desktop-core`；圈選與 `render` 共用） | 畫圖 |
+| `desktop-core` | 電腦版專用的接回、截圖切法、回饋組裝（為什麼不在 `core`：手機回覆不用，C-200） | 畫圖、讀寫檔、UI |
 | `reply` | 讀 `redpen.json`、檢查外形 | 讀圖、寫任何檔 |
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
 | `ui/app.js` | 畫面、互動、存檔狀態、用 `core` 畫截圖；圖、存、送、取消都經傳進來的 `io` | 碰網路、讀 token、決定存哪、組 JSON、顯示任何原始 HTML |
 | `ui/io-http.js` | 連本機服務：token、路徑、標頭、存活連線（C-165、C-166） | 畫面、存檔狀態 |
 | `ui/desktop.js` | 電腦版入口：建立 `io`、啟動畫面、離頁與回頁的事件 | 畫面邏輯 |
 
-依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器；`pptx` 另用 `page` 開分頁、`run` 起 officecli）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`chrome → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
+依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, desktop-core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器；`pptx` 另用 `page` 開分頁、`run` 起 officecli）；`result → {core, desktop-core, store, hold}`；`desktop-core → core`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`chrome → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
 
 | SOLID | 結果 |
 |---|---|
 | S、I | 符合：上表各一件事；`server` 只收用到的回呼 |
 | O | 符合：加檔型＝`render` 加一個轉換器；JSON 只加欄位 |
-| L | 符合：各轉換器回同一個形狀；`element`／`line` 的差別只在 `core.buildFeedback` |
+| L | 符合：各轉換器回同一個形狀；`element`／`line` 的差別只在 `desktop-core` 的 `buildFeedback` |
 | D | 部分不符：`render` 直接用 `chrome` 與外部工具，不抽介面（只有一種實作，測試換執行檔就夠） |
 
 ## 3. 指令
@@ -151,8 +153,8 @@ redpen --help | --version
 
 **草稿**：以「檔案真實路徑＋內容雜湊」為單位，不認批次：同一個檔、同樣內容就接回，換一組檔案一起開也一樣。內容改過不套用舊圈選（框會對錯地方），stderr 說沒帶過來的裡面有幾則**沒送出過**（逐則算）。輸入檔換了位置也接不回。
 
-- 接回時畫面固定提示「這些是上次寫的，請看框的位置」；頁內的框照存的不動；`element` 只在元素還在、和框仍對得上、名稱相符時保留，否則清成 null（`core.rebind`，第 7 節）。
-- **頁面變小時**：草稿只認主檔內容，旁邊的素材變了頁面可能變矮，舊的框會超出頁面（照原樣存回會每次都 400）。接回時用 `core.restore` 調整：框切到頁內，整個在頁外就改成整頁意見（`box: null`），**意見文字與名稱不動**（整頁化的仍帶原本的名稱，看得出使用者原本指什麼；`element` 是 null）。有調整時 stderr 說幾則，該檔加警告 `marks_moved`（畫面的警告行，見第 8 節）。調整只在記憶體，有任何存檔或送出才寫回草稿。
+- 接回時畫面固定提示「這些是上次寫的，請看框的位置」；頁內的框照存的不動；`element` 只在元素還在、和框仍對得上、名稱相符時保留，否則清成 null（`desktop-core` 的 `rebind`，第 7 節）。
+- **頁面變小時**：草稿只認主檔內容，旁邊的素材變了頁面可能變矮，舊的框會超出頁面（照原樣存回會每次都 400）。接回時用 `desktop-core` 的 `restore` 調整：框切到頁內，整個在頁外就改成整頁意見（`box: null`），**意見文字與名稱不動**（整頁化的仍帶原本的名稱，看得出使用者原本指什麼；`element` 是 null）。有調整時 stderr 說幾則，該檔加警告 `marks_moved`（畫面的警告行，見第 8 節）。調整只在記憶體，有任何存檔或送出才寫回草稿。
 - **`sent` 記在每一則**。發布後草稿不清空，本次送出的那幾則標 `sent: true`（第 10 節）。使用者改了那一則的字或框就拿掉；`rebind` 清 `element` 不算改。
 - **送出過的預設不再送**：畫面標「已送出過」、框用灰色虛線，不算進本次；可逐則或全部按「再送」（即拿掉 `sent`）。理由：重開時常有一批裡某些檔沒改，預設重送會讓 AI 把同一件事再做一次；要重拿結果的情況少，多按一下就好。
 - 啟動時先接手這次要開的草稿，**之後**才做 30 天清理。
@@ -236,7 +238,7 @@ type ApiError  = {error:ErrorCode; message:string}
 
 **意見、版號、接回**
 
-- `marks`：接手讀到的草稿過 `core.restore` 之後的結果（Node 端做，畫面不用呼叫），之後被每次 PUT 整份取代；含送出過的（`sent:true`）。畫面 PUT 時原樣帶著 `sent`，改那一則的字或框、或按「再送」就拿掉。
+- `marks`：接手讀到的草稿過 `desktop-core` 的 `restore` 之後的結果（Node 端做，畫面不用呼叫），之後被每次 PUT 整份取代；含送出過的（`sent:true`）。畫面 PUT 時原樣帶著 `sent`，改那一則的字或框、或按「再送」就拿掉。
 - `restored`：啟動接手時這個檔的草稿裡就有意見（含送出過的）。整個行程不變，重新整理頁面也一樣；`true` 時顯示第 4 節的提示。某一則送出過沒有，看它的 `sent`，不看 `restored`。
 - `rev`：草稿版號，畫面只原樣帶回。`baseRev` 用最近一次 `doc` 或 PUT 回應的值；不符 → 409 `stale_page`。
 - 驗證（C-32）：`page` 在 1…頁數；`box` 是 null 或頁內的四個有限數、寬高 ≥1；`itemId` 是 null 或該頁元素的 `id`；`label` 1–40 字；`comment` 去頭尾空白後 1–2000 字；`input` 在列舉內；`sent` 沒有或是布林。多的欄位丟掉。一則不對，整份不寫。
@@ -253,6 +255,8 @@ type ApiError  = {error:ErrorCode; message:string}
 
 純函式。不做手勢、版面、存檔、傳輸、拍圖、讀時鐘或亂數，不碰 DOM 全域。`core.d.ts` ≤300 行。欄位意義改變才升 `CORE_VERSION`（只加函式不升）。
 
+電腦版專用的 `rebind`、`restore`、`planShots`、`buildFeedback` 不在這裡，在 `lib/desktop-core.mjs`（C-200）：手機回覆只用下面的圈選與 `drawShot`，所以 `core` 不 import 也不匯出那四個。
+
 `core.d.ts`：
 
 ```ts
@@ -267,7 +271,6 @@ export type Target   = {box:Rect; itemId:string|null; label:string}
 export type Mark     = {page:number; box:Rect|null; itemId:string|null; label:string; comment:string; input:Input; sent?:boolean}
 export type Numbered = Mark & {n:number}
 export type Shot     = {y0:number; w:number; h:number; scale:number; width:number; height:number; ns:number[]}
-export type ShotFile = Shot & {name:string; page:number}
 export type Ctx = {
   fillStyle:unknown; font:string; textAlign:string; textBaseline:string
   drawImage(image:CanvasImageSource, dx:number, dy:number, dw:number, dh:number):void
@@ -277,32 +280,27 @@ export type Ctx = {
   fill():void
   fillText(text:string, x:number, y:number):void
 }
-export type FeedbackInput = {dir:string; files:{
-  path:string; sha256:string; changed:boolean; kind:Kind; warnings:string[]
-  pages:Page[]; marks:Numbered[]; shots:ShotFile[] }[]}
-export type Screenshot = {file:string; page:number; width:number; height:number; region:Rect}
-export type FeedbackComment = {
-  n:number; page:number; screenshot:string; box_px:Rect|null; element:string|null; line:number|null
-  pointed_at:string; element_text:string|null; comment:string; input:Input }
-export type Feedback = {schema:1; dir:string; files:{
-  path:string; sha256:string; changed:boolean; kind:Kind; pages:number; warnings:string[]
-  screenshots:Screenshot[]; comments:FeedbackComment[] }[]}
 
 export const CORE_VERSION: 1
 export const PHRASES: readonly string[]
+export function clamp(v:number, a:number, b:number): number
+export function center(b:Box): [number, number]
+export function inside(b:Box, x:number, y:number): boolean
+export function box(r:Rect): Box
 export function hitTest(page:Page, x:number, y:number, tol?:number): Item|null
 export function parentOf(page:Page, item:Item): Item|null
 export function nameOf(item:Item|null): string
 export function markFromItem(page:Page, item:Item|null, x:number, y:number, unit?:number): Target
 export function markFromArea(page:Page, box:Box): Target
 export function boundsOf(points:[number,number][]): Box
-export function rebind(page:Page, marks:Mark[]): Mark[]
-export function restore(pages:Page[], marks:Mark[]): {marks:Mark[]; moved:number}
 export function numberMarks(marks:Mark[]): Numbered[]
-export function planShots(page:Page, marks:Numbered[]): Shot[]
-export function drawShot(ctx:Ctx, tiles:Tile[], shot:Shot, marks:Numbered[]): void
-export function buildFeedback(input:FeedbackInput): Feedback
+export function shotBox(shot:Shot, r:Rect): Rect
+export function drawShot(ctx:Ctx, tiles:Tile[], shot:Shot, marks:Numbered[], unit?:number): void
 ```
+
+`clamp`、`center`、`inside`、`box`、`shotBox` 匯出只給 `lib/desktop-core.mjs` 用（它們是幾何，沒有電腦版的格式在裡面）。
+
+`lib/desktop-core.mjs` 的簽章與型別在 `lib/desktop-core.d.ts`：`rebind`、`restore`、`planShots`、`buildFeedback`（同原本的簽章），以及 `ShotFile`、`FeedbackInput`、`Screenshot`、`FeedbackComment`、`Feedback`。
 
 **共通**：座標是該頁圖的像素，`page` 從 1 起。不改傳入的東西。不看 `sent`、不驗輸入（兩者是 `result` 的事）。字數與截斷以 Unicode 碼點計。下文「夾進頁內」：`left = min(max(x, 0), W−1)`、`right = max(min(x+w, W), left+1)`，上下同理。
 
@@ -329,7 +327,7 @@ export function buildFeedback(input:FeedbackInput): Feedback
 **`drawShot`**：呼叫端先把畫布設成 `shot.width × shot.height`（畫面的長頁分塊畫法例外，見第 8 節）。`tiles` 是該頁的分塊；`marks` 可以是整個檔的，只畫 `n` 在 `shot.ns` 裡的。
 
 1. 與 `[y0, y0+h)` 相交的分塊：`top = round((t.y−y0)×ky)`、`bottom = round((t.y+t.height−y0)×ky)`，`drawImage(t.image, 0, top, shot.width, bottom−top)`。
-2. `u = max(1, shot.width/640)`、圓點半徑 `r = 10u`、線寬 `lw = max(1, round(2.5u))`、紅色 `#d9351f`。
+2. `u = max(1, shot.width/640)`、圓點半徑 `r = 10u`、線寬 `lw = max(1, round(2.5u))`、紅色 `#d9351f`。有傳 `unit`（可省略；一個螢幕 px 等於幾個圖 px）時 `u = unit`、`lw = 3·unit`；沒傳就是上面這樣（C-201）。
 3. 先畫全部紅框（整頁意見沒有）：在 `box_px` 內側用四個 `fillRect`，厚 `min(lw, 框寬, 框高)`。
 4. 再依 `n` 由小到大畫圓點。起點：有框 → 左上角往左、往上各 `0.6r`；整頁 → `(r, height−r−4u)`。起點兩軸各自收進圖內：`size < 2r ? size/2 : min(max(v, r), size−r)`。
 5. 與已畫的圓點中心距 < `2r` 就換位：右移 `2r`；超過 `width−r` 就回到 `x = r` 並下移 `2r`；超過 `height−r` 就回到 `y = r`。最多試 `(floor(width/2r)+1) × (floor(height/2r)+1)` 次，還撞就用起點。寬或高小於 `2r` 時不換位。（一邊 ≥ `6r`、另一邊 ≥ `2r` 時，兩顆一定不重疊。）
@@ -343,7 +341,7 @@ export function buildFeedback(input:FeedbackInput): Feedback
 
 **截圖檔名**：`core` 不取名。`result` 在 `plan` 時把每個 `Shot` 加上 `page` 與 `name` 成 `ShotFile`：`f<檔序>-p<頁>-<k>.png`，都從 1 起、依序至少補零到 2、3、2 位；`k` 是它在該頁 `planShots` 回傳裡的順位（例 `f01-p001-01.png`）。
 
-**`vectors.json`**：`[{name, fn, args, out}]`，`fn` 是匯出的函式名，`out` 以深度相等比對；`drawShot` 不放（用假的 `ctx` 測）。
+**`vectors.json`**：兩份，都是 `[{name, fn, args, out}]`，`fn` 是匯出的函式名，`out` 以深度相等比對；`drawShot` 不放（用假的 `ctx` 測）。`core/vectors.json` 是共用的（`hitTest`、`parentOf`、`nameOf`、`markFromItem`、`markFromArea`、`boundsOf`、`numberMarks`）；`lib/desktop-vectors.json` 是電腦版的（`rebind`、`restore`、`planShots`、`buildFeedback`）。
 
 HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.escape(id)`，否則 `body > …:nth-of-type()` 路徑。只列最上層文件的元素；iframe、shadow DOM 整個算一個。PDF 用 `b<序>`，文字檔用 `L<行號>`。
 
@@ -714,10 +712,13 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-40 端到端（非紅底的圖）：截圖在 `box_px` 四邊上是紅色，沒撞到時編號圓點在框角。
 - C-126 `planShots`，`H > hmax` 的頁有整頁意見：`H ≤ 2·hmax` → 一張 `y0` 0、`h` H、`scale` 1600/H；`H > 2·hmax` → 一張 `y0` 0、`h` hmax、`scale` s。兩者都排最後、`ns` 是全部整頁意見。邊界：寬 500 時 H＝3200／3201，寬 2560（HTML 的實際寬）時 H＝5120／5121，寬 3000 時 H＝6000／6001。`H ≤ hmax` 的頁不變。
 - C-127 `H > 2·hmax` 且上下顏色不同的頁做整頁意見，圈選送出與 `render` 兩條路各自產出的 PNG：寬 `min(W, 1600)`、`region` `[0, 0, W, hmax]`、下半部取樣點仍是頁面頂端那段的顏色。`AI-USAGE.md` 寫明這種圖只有最上面一段（審查看文字）。
-- C-41 `core.js` 沒有 `import`、不提 `document`／`window`／`Date`／`Math.random`，Node 可直接載入，`vectors.json` 全過。
+- C-41 `core.js` 沒有 `import`、不提 `document`／`window`／`Date`／`Math.random`，Node 可直接載入，兩份 `vectors.json` 全過。
 - C-42 `hitTest` 取容許距離內面積最小者、同面積取後者；框到多個 → 名稱為「…等 N 個」。
 - C-52 `rebind`：元素還在、和框對得上（C-128）、名稱相符 → 保留 `itemId`；否則 null；框與 `sent` 不動。
 - C-128 `rebind` 的對得上：元素中心在框內而框中心在元素框外（大框裡的小元素）→ 保留；框中心在元素框內而元素中心在框外（大元素裡的小框、比頁面寬的元素）→ 保留；框中心正好在元素框的角上也保留；兩個中心都對不上 → null。
+- C-200 `core` 不匯出 `rebind`、`restore`、`planShots`、`buildFeedback`；它們在 `lib/desktop-core.mjs`（第 7 節）。
+- C-201 `drawShot` 的第 5 個參數 `unit`：有傳 → 圓點半徑 `10·unit`、編號字 `12·unit`、線寬 `3·unit`；沒傳與原來一樣（圖寬 640 時半徑 10、線寬 3）。
+- C-202 `restore` 換版後：`itemId` 指到已不存在的元素 → 清成 null；框與其餘欄位不動（`rebind` 在 `restore` 的尾巴上，少了它舊的 `itemId` 會留著）。
 - C-91 `restore`：頁內的框原樣；部分超出 → 交集、四個整數、寬高 ≥1；整個在頁外 → `box: null`、`itemId: null`。`comment`、`label`、`input`、`sent` 一字不動；`moved` 等於 `box` 被改的則數；不改傳入的東西。結果都通過 C-32。
 - C-58 兩則同框、圖放得下：兩圓點不重疊且不出圖；1×1 的圖同框兩則：不丟例外、各有 `n`、截圖仍 1×1。
 
