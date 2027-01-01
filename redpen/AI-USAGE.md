@@ -1,6 +1,6 @@
 ---
 name: redpen
-description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、網頁（HTML）或純文字、Markdown 形式的成果，需要使用者看過給意見時用：開瀏覽器讓使用者圈選，意見以 JSON 交回。
+description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、PPTX 簡報、網頁（HTML）或純文字、Markdown 形式的成果，需要使用者看過給意見時用：開瀏覽器讓使用者圈選，意見以 JSON 交回。
 ---
 
 # redpen：請使用者圈選意見
@@ -8,7 +8,7 @@ description: 做完圖片（PNG、JPEG、WebP、GIF）、PDF、網頁（HTML）�
 指令：`{{REDPEN}}`
 
 ## 什麼時候用
-- 成果是給人看的圖片（版面、圖表、投影片截圖）、PDF、網頁（做好的 HTML 頁面）、或純文字與 Markdown 文件，而且使用者人在這台電腦前。
+- 成果是給人看的圖片（版面、圖表、投影片截圖）、PDF、PPTX 簡報、網頁（做好的 HTML 頁面）、或純文字與 Markdown 文件，而且使用者人在這台電腦前。
 - 只是要一個是非答案，或使用者不在場：不要用。
 
 ## 怎麼跑

@@ -247,3 +247,23 @@ test('C-135 成功：kind 是 pptx、頁數與文字依投影片；blocked 時�
   assert.ok(out.pages[1].items.some(i => i.text === 'P2'));
   assert.deepEqual(out.warnings, ['external_blocked']);
 });
+
+test('C-135 投影片超過 100 張 → 1，訊息說「投影片最多 100 張」，不是「PDF 最多 100 頁」', async () => {
+  const box = sandbox();
+  const soffice = fakeSoffice(box);
+  const poppler = fakePoppler(box, { pages: 101 });
+  await assert.rejects(
+    withTools(box, { soffice, poppler }, () => renderPptx({ data: pptxWith() }, { workDir: box.work })),
+    /投影片最多 100 張/,
+  );
+});
+
+test('C-134 有 soffice 但沒有 poppler → 1，訊息說 PPTX 需要 poppler 與怎麼裝', async () => {
+  const box = sandbox();
+  const soffice = fakeSoffice(box);
+  const poppler = { text: '/nonexistent/pdftotext', ppm: '/nonexistent/pdftoppm' };
+  await assert.rejects(
+    withTools(box, { soffice, poppler }, () => renderPptx({ data: pptxWith() }, { workDir: box.work })),
+    e => /PPTX 需要 poppler/.test(e.message) && /brew install poppler/.test(e.message) && !/PDF 需要/.test(e.message),
+  );
+});

@@ -265,6 +265,6 @@ export async function renderPptx(snap, { workDir, signal } = {}) {
   snap.packed = undefined;
   if (!packed) packed = checkPptx(snap.data);
   const pdf = await convertPptx(packed.zip, { workDir, signal });
-  const out = await renderPdf({ data: pdf }, { workDir, signal });
+  const out = await renderPdf({ data: pdf }, { workDir, signal, source: 'pptx' });
   return { ...out, kind: 'pptx', warnings: [...(packed.blocked ? ['external_blocked'] : []), ...out.warnings] };
 }

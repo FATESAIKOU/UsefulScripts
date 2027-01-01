@@ -11,6 +11,7 @@ const RATIO_TOLERANCE = 0.01;      // 圖文長寬比差超過 1% 就不信這�
 const TOTAL_MS = 120000;           // 每個 PDF 兩個子行程合計 120 秒（測試用 REDPEN_RENDER_TIMEOUT_MS 改短）
 const TOOL_ENV = { pdftotext: 'REDPEN_PDFTOTEXT', pdftoppm: 'REDPEN_PDFTOPPM', soffice: 'REDPEN_SOFFICE' };
 const INSTALL = 'PDF 需要 poppler（pdftotext、pdftoppm）：macOS 用 brew install poppler；Linux 用套件管理員裝 poppler-utils；也可以用 REDPEN_PDFTOTEXT、REDPEN_PDFTOPPM 指定路徑';
+const POPPLER_FOR_PPTX = 'PPTX 需要 poppler（pdftotext、pdftoppm）：macOS 用 brew install poppler；Linux 用套件管理員裝 poppler-utils；也可以用 REDPEN_PDFTOTEXT、REDPEN_PDFTOPPM 指定路徑';
 const SOFFICE_INSTALL = 'PPTX 需要 LibreOffice（soffice）：macOS 用 brew install --cask libreoffice；Linux 用套件管理員裝 libreoffice-impress；也可以用 REDPEN_SOFFICE 指定路徑';
 const HELP = { pdftotext: INSTALL, pdftoppm: INSTALL, soffice: SOFFICE_INSTALL };
 
@@ -96,18 +97,19 @@ export function pngNames(names, n) {
 
 const toolBin = name => process.env[TOOL_ENV[name]] || name;
 // 起工具，回傳結束碼（null 表示被訊號結束）。失敗的訊息不含工具的輸出；指出工具名與怎麼裝。結束碼由呼叫端判斷。
-export async function tool(name, args, { timeoutMs, signal, totalMs }) {
+export async function tool(name, args, { timeoutMs, signal, totalMs, install }) {
   try { return (await runTool(toolBin(name), args, { timeoutMs, signal })).code; }
   catch (error) {
     if (error.code === 'TOOL_ABORTED') throw error;
     if (error.code === 'TOOL_TIMEOUT') throw new Error(`轉檔逾時（超過 ${Math.round(totalMs / 1000)} 秒）`);
-    if (error.code === 'ENOENT' || error.code === 'EACCES') throw new Error(`找不到 ${name}（${HELP[name]}）`);
+    if (error.code === 'ENOENT' || error.code === 'EACCES') throw new Error(`找不到 ${name}（${install ?? HELP[name]}）`);
     throw new Error(`無法執行 ${name}`);
   }
 }
 
-// 轉一個 PDF 檔。workDir 必給（redpen 建、轉完就收）；轉換器不自己建。
-export async function renderPdf(snap, { workDir, signal } = {}) {
+// 轉一個 PDF 檔。workDir 必給（redpen 建、轉完就收）；轉換器不自己建。source 是 'pptx' 時，頁數與 poppler 的訊息改說投影片（PPTX 是先轉成 PDF 才到這裡）。
+export async function renderPdf(snap, { workDir, signal, source } = {}) {
+  const install = source === 'pptx' ? POPPLER_FOR_PPTX : undefined;
   if (workDir === undefined) throw new Error('PDF 需要工作資料夾');
   const totalMs = Number(process.env.REDPEN_RENDER_TIMEOUT_MS || TOTAL_MS);
   const deadline = Date.now() + totalMs;
@@ -119,7 +121,7 @@ export async function renderPdf(snap, { workDir, signal } = {}) {
   const bbox = path.join(dir, 'bbox.html');
   const prefix = path.join(dir, 'page');
   const run = async (name, args) => {
-    const code = await tool(name, args, { timeoutMs: deadline - Date.now(), signal, totalMs });
+    const code = await tool(name, args, { timeoutMs: deadline - Date.now(), signal, totalMs, install });
     if (code === null) throw new Error(`${name} 被中途結束`);
     if (code !== 0) throw new Error(`${name} 讀不了這個 PDF（結束碼 ${code}）（可能有密碼或檔案損壞）`);
   };
@@ -128,7 +130,7 @@ export async function renderPdf(snap, { workDir, signal } = {}) {
   try { pages = parseBbox(readFileSync(bbox, 'utf8')); }
   catch { throw new Error('pdftotext 沒有給出頁面'); }
   if (pages.length === 0) throw new Error('pdftotext 沒有給出頁面');
-  if (pages.length > MAX_PAGES) throw new Error(`超過 ${MAX_PAGES} 頁（PDF 最多 ${MAX_PAGES} 頁）`);
+  if (pages.length > MAX_PAGES) throw new Error(source === 'pptx' ? `投影片最多 ${MAX_PAGES} 張（超過就拒絕）` : `超過 ${MAX_PAGES} 頁（PDF 最多 ${MAX_PAGES} 頁）`);
   await run('pdftoppm', ['-png', '-scale-to', '2000', '-cropbox', input, prefix]);
   const names = pngNames(readdirSync(dir).filter(name => name.endsWith('.png')), pages.length);
   let noText = false;

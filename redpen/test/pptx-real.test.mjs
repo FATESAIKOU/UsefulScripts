@@ -14,7 +14,7 @@ import { checkPptx, convertPptx, renderPptx } from '../lib/render/pptx.mjs';
 import { tool } from '../lib/render/pdf.mjs';
 import { readZip } from '../lib/render/zip.mjs';
 import {
-  png, decodePng, countPixels, isMagenta, isBlue, isGreen, storeZip, fodp, odpZip, kParts, aParts, cleanSvgPart, g3Parts, G3_CELLS,
+  png, decodePng, countPixels, isMagenta, isBlue, isGreen, isYellow, storeZip, fodp, odpZip, kParts, aParts, cleanSvgPart, g3Parts, G3_CELLS,
   K_LABELS, A_LABELS, mergeParts, deckBytes, entriesOf,
 } from './pptx-real-fixtures.mjs';
 
@@ -23,12 +23,13 @@ const SOFFICE = process.env.REDPEN_SOFFICE || 'soffice';
 const run = promisify(execFile);
 const have = name => spawnSync('sh', ['-c', `command -v ${name}`]).status === 0;
 const LABELS = [...K_LABELS, 'K6', ...A_LABELS];
-const BLUE_PNG_B64 = png(16, 16, [0, 0, 255]).toString('base64');
+// 基底的圖用黃色：藍色只能來自 K2、K4 的內嵌預覽圖（判定藍色的基線是 0）。
+const BASE_PNG_B64 = png(16, 16, [255, 255, 0]).toString('base64');
 const CHINESE_MEDIA = '圖片 一.png';
 const CHINESE_MEDIA_PCT = '%E5%9C%96%E7%89%87%20%E4%B8%80.png';
 const CHECKED = {};   // (c) 的結果，(d) 讀
 const dirs = [];      // 建過的暫存資料夾，after 一起刪
-let BASE = null;      // 基底 deck（兩張投影片、各一張藍色圖）的內容（Map：名稱 → 內容）
+let BASE = null;      // 基底 deck（兩張投影片、各一張黃色圖）的內容（Map：名稱 → 內容）
 
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
@@ -91,7 +92,7 @@ async function convertFodp(dir, xml) {
   return entriesOf(readFileSync(out));
 }
 async function baseEntries() {
-  if (!BASE) BASE = await convertFodp(work('base'), fodp({ pages: 2, img: BLUE_PNG_B64 }));
+  if (!BASE) BASE = await convertFodp(work('base'), fodp({ pages: 2, img: BASE_PNG_B64 }));
   return BASE;
 }
 
@@ -160,11 +161,24 @@ test('C-139 真 soffice 匯出的 pptx：媒體項目名用中文，rels 用 %XX
   const pdf = path.join(dir, 'roundtrip.pdf');
   writeFileSync(pdf, await convertPptx(checked.zip, { workDir: dir }));
   assert.equal(await pdfPages(pdf), 2);
-  const blue = (await pagePixels(pdf, dir)).reduce((n, d) => n + countPixels(d, isBlue), 0);
-  assert.ok(blue > 0, '中文媒體名的圖應該畫得出來');
+  const yellow = (await pagePixels(pdf, dir)).reduce((n, d) => n + countPixels(d, isYellow), 0);
+  assert.ok(yellow > 0, '中文媒體名的圖應該畫得出來');
 });
 
 // ---------- C-57：轉檔器本身（真的 soffice、兩層防護、金絲雀，兩個 host） ----------
+
+// 基線：基底（沒有 K 組、只有黃色圖）轉出來的頁上，藍、綠、洋紅都是 0。之後的判定才有意義（藍只能來自預覽圖）。
+test('C-57 基線：基底轉出的頁上沒有藍、綠、洋紅', async t => {
+  if (!ready(t)) return;
+  const base = await baseEntries();
+  const dir = work('baseline');
+  const pdf = path.join(dir, 'base.pdf');
+  writeFileSync(pdf, await convertPptx(checkPptx(storeZip([...base])).zip, { workDir: dir }));
+  const pixels = await pagePixels(pdf, dir);
+  assert.equal(pixels.reduce((n, d) => n + countPixels(d, isBlue), 0), 0, '基底不該有藍色');
+  assert.equal(pixels.reduce((n, d) => n + countPixels(d, isGreen), 0), 0, '基底不該有綠色');
+  assert.equal(pixels.reduce((n, d) => n + countPixels(d, isMagenta), 0), 0, '基底不該有洋紅');
+});
 
 test('C-57 (a) 對照組：連結組不經檢查、不帶防護 → 每一種連結都 >0；0 次就是金絲雀或連結組壞了，不合併', async t => {
   if (!ready(t)) return;
@@ -200,6 +214,11 @@ test('C-57 (c) 正式流程（先 checkPptx）：所有外部種類、SVG／VML�
   const g3dir = work('g3');
   const pathOf = cell => path.join(g3dir, `${cell}.png`);
   for (const [cell] of G3_CELLS) writeFileSync(pathOf(cell), png(64, 64, [255, 0, 255]));
+  // 正向：假檔指到的本機圖真的在、讀得到、是洋紅的（路徑壞了就不能靠「沒洋紅」綠掉）。
+  for (const [cell] of G3_CELLS) {
+    const px = decodePng(readFileSync(pathOf(cell)));
+    assert.equal(countPixels(px, isMagenta), 64 * 64, `${cell} 的本機圖讀不到或不是洋紅`);
+  }
   for (const h of hostsOf(t)) {
     const can = await canaries(h.ip);
     try {

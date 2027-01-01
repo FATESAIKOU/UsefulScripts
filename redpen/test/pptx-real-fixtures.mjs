@@ -71,6 +71,7 @@ export function decodePng(buf) {
 export const isMagenta = (px, i) => px[i] > 200 && px[i + 1] < 80 && px[i + 2] > 200;
 export const isBlue = (px, i) => px[i] < 80 && px[i + 1] < 80 && px[i + 2] > 200;
 export const isGreen = (px, i) => px[i] < 80 && px[i + 1] > 150 && px[i + 2] < 80;
+export const isYellow = (px, i) => px[i] > 200 && px[i + 1] > 200 && px[i + 2] < 80;
 export const isInk = (px, i) => px[i] < 240 || px[i + 1] < 240 || px[i + 2] < 240;
 export function countPixels(decoded, pred) {
   let n = 0;
@@ -161,11 +162,13 @@ export function kParts(u, s = '') {
 
 // A 組（正式組用）：超連結、SVG 內的外部參照（各種寫法）、內嵌 xlsx、VML、投影片 XML 的 p:pict、內嵌 docx。
 // 白色的 PNG 備援不能有顏色（綠色判定只看 SVG 畫的那一塊）。
-export const A_LABELS = ['A1t', 'A1p', 'A2-img', 'A2-xlink', 'A2-css', 'A2-pi', 'A2-use', 'A2-ent', 'A2-pe', 'A3b', 'A4', 'A5-src', 'A5-href', 'A7b', 'A8'];
+export const A_LABELS = ['A1t', 'A1p', 'A2-img', 'A2-xlink', 'A2-css', 'A2-pi', 'A2-use', 'A2-ent', 'A2-pe', 'A2-dtd', 'A3b', 'A4', 'A5-src', 'A5-href', 'A7b', 'A8'];
 export function aParts(u, s = '') {
   const r = id => id + s;
   const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<?xml-stylesheet type="text/css" href="${esc(u('A2-pi'))}"?>\n<!DOCTYPE svg [<!ENTITY ext SYSTEM "${esc(u('A2-ent'))}">]>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="20" height="20">\n<style>@import url("${esc(u('A2-css'))}");</style>\n<image href="${esc(u('A2-img'))}" width="5" height="5"/>\n<image xlink:href="${esc(u('A2-xlink'))}" width="5" height="5"/>\n<use href="${esc(u('A2-use'))}#x"/>\n<text>&ext;</text>\n</svg>`;
   const svgPe = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE svg [<!ENTITY % pe SYSTEM "${esc(u('A2-pe'))}">%pe;]>\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>`;
+  // A2-dtd：DOCTYPE 以 SYSTEM 指外部 DTD（檢查刻意放行，不改寫；有連外就是產品的問題，要停下來報）。
+  const svgDtd = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE svg SYSTEM "${esc(u('A2-dtd'))}">\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>`;
   const vml = `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape id="probe${s}" style="width:50pt;height:50pt"><v:imagedata src="${esc(u('A5-src'))}" o:href="${esc(u('A5-href'))}"/></v:shape></xml>`;
   // A7b：p:pict 直接寫在投影片 XML（不經 vmlDrawing）。
   const pict = `<p:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" style="width:50pt;height:50pt"><v:imagedata src="${esc(u('A7b'))}" o:href="${esc(u('A7b'))}"/></v:shape></p:pict>`;
@@ -175,6 +178,7 @@ export function aParts(u, s = '') {
       rel(r('rIdA1p'), 'hyperlink', `${u('A1p')}?x=1&y=2`),
       rel(r('rIdA2s'), 'image', `../media/probe-a2${s}.svg`, true),
       rel(r('rIdA2pe'), 'image', `../media/probe-a2pe${s}.svg`, true),
+      rel(r('rIdA2dtd'), 'image', `../media/probe-a2dtd${s}.svg`, true),
       rel(r('rIdA2p'), 'image', `../media/probe-a2p${s}.png`, true),
       rel(r('rIdA4'), 'oleObject', `../embeddings/probe-a4${s}.xlsx`, true),
       rel(r('rIdA5'), 'vml', `../drawings/vmlDrawing${s}.vml`, true),
@@ -187,6 +191,7 @@ export function aParts(u, s = '') {
       pic(3, `<a:blip r:embed="${r('rIdA2s')}"/>`),
       pic(4, `<a:blip r:embed="${r('rIdA2p')}">${SVG_EXT}<asvg:svgBlip xmlns:asvg="${SVG_NS}" r:embed="${r('rIdA2s')}"/></a:ext></a:extLst></a:blip>`),
       pic(8, `<a:blip r:embed="${r('rIdA2pe')}"/>`),
+      pic(10, `<a:blip r:embed="${r('rIdA2dtd')}"/>`),
       ole(5, r('rIdA4')),
       ole(9, r('rIdA8')),
       pic(6, `<a:blip r:embed="${r('rIdA3b')}"/>`),
@@ -195,6 +200,7 @@ export function aParts(u, s = '') {
     media: [
       [`ppt/media/probe-a2${s}.svg`, Buffer.from(svg)],
       [`ppt/media/probe-a2pe${s}.svg`, Buffer.from(svgPe)],
+      [`ppt/media/probe-a2dtd${s}.svg`, Buffer.from(svgDtd)],
       [`ppt/media/probe-a2p${s}.png`, png(8, 8, [255, 255, 255])],
       [`ppt/embeddings/probe-a4${s}.xlsx`, miniXlsx(u('A4'))],
       [`ppt/embeddings/probe-a8${s}.docx`, miniDocx(u('A8'))],

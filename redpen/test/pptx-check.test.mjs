@@ -329,3 +329,16 @@ test('C-141 UTF-16 LE 帶 BOM 的 SVG 外部參照 → 清空（NUL 拿掉後是
   assert.equal(blocked, true);
   assert.equal(entry(zip, 'ppt/media/bom.svg').data.length, 0);
 });
+
+test('C-131 關係檔合計剛好 10 MB 照收，多 1 byte 就拒（把合計上限拿掉要紅）', () => {
+  const total = 10 * 1024 * 1024;
+  const head = `<Relationships xmlns="${PKG_NS}">`, tail = '</Relationships>';
+  const slideLen = Buffer.byteLength(rels(''), 'utf8');   // 投影片自己的關係檔也算進合計
+  const pad = (name, size) => ({ name, data: Buffer.from(head + ' '.repeat(size - head.length - tail.length) + tail) });
+  const one = 1024 * 1024;
+  const nine = Array.from({ length: 9 }, (_, i) => pad(`ppt/_rels/pad${i}.rels`, one));
+  const exact = [...nine, pad('ppt/_rels/last.rels', total - 9 * one - slideLen)];
+  assert.doesNotThrow(() => checkPptx(pptxWith({ extra: exact })));
+  const over = [...nine, pad('ppt/_rels/last.rels', total - 9 * one - slideLen + 1)];
+  assert.throws(() => checkPptx(pptxWith({ extra: over })), /10 MB/);
+});
