@@ -555,6 +555,10 @@ function closeBox() {
   $('comment').blur();
   $('editor').hidden = true;
   $('comment').value = '';
+  // value 清空不會清掉復原歷史：移出再插回，下一個小框的 ⌘Z 就碰不到這一框的字
+  const box = $('comment'), after = box.nextSibling, parent = box.parentNode;
+  box.remove();
+  parent.insertBefore(box, after);
 }
 
 // 回傳 false 表示小框還留著（字超過上限），呼叫端不要換頁、不要刪東西
@@ -860,10 +864,11 @@ $('cancel').onclick = async () => {
 };
 $('phrases').replaceChildren(...PHRASES.map((phrase, i) => button(`${i + 1} ${phrase}`, () => {
   if (!typed()) return saveEditor(phrase, 'phrase');
-  // 已經打了字：接在後面，不換掉
+  // 已經打了字：接在後面，不換掉。用 execCommand 才進得了復原歷史；不支援時退回直接改 value
   const box = $('comment');
-  box.value = `${box.value.trimEnd()}，${phrase}`;
   box.focus();
+  box.setSelectionRange(box.value.trimEnd().length, box.value.length);
+  if (!document.execCommand('insertText', false, `，${phrase}`)) box.value = `${box.value.trimEnd()}，${phrase}`;
   refresh();
 })));
 
@@ -897,11 +902,12 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && editor) {
     e.preventDefault();
     closeEditor(false);
+  } else if (cmd && editor && e.key.toLowerCase() === 'z') {
+    // 小框開著：不攔，交給輸入框的原生復原／重做（只動打的字）
+    $('comment').focus();
   } else if (cmd && !e.shiftKey && e.key.toLowerCase() === 'z') {
     e.preventDefault();
-    // 小框開著時只關框，不撤銷
-    if (editor) closeEditor(false);
-    else undo();
+    undo();
   } else if (typing || cmd) {
     // 送出沒有快捷鍵；其他 ⌘ 組合也不作用
     return;
