@@ -150,3 +150,36 @@ t('C-138 打字後按短語鈕，⌘Z 只拿掉短語、打的字還在；⌘⇧
     await s.page.waitFor(`${BOX} === ${JSON.stringify(withPhrase)}`);
   } finally { await s.done(); }
 });
+
+// PR #121 審查補的兩條：存成一則（Enter）後再開、游標在字中間按短語鈕。
+t('C-137 存成一則（Enter）後再開的小框，⌘Z 與 ⌘⇧Z 都不出現前一框打過的字', async () => {
+  const s = await scene();
+  try {
+    await openBox(s.page);
+    await s.page.type('舊字');
+    await s.page.waitFor(`${BOX} === '舊字'`);
+    await s.page.press('Enter');
+    await s.page.waitFor(savedWith('舊字'));
+    await openBox(s.page);
+    assert.equal(await s.page.evaluate(BOX), '');
+    await s.page.press('z', CTRL_Z);
+    await settle(s.page);
+    assert.equal(await s.page.evaluate(BOX), '', '⌘Z 不該把存掉的字跑出來');
+    await s.page.press('z', CTRL_SHIFT_Z);
+    await settle(s.page);
+    assert.equal(await s.page.evaluate(BOX), '', '⌘⇧Z 也不該把存掉的字跑出來');
+  } finally { await s.done(); }
+});
+
+t('C-138 游標在字中間按短語鈕，短語仍接在最後', async () => {
+  const s = await scene();
+  try {
+    await openBox(s.page);
+    await s.page.type('甲乙');
+    await s.page.waitFor(`${BOX} === '甲乙'`);
+    await s.page.evaluate("(() => { const b = document.querySelector('#comment'); b.focus(); b.setSelectionRange(1, 1); })()");
+    const phrase = await s.page.evaluate("document.querySelectorAll('#phrases button')[0].textContent.slice(2)");
+    await clickReal(s.page, "document.querySelectorAll('#phrases button')[0]");
+    await s.page.waitFor(`${BOX} === ${JSON.stringify(`甲乙，${phrase}`)}`);
+  } finally { await s.done(); }
+});
