@@ -38,7 +38,7 @@ redpen/
   lib/hold.mjs    只供測試的停點（沒設 REDPEN_TEST_HOLD 就不動作）
   lib/safe.mjs    印到 stderr 或錯誤訊息前，把控制字元跳脫掉
   lib/skill.mjs   安裝、移除、查看 AI 工具的 skill
-  ui/             index.html、app.js、style.css
+  ui/             index.html、desktop.js（電腦版入口）、app.js（畫面）、io-http.js（電腦版的傳輸）、style.css
   package.json    只有 `"type": "module"`
   test/  README.md  AI-USAGE.md  DESIGN.md
 ```
@@ -52,7 +52,9 @@ redpen/
 | `result` | 驗證、送出計畫、組最後結果並寫出（用 `core`；圈選與 `render` 共用） | 畫圖 |
 | `reply` | 讀 `redpen.json`、檢查外形 | 讀圖、寫任何檔 |
 | `skill` | 由 `AI-USAGE.md` 產生 `SKILL.md`、判斷既有檔、寫入與移除 | 其他任何事 |
-| `ui` | 畫面、互動、存檔狀態、用 `core` 畫截圖 | 決定存哪、組 JSON、顯示任何原始 HTML |
+| `ui/app.js` | 畫面、互動、存檔狀態、用 `core` 畫截圖；圖、存、送、取消都經傳進來的 `io` | 碰網路、讀 token、決定存哪、組 JSON、顯示任何原始 HTML |
+| `ui/io-http.js` | 連本機服務：token、路徑、標頭、存活連線（C-165、C-166） | 畫面、存檔狀態 |
+| `ui/desktop.js` | 電腦版入口：建立 `io`、啟動畫面、離頁與回頁的事件 | 畫面邏輯 |
 
 依賴（無環）：`redpen → {render, server, store, result, skill, chrome, core, hold, safe, reply}`；`render → {chrome, core}`（用 `redpen` 開好傳進來的瀏覽器；`pptx` 另用 `page` 開分頁、`run` 起 officecli）；`result → {core, store, hold}`；`store → hold`；`ui → core`（經 `server` 供應）。`server → safe`；`chrome → safe`；`server` 不 import `render`、`store`、`result`。`core`、`skill`、`hold`、`safe`、`reply` 只用自己與 Node 內建。
 
@@ -214,7 +216,7 @@ type ApiError  = {error:ErrorCode; message:string}
 
 | 方法 路徑 | 請求本體 | 成功 | 錯誤（共通的見下） |
 |---|---|---|---|
-| `GET /`、`/app.js`、`/style.css`、`/core.js` | — | 200 固定靜態檔（`text/html`、`text/javascript`、`text/css`，`charset=utf-8`） | |
+| `GET /`、`/desktop.js`、`/app.js`、`/io-http.js`、`/style.css`、`/core.js` | — | 200 固定靜態檔（`text/html`、`text/javascript`、`text/css`，`charset=utf-8`） | |
 | `POST /api/session` | `{code:string}` | 200 `{token:string}` | 403 碼不對或用過 |
 | `GET /api/doc` | — | 200 `Doc` | |
 | `GET /api/page/<f>/<p>/<t>` | — | 200 該塊圖的位元組（`image/png`；圖片檔是原檔與它的 `image/*`） | 404 超出範圍 |
@@ -240,10 +242,10 @@ type ApiError  = {error:ErrorCode; message:string}
 - 驗證（C-32）：`page` 在 1…頁數；`box` 是 null 或頁內的四個有限數、寬高 ≥1；`itemId` 是 null 或該頁元素的 `id`；`label` 1–40 字；`comment` 去頭尾空白後 1–2000 字；`input` 在列舉內；`sent` 沒有或是布林。多的欄位丟掉。一則不對，整份不寫。
 - `Plan` 的 `marks` 只含沒送出過的；`plan` 沒有可送的意見時照樣回（停用送出鈕是畫面的事）。
 
-**畫面怎麼帶 token**（`<img src>` 與 `EventSource` 都帶不了標頭，一律用 `fetch`）
+**畫面怎麼帶 token**（`<img src>` 與 `EventSource` 都帶不了標頭，一律用 `fetch`；這些都在 `ui/io-http.js`，畫面只經 `io`，見第 13 節 C-163～C-165）
 
-- 取圖：`fetch(url, {headers})` → `createImageBitmap(await res.blob())`，結果就是 `Tile.image`。
-- 存活連線：`fetch('/api/alive', {headers, signal})` 後一直 `res.body.getReader().read()`；結束或出錯且不是自己中止的，1 秒後重連。`pagehide` 時 `abort()`，`pageshow` 時沒有連線才連。
+- 取圖：`fetch(url, {headers})` → `res.blob()`；畫面再 `createImageBitmap`，結果就是 `Tile.image`。
+- 存活連線：`fetch('/api/alive', {headers, signal})` 後一直 `res.body.getReader().read()`；結束或出錯且不是自己中止的，1 秒後重連。`io.close()`（`pagehide`）時 `abort()`，`io.resume()`（`pageshow`，`persisted`）時沒有連線才連。
 
 瀏覽器只送 mark 和像素，座標是那一頁圖的像素（整頁，不是分塊的），`box: null` 是整頁；**JSON 由 Node 組**。
 
@@ -796,12 +798,35 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - **C-161** 網頁用到的素材（同資料夾，含子資料夾；白名單副檔名）：70 MiB 過、拍得出一頁、沒有警告（真的 Chrome）；資料夾裡沒被網頁用到的 71 MiB 大檔 → 照常拍、沒有警告；被用到的 71 MiB → 拍圖立刻失敗（不等 30 秒逾時），訊息含相對路徑與「超過 70 MiB」；CLI 結束碼 1、stdout 空、不建輸出資料夾、stderr 沒有 `redpen: http`（沒有開埠）。先看大小再讀，超過的不進記憶體。
 - **C-162** 圖片檔（`.png`、`.jpg`、`.jpeg`、`.webp`、`.gif`）位元組超過 70 MiB → `check` 拒絕（不開 Chrome），訊息含「檔案太大」「70 MiB」「改小」，`redpen` 與 `redpen render` 都是：結束碼 1、stdout 空、不建輸出資料夾；正好 70 MiB 過、多 1 位元組就拒絕（PNG、JPEG）。69 MiB 的 PNG 與 JPEG 開得了、解碼出圖、沒有警告（真的 Chrome）。文字檔上限用位元組算：24Mi 個日文字（約 72 MiB 位元組、字數少於 70 MiB）→ 拒絕。網頁引用的白名單外大檔（71 MiB 影片）不是素材：照常拍、沒有警告。素材超限而頁面 load 不觸發（素材請求在 load 之前就到）→ 拍圖立刻失敗，第一段的 30 秒計時器同時清掉。
 
+**畫面與傳輸的界線**（C-163 至 C-167）。畫面（`app.js`）經 `start(io)` 拿傳輸；電腦版的 `io` 在 `io-http.js`，入口 `desktop.js` 建立它並接離頁事件。
+
+```ts
+interface RedpenIo {
+  load(): Promise<Doc>;                     // 網址帶 #c= 時換 token；讀 /api/doc；開存活連線
+  tile(f: number, p: number, t: number): Promise<Blob>;
+  saveDraft(f: number, marks: Mark[], baseRev: number): Promise<{ rev: number }>;
+  submit(revs: number[], renderShot: (f: number, shot: ShotFile, marks: Numbered[]) => Promise<Blob>): Promise<{ state: 'queued' | 'sent' }>;
+  cancel(): Promise<void>;
+  close(): void;                            // 離頁：中止存活連線，不重連
+  resume(): void;                           // 回頁：沒有連線時再連
+}
+// saveDraft、submit、cancel 遇到服務回的錯誤都丟 {code, message}，code 是第 6 節的代碼
+```
+
+連線中斷與恢復不通知畫面：現行畫面不顯示連線狀態，所以 `io` 沒有回呼；畫面要顯示時再加一個。`submit` 的 `state` 目前只有 `sent`，畫面不看它。
+
+- **C-163** `ui/app.js` 不含 `fetch`、`/api/`、`sessionStorage`、`location`：傳輸只在 `io-http.js`。加任一個就紅。
+- **C-164** 畫面只經傳進來的 `io`。假 `io`（`fetch` 換成會丟錯、不碰網路）啟動畫面：圈一次、存成一則、送出；送出的截圖由畫面畫（`renderShot`）、交給 `submit` 上傳，收到的是 `image/png`；畫面顯示「已送出，可以關掉」，沒有頁面錯誤。
+- **C-165** 電腦版的 HTTP 動作照舊：存草稿、`plan`、取圖、上傳截圖、`submit` 的方法、路徑、`X-Redpen-Token` 與順序不變；`cancel` 同樣帶 token。
+- **C-166** `pagehide` 中止存活連線且不重連；`pageshow`（`persisted`）後再連一條。
+- **C-167** 衝突字句：存草稿收到 `stale_page`、`published`，送出收到 `stale_plan`，畫面顯示第 6 節對應的說明，未存的字與意見留著（`taken_over` 見 C-47）。
+
 ## 14. 測試
 
 - `core`：純單元測試＋`vectors.json`，畫圖用記錄呼叫的假 ctx。
 - 指令與服務：真的起行程（`--no-open`），測試程式當瀏覽器打 API、上傳自製小 PNG。用只供測試的 `REDPEN_TEST_HOLD=after_snapshot|takeover_read|pre_publish|checked|post_publish|teardown` 停住再改檔、接手或送訊號。`checked` 在最後檢查與改名之間，用同步阻塞停住。
 - `REDPEN_RENDER_TIMEOUT_MS` 只供測試，改每一段逾時與 PDF 兩個子行程合計逾時的毫秒數；不是設定項，`--help` 與 README 不寫。
-- 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。
+- 畫面、拍圖、隔離：真的無頭 Chrome；任何測試服務只聽 127.0.0.1。畫面與傳輸的界線（C-163～C-167）在 `test/ui-io.test.mjs`；假 `io` 的頁由假服務的 `/fake-io.html` 載入 `test/fake-io.js`。
 - `render`：不監聽埠＝stderr 沒有 `redpen: http` 行，且用 `--import` 讓 `listen` 一呼叫就拋錯時仍回 0；不開視窗＝`CHROME` 指向「記下參數再轉給真 Chrome」的包裝，只被呼叫一次、帶 `--headless`、沒有 `http` 網址。停點靠標準輸入放行，所以停點測試的 `--marks` 用檔案。
 - skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。
 - PDF／PPTX：缺工具時印「略過」；CI 設 `REDPEN_REQUIRE_ALL=1`，缺就紅。

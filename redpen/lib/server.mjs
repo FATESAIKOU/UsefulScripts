@@ -6,6 +6,8 @@ import { escapeControls } from './safe.mjs';
 const assets = {
   '/': ['../ui/index.html', 'text/html; charset=utf-8'],
   '/app.js': ['../ui/app.js', 'text/javascript; charset=utf-8'],
+  '/desktop.js': ['../ui/desktop.js', 'text/javascript; charset=utf-8'],
+  '/io-http.js': ['../ui/io-http.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['../ui/style.css', 'text/css; charset=utf-8'],
   '/core.js': ['../core/core.js', 'text/javascript; charset=utf-8'],
 };

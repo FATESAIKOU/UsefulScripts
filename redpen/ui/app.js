@@ -17,7 +17,7 @@ const CONFLICT = {
   stale_plan: '內容有改動，請再送一次',
 };
 
-let token = sessionStorage.getItem('redpen-token');
+let io = null;          // 傳輸，由 start 傳進來；圖、存、送、取消都經它
 let files = [];
 let fileIndex = 0;
 let pageIndex = 0;
@@ -35,14 +35,12 @@ const overLimit = () => [...$('comment').value.trim()].length > COMMENT_LIMIT;
 let finishedText = '';
 let busy = false;
 let finished = false;
-let alive = null;
 
 const current = () => files[fileIndex];
 const page = () => current().pages[pageIndex];
 const copy = value => JSON.parse(JSON.stringify(value));
 const typed = () => Boolean(editor && $('comment').value.trim());
 const unsentAny = () => files.some(f => f.marks.some(m => !m.sent));
-const authHeaders = (extra = {}) => (token ? { 'X-Redpen-Token': token, ...extra } : { ...extra });
 
 function button(text, action, className) {
   const el = document.createElement('button');
@@ -50,21 +48,6 @@ function button(text, action, className) {
   el.onclick = action;
   if (className) el.className = className;
   return el;
-}
-
-async function request(path, { method = 'GET', json, body, type } = {}) {
-  const headers = authHeaders();
-  if (json !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    body = JSON.stringify(json);
-  }
-  if (type) headers['Content-Type'] = type;
-  const response = await fetch(path, { method, headers, body });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(detail.message || `HTTP ${response.status}`), { code: detail.error || 'internal' });
-  }
-  return response.status === 204 ? null : response.json();
 }
 
 // ---- 存檔 ----
@@ -98,7 +81,7 @@ function save(f) {
     while (f.savedVersion !== f.version && !f.conflict) {
       const version = f.version;
       try {
-        const result = await request(`/api/draft/${f.index}`, { method: 'PUT', json: { baseRev: f.rev, marks: copy(f.marks) } });
+        const result = await io.saveDraft(f.index, copy(f.marks), f.rev);
         f.rev = result.rev;
         f.savedVersion = version;
         f.failing = false;
@@ -158,11 +141,7 @@ function releaseTile(key) {
 function tileImage(f, p, t) {
   const key = tileKey(f, p, t);
   if (!loading.has(key)) {
-    const pending = fetch(`/api/page/${key}`, { headers: authHeaders() })
-      .then(response => {
-        if (!response.ok) throw new Error('圖片載入失敗');
-        return response.blob();
-      })
+    const pending = io.tile(f, p, t)
       .then(blob => createImageBitmap(blob))
       .then(bitmap => {
         // 載完時已不在保留範圍（或已換頁）：直接 close，不進快取
@@ -205,9 +184,7 @@ function trimCache() {
 
 // 縮圖與送出截圖各自解碼：不讀寫畫面的快取，用完即 close
 async function decodeTile(f, p, t) {
-  const response = await fetch(`/api/page/${tileKey(f, p, t)}`, { headers: authHeaders() });
-  if (!response.ok) throw new Error('圖片載入失敗');
-  return createImageBitmap(await response.blob());
+  return createImageBitmap(await io.tile(f, p, t));
 }
 
 function drawThumb(thumb, f, p) {
@@ -677,7 +654,8 @@ function undo() {
 
 // ---- 送出 ----
 
-async function upload(planId, fi, shot, marks) {
+// 送出的一張截圖：畫面自己畫（分塊的圖由 io 取，畫法同 core）；上傳由 io 做
+async function renderShot(fi, shot, marks) {
   const out = document.createElement('canvas');
   out.width = shot.width;
   out.height = shot.height;
@@ -689,8 +667,7 @@ async function upload(planId, fi, shot, marks) {
     try { drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, []); } finally { image.close(); }
   }
   drawShot(ctx, [], shot, marks);
-  const blob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
-  await request(`/api/shot/${encodeURIComponent(planId)}/${encodeURIComponent(shot.name)}`, { method: 'PUT', body: blob, type: 'image/png' });
+  return new Promise(resolve => out.toBlob(resolve, 'image/png'));
 }
 
 // 第 a～b 張還沒有意見：最後一個有意見的頁（含送過的）之後的頁，頁碼用跨檔流水號
@@ -742,11 +719,7 @@ async function submit() {
   refresh();
   try {
     for (const f of files) await settle(f);
-    const plan = await request('/api/plan', { method: 'POST', json: { revs: files.map(f => f.rev) } });
-    for (const [fi, planned] of plan.files.entries()) {
-      for (const shot of planned.shots) await upload(plan.planId, fi, shot, planned.marks);
-    }
-    await request('/api/submit', { method: 'POST', json: { planId: plan.planId } });
+    await io.submit(files.map(f => f.rev), renderShot);
     for (const f of files) for (const mark of f.marks) mark.sent = true;
     finished = true;
     sentDone = true;
@@ -757,24 +730,6 @@ async function submit() {
     busy = false;
     render();
   }
-}
-
-function connectAlive() {
-  if (alive || !token) return;
-  const controller = new AbortController();
-  alive = controller;
-  (async () => {
-    try {
-      const response = await fetch('/api/alive', { headers: authHeaders(), signal: controller.signal });
-      const reader = response.body.getReader();
-      while (!(await reader.read()).done) { /* 只為了一直讀到斷線 */ }
-    } catch {
-      // 中止或斷線都走下面的重連
-    }
-    if (alive !== controller) return;
-    alive = null;
-    setTimeout(connectAlive, 1000);
-  })();
 }
 
 // ---- 事件 ----
@@ -853,7 +808,7 @@ $('confirm').addEventListener('mousedown', e => { if (e.target === e.currentTarg
 $('confirm-send').onclick = () => { closeConfirm(); submit(); };
 $('cancel').onclick = async () => {
   try {
-    await request('/api/cancel', { method: 'POST', json: {} });
+    await io.cancel();
     finished = true;
     finishedText = '已取消，可以關掉';
     render();
@@ -923,16 +878,6 @@ addEventListener('keydown', e => {
   }
 });
 
-// 不送了或已送出之後，離開頁面不再提醒
-addEventListener('beforeunload', e => {
-  if (finished) return;
-  if (files.some(f => f.savedVersion !== f.version) || (editor && $('comment').value.trim())) {
-    e.preventDefault();
-    e.returnValue = '';
-  }
-});
-addEventListener('pagehide', () => { alive?.abort(); alive = null; });
-addEventListener('pageshow', e => { if (e.persisted) connectAlive(); });
 addEventListener('resize', () => scheduleDraw());
 stage.addEventListener('scroll', scheduleDraw);
 
@@ -948,20 +893,12 @@ function startPosition() {
   return { fileIndex: next.fi, pageIndex: next.pi };
 }
 
-async function start() {
+async function loadDoc() {
   try {
-    const code = new URLSearchParams(location.hash.slice(1)).get('c');
-    if (code) {
-      const session = await request('/api/session', { method: 'POST', json: { code } });
-      token = session.token;
-      sessionStorage.setItem('redpen-token', token);
-      history.replaceState(null, '', location.pathname);
-    }
-    const doc = await request('/api/doc');
+    const doc = await io.load();
     files = doc.files.map((f, index) => ({
       ...f, index, version: 0, savedVersion: 0, saving: null, retry: null, failing: false, conflict: null,
     }));
-    connectAlive();
     ({ fileIndex, pageIndex } = startPosition());
     render();
   } catch (error) {
@@ -970,4 +907,15 @@ async function start() {
   }
 }
 
-start();
+// 畫面的進入點：transport 是 io（見 DESIGN 第 13 節 C-164）。回傳 unsaved()，離頁時問用
+export function start(transport) {
+  io = transport;
+  loadDoc();
+  // 有還沒存的字或意見、而且還沒送出（或取消）
+  return {
+    unsaved() {
+      if (finished) return false;
+      return files.some(f => f.savedVersion !== f.version) || Boolean(editor && $('comment').value.trim());
+    },
+  };
+}

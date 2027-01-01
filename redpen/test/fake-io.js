@@ -1,0 +1,58 @@
+// 假 io 的入口（只由 fake-server 的 /fake-io.html 載入）：畫面照常啟動，傳輸是這裡的假物件，不碰網路。
+// 呼叫紀錄放在 window.__calls，測試從頁面讀。
+import { start } from '/app.js';
+import { numberMarks, planShots } from '/core.js';
+
+// 任何 fetch 都是錯的：畫面只該經 io 拿圖、存、送
+globalThis.fetch = () => { throw new Error('假 io 的頁不該呼叫 fetch'); };
+
+const calls = [];
+window.__calls = calls;
+
+const tilePng = await new Promise(resolve => {
+  const c = document.createElement('canvas');
+  c.width = 100;
+  c.height = 100;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#c8c8c8';
+  ctx.fillRect(0, 0, 100, 100);
+  c.toBlob(resolve, 'image/png');
+});
+
+const doc = {
+  files: [{
+    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: [], restored: false,
+    pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }],
+  }],
+};
+let saved = [];
+
+start({
+  async load() {
+    return doc;
+  },
+  async tile() {
+    return tilePng;
+  },
+  async saveDraft(f, marks, baseRev) {
+    saved = marks;
+    calls.push({ op: 'saveDraft', f, marks: marks.length, baseRev });
+    return { rev: baseRev + 1 };
+  },
+  async submit(revs, renderShot) {
+    calls.push({ op: 'submit', revs });
+    const page = doc.files[0].pages[0];
+    const marks = numberMarks(saved.filter(m => !m.sent));
+    const shots = planShots(page, marks.filter(m => m.page === 1)).map((shot, k) => ({ ...shot, page: 1, name: `f1-p1-${k + 1}.png` }));
+    for (const shot of shots) {
+      const blob = await renderShot(0, shot, marks);
+      calls.push({ op: 'shot', name: shot.name, type: blob.type, bytes: blob.size });
+    }
+    return { state: 'sent' };
+  },
+  async cancel() {
+    calls.push({ op: 'cancel' });
+  },
+  close() {},
+  resume() {},
+});
