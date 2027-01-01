@@ -1,7 +1,8 @@
-// core.restore（接回時把超出頁面的框調回頁內，C-91）。純函式，不開瀏覽器。
+// restore（接回時把超出頁面的框調回頁內，C-91；換版後元素 id 重新對應，C-202）。純函式，不開瀏覽器。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { restore } from '../core/core.js';
+import { readFileSync } from 'node:fs';
+import { restore } from '../lib/desktop-core.mjs';
 import { validateMarks } from '../lib/result.mjs';
 
 const page = { width: 100, height: 80, items: [] };
@@ -67,4 +68,12 @@ test('C-91 page 不在範圍的原樣不動', () => {
   const result = restore([page], [mark]);
   assert.deepEqual(result.marks, [mark]);
   assert.equal(result.moved, 0);
+});
+
+test('C-202 restore 換版後元素 id 不在了 → itemId 清成 null，框與其餘欄位不動', () => {
+  const name = 'C-202 接回：換版後元素 id 不在了 → itemId 清成 null，框與其餘欄位不動';
+  const vectors = JSON.parse(readFileSync(new URL('../lib/desktop-vectors.json', import.meta.url)));
+  const v = vectors.find(x => x.name === name);
+  assert.ok(v, `向量要存在：${name}`);
+  assert.deepEqual(restore(...v.args), v.out, name);
 });

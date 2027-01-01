@@ -11,7 +11,7 @@ import { render, check, EXTENSIONS } from './lib/render/index.mjs';
 import { createServer } from './lib/server.mjs';
 import { createResult, planFile, validateMarks, writeResult } from './lib/result.mjs';
 import { reserveOutput, cleanupOutput, snapshot, openDraft, takeoverDraft, cleanDrafts, countUnsaved, makeWorkDir, cleanupWorkDir } from './lib/store.mjs';
-import { restore } from './core/core.js';
+import { restore } from './lib/desktop-core.mjs';
 import { escapeControls } from './lib/safe.mjs';
 import { parseReply, readReply } from './lib/reply.mjs';
 import { runSkill } from './lib/skill.mjs';
