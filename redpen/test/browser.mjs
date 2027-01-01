@@ -15,11 +15,10 @@ export function withTimeout(promise, ms, label) {
 
 // 測試用的無頭 Chrome：滑鼠、鍵盤、輸入法都走 CDP 的輸入事件，不直接呼叫頁面的函式。
 export function openBrowser() {
-  return withTimeout(
-    launch(['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']),
-    LAUNCH_TIMEOUT,
-    'Chrome 啟動',
-  );
+  // 開不起來時講清楚是哪個 Chrome（CHROME 的值），不只丟出管道的底層錯誤
+  const started = launch(['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
+    .catch(error => { throw new Error(`測試瀏覽器開不起來（CHROME=${process.env.CHROME || '預設'}）：${error.message}`); });
+  return withTimeout(started, LAUNCH_TIMEOUT, 'Chrome 啟動');
 }
 
 const KEYS = {
