@@ -1339,5 +1339,59 @@
         "input": "typed"
       }
     ]
+  },
+  {
+    "name": "C-128 框中心正好在元素框的角上 → 保留",
+    "fn": "rebind",
+    "args": [
+      {
+        "width": 100,
+        "height": 100,
+        "items": [
+          {
+            "id": "corner",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "h": 10
+            },
+            "parent": null,
+            "text": "x",
+            "line": null
+          }
+        ]
+      },
+      [
+        {
+          "page": 1,
+          "box": [
+            8,
+            8,
+            4,
+            4
+          ],
+          "itemId": "corner",
+          "label": "「x」",
+          "comment": "c",
+          "input": "typed"
+        }
+      ]
+    ],
+    "out": [
+      {
+        "page": 1,
+        "box": [
+          8,
+          8,
+          4,
+          4
+        ],
+        "itemId": "corner",
+        "label": "「x」",
+        "comment": "c",
+        "input": "typed"
+      }
+    ]
   }
 ]
