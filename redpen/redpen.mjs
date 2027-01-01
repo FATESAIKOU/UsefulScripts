@@ -244,7 +244,6 @@ async function main() {
       // 全部檔轉完就刪工作資料夾（頁面圖在記憶體）；之後的圈選期間與 kill -9 都不留副本。
       if (workDir) { cleanupWorkDir(workDir); workDir = undefined; }
       if (finished) return 2;
-      if (files.reduce((n, file) => n + file.pages.reduce((m, page) => m + page.tiles.length, 0), 0) > 100) throw new Error('超過 100 塊上限');
       const stateDir = process.env.REDPEN_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'redpen', 'drafts');
       // 放草稿的地方一開始就不能用：講清楚是哪個資料夾，不只印系統錯誤。
       try {
