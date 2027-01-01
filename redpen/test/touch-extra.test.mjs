@@ -184,6 +184,12 @@ test('C-263 放手當下小框的輸入框就拿到焦點（同一個事件內�
     await p.evaluate("document.addEventListener('pointerup', () => { window.__focusAtUp = document.activeElement?.id ?? ''; })");
     await send(p,'touchStart',[tp(1,a.c.x+a.c.w/2,a.c.y+a.c.h/2)]); await send(p,'touchEnd',[]);
     assert.equal(await p.evaluate('window.__focusAtUp'),'comment','放手的事件裡輸入框還沒拿到焦點');
+    // 點與拉框後，觸控事件全部送完再等兩個畫格，焦點仍在輸入框
+    await frames(p); await frames(p);
+    assert.equal(await p.evaluate("document.activeElement?.id ?? ''"),'comment','點後焦點不在輸入框');
+    await send(p,'touchStart',[tp(1,a.c.x+20,a.c.y+20)]); await send(p,'touchMove',[tp(1,a.c.x+140,a.c.y+100)]); await send(p,'touchEnd',[]);
+    await frames(p); await frames(p);
+    assert.equal(await p.evaluate("document.activeElement?.id ?? ''"),'comment','拉框後焦點不在輸入框');
   } finally {await s.close();}
 });
 test('C-265 從清單點另一頁的意見：小框的 --touch-top 是那一頁的位置', async () => {

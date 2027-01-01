@@ -3,7 +3,7 @@ import { parentOf, hitTest, markFromItem } from '../../core/core.js';
 import { s, current, page, pageKey, typed, overLimit, commitEditor, newId } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
-import { clientBox, visibleReady, stage, sheet, unit, scheduleDraw, drawTiles } from './canvas.js';
+import { clientBox, visibleReady, stage, sheet, unit, scheduleDraw, ensureLayout } from './canvas.js';
 import { narrow } from './layout.js';
 
 let savedScroll = null;
@@ -59,7 +59,7 @@ export function openEditor(target, index = null, text = '', id = null) {
   if (s.busy || s.finished) return;
   if (deps.touch && !s.editor) {
     savedScroll = { top: stage.scrollTop, left: stage.scrollLeft };   // 先記：排版可能捲到待跳的框
-    drawTiles(true);   // 換頁後還沒排版時先排（--touch-top 要是這一頁的位置）；倍率留到關框後算
+    ensureLayout();   // 換頁後還沒排版時先排（--touch-top 要是這一頁的位置）；同頁不動，倍率留到關框後算
     movedByTouch = false;
     stage.style.setProperty('--touch-top', `${sheet.offsetTop}px`);
     stage.classList.add('editing');

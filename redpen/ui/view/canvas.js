@@ -114,17 +114,19 @@ function drawCanvas(c, tile, image, shot, numbered) {
   c.dataset.drawn = pageKey();
 }
 
-// layoutOnly：只排版（開框前量 --touch-top 用），不重算開啟倍率；換了頁例外，排版要用新頁的倍率
-export function drawTiles(layoutOnly = false) {
+// 開框前要先排好本頁（--touch-top 用）：只有換了頁才排（drawTiles 會換頁並算倍率），同頁不動
+export function ensureLayout() {
+  if (layoutKey !== pageKey()) drawTiles();
+}
+// 排版與畫格。開啟倍率在換頁、或待重算且小框沒開時算（小框開著先不算，關框後算）
+export function drawTiles() {
   const f = current();
   const pg = page();
-  let pageChanged = false;
   if (layoutKey !== pageKey()) {
     for (const key of [...bitmaps.keys()]) if (!singleTileKey(key)) releaseTile(key);
     setKeep(new Set());
     layoutKey = pageKey();
     resetZoom();
-    pageChanged = true;
   }
   const tiles = pg.tiles;
   const numbered = numberMarks(f.marks.filter(m => !m.sent));
@@ -133,7 +135,7 @@ export function drawTiles(layoutOnly = false) {
   // 警告列先顯示（它的高度影響 Hv）；版面先行：只由分塊資料與 s 決定，不等圖
   renderWarnings(f.warnings || []);
   // 開啟倍率：提示列高先量（它影響可用高）；小框開著（鍵盤在）時不算，收起後再算；使用者縮放過就保留他的倍率
-  if (!deps.touch || (resetScale && !s.editor && (!layoutOnly || pageChanged))) {
+  if (!deps.touch || (resetScale && !s.editor)) {
     syncBanner();
     openingScale = scaleFor(pg);
     live.scale = userScaled ? Math.max(live.scale, openingScale) : openingScale;

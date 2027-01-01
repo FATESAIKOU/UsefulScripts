@@ -928,7 +928,7 @@ interface RedpenIo {
 - **C-260** 使用者縮放過後，鍵盤出現與關框都不改他的倍率（`touch-render.test.mjs`）。
 - **C-261** 小框有字時單指點別處，字存成一則（清單多一則、內容相同）（`touch-extra.test.mjs`）。
 - **C-262** 還沒載好（沒有檔）時碰圖區不丟錯（`touch-extra.test.mjs`）。
-- **C-263** 放手當下小框的輸入框就拿到焦點，在同一個事件裡、不等畫格（`touch-extra.test.mjs`）。
+- **C-263** 放手當下小框的輸入框就拿到焦點，在同一個事件裡、不等畫格；點與拉框後，觸控事件送完再等兩個畫格，焦點仍在輸入框（畫布上的 `touchend` 不補發點擊，`input.js` 的 `attach`）（`touch-extra.test.mjs`）。
 - **C-264** 只有寬度改變、方向沒變時不重設倍率（`touch-render.test.mjs`）。
 - **C-265** 從清單點另一頁的意見：小框的 `--touch-top` 是那一頁的位置（`touch-extra.test.mjs`）。
 - **C-266** 提示列多行時，開啟倍率用實際的提示列高，圖不超出圖區（`touch-render.test.mjs`）。

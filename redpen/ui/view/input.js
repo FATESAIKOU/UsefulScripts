@@ -143,6 +143,8 @@ export function attach() {
   for (const [event, type] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'cancel']]) {
     stage.addEventListener(event, e => { if (deps.touch && e.pointerType === 'touch') touch(e, type); });
   }
+  // 畫布上的 touchend 不讓瀏覽器補發點擊，不然輸入框會被失焦
+  stage.addEventListener('touchend', e => { if (deps.touch && e.target.tagName === 'CANVAS') e.preventDefault(); }, { passive: false });
   sheet.onpointerdown = onPointerDown;
   sheet.onpointermove = onPointerMove;
   sheet.onpointerup = onPointerUp;
