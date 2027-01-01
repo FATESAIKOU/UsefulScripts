@@ -1,50 +1,11 @@
 // 畫面：點網頁與 .md 的元素（C-43、C-17、C-19、C-20、C-52）。真的起 redpen、真的無頭 Chrome 去點；會開瀏覽器，請在 flock 內跑。
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { openBrowser, openPage } from './browser.mjs';
+import { setupUi, DOC, ALL_VISIBLE_DRAWN } from './ui-helpers.mjs';
 
-// 可視範圍裡至少一塊、而且每一塊都畫好（點擊之前要等的條件）
-const ALL_VISIBLE_DRAWN = "(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const vis = [...document.querySelectorAll('#sheet canvas')].filter(c => { const r = c.getBoundingClientRect(); return r.bottom > sr.top && r.top < sr.bottom; }); return vis.length > 0 && vis.every(c => c.dataset.drawn !== undefined); })()";
-const DOC = "fetch('/api/doc', { headers: { 'x-redpen-token': sessionStorage.getItem('redpen-token') } }).then(r => r.json())";
-
-const entry = process.env.REDPEN_ENTRY || fileURLToPath(new URL('../redpen.mjs', import.meta.url));
-const browser = await openBrowser();
-after(() => browser.close());
-const dirs = [];
-after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-
-// 起真的服務，等網址。回傳 dir（暫存資料夾，輸出在 dir/out）；給 reuse 就用那個資料夾（重開＝同一份草稿）。
-async function start(files, reuse) {
-  const dir = reuse ?? await mkdtemp(path.join(tmpdir(), 'redpen-ui-items-'));
-  if (!reuse) dirs.push(dir);
-  const paths = [];
-  for (const f of files) { const p = path.join(dir, f.name); await writeFile(p, f.bytes); paths.push(p); }
-  const child = spawn(process.execPath, [entry, '--no-open', '--out', path.join(dir, 'out'), ...paths], {
-    env: { ...process.env, REDPEN_NO_SANDBOX: '1', REDPEN_STATE_DIR: path.join(dir, 'state') }, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stderr = '';
-  child.stderr.setEncoding('utf8').on('data', c => { stderr += c; });
-  const url = await new Promise((resolve, reject) => {
-    const look = () => { const m = stderr.match(/http:\/\/127\.0\.0\.1:\d+\/#c=[^\s]+/); if (m) resolve(m[0]); };
-    child.stderr.on('data', look);
-    child.once('close', () => reject(new Error(`服務提前結束：${stderr}`)));
-  });
-  const exited = new Promise(resolve => child.once('close', code => resolve(code)));
-  return { url, dir, async stop() { if (child.exitCode === null) child.kill('SIGTERM'); await exited; } };
-}
-
-async function openUi(url) {
-  const page = await openPage(browser, url);
-  await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#status').textContent === '已存'");
-  await page.waitFor("document.querySelector('#canvas').width > 0");
-  await page.waitFor(ALL_VISIBLE_DRAWN);
-  return page;
-}
+const { start, openUi } = await setupUi('redpen-ui-items-');
 
 // 元素在畫面上的框（CSS 像素）：先把它捲到舞台中央，等它畫好，再量。回傳 [左, 上, 右, 下]。
 async function screenBox(page, id) {

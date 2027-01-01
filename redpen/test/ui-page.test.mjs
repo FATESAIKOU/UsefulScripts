@@ -1,55 +1,16 @@
-// 畫面（architect-final 第 1～6 點、C-125）：透明圖的清空、換到沒快取的頁、點意見文字捲到框、只有一頁的檔不抓縮圖、警告列在縮放之前、縮圖失敗後會再試。會開真的無頭 Chrome，請在 flock 內跑。
-import { test, after } from 'node:test';
+// 畫面：一般頁（單塊）的縮放與警告（C-117）、換頁與快取（C-123）、縮圖（C-124）、透明圖（C-125）。會開真的無頭 Chrome，請在 flock 內跑。
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { openBrowser, openPage } from './browser.mjs';
+import { openPage } from './browser.mjs';
 import { grayPng, fakeServer } from './fake-server.mjs';
+import { setupUi, LAYOUT } from './ui-helpers.mjs';
 
-// 可視範圍（用 #stage 的框）裡至少一塊、而且每一塊都畫好（visibleReady 的條件；只等一塊不夠，鄰塊晚畫好就收不到點擊）
-const ALL_VISIBLE_DRAWN = "(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const vis = [...document.querySelectorAll('#sheet canvas')].filter(c => { const r = c.getBoundingClientRect(); return r.bottom > sr.top && r.top < sr.bottom; }); return vis.length > 0 && vis.every(c => c.dataset.drawn !== undefined); })()";
-
-const entry = process.env.REDPEN_ENTRY || fileURLToPath(new URL('../redpen.mjs', import.meta.url));
-const browser = await openBrowser();
-after(() => browser.close());
-const dirs = [];
-after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-
-// 起真的服務，等網址（和 ui-v86e.test.mjs 相同）
-async function start(files) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'redpen-ui-fix5-'));
-  dirs.push(dir);
-  const paths = [];
-  for (const f of files) { const p = path.join(dir, f.name); await writeFile(p, f.bytes); paths.push(p); }
-  const child = spawn(process.execPath, [entry, '--no-open', '--out', path.join(dir, 'out'), ...paths], {
-    env: { ...process.env, REDPEN_NO_SANDBOX: '1', REDPEN_STATE_DIR: path.join(dir, 'state') }, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stderr = '';
-  child.stderr.setEncoding('utf8').on('data', c => { stderr += c; });
-  const url = await new Promise((resolve, reject) => {
-    const look = () => { const m = stderr.match(/http:\/\/127\.0\.0\.1:\d+\/#c=[^\s]+/); if (m) resolve(m[0]); };
-    child.stderr.on('data', look);
-    child.once('close', () => reject(new Error(`服務提前結束：${stderr}`)));
-  });
-  const exited = new Promise(resolve => child.once('close', code => resolve(code)));
-  return { url, async stop() { if (child.exitCode === null) child.kill('SIGTERM'); await exited; } };
-}
-
-async function openUi(url) {
-  const page = await openPage(browser, url);
-  await page.waitFor("document.querySelectorAll('#files button').length > 0 && document.querySelector('#status').textContent === '已存'");
-  await page.waitFor(ALL_VISIBLE_DRAWN);
-  return page;
-}
+const { browser, start, openUi } = await setupUi('redpen-ui-page-');
 
 // 等兩個畫格：排程中的重畫都做完
 const frames = page => page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
 
-const DOC = "fetch('/api/doc', { headers: { 'x-redpen-token': sessionStorage.getItem('redpen-token') } }).then(r => r.json())";
 
 // 有透明度的 PNG（RGBA）；fn(x, y) 回 [r, g, b, a]
 function rgbaPng(width, height, fn) {
@@ -75,6 +36,95 @@ const allClear = () => [0, 0, 0, 0];
 const EDGE_JS = "Math.max(...document.querySelector('#sheet canvas').getContext('2d').getImageData(147, 30, 7, 80).data.filter((_, i) => i % 4 === 3))";
 const edgeAlpha = page => page.evaluate(EDGE_JS);
 const alphaAt = (page, x, y) => page.evaluate(`document.querySelector('#sheet canvas').getContext('2d').getImageData(${x}, ${y}, 1, 1).data[3]`);
+
+
+// ---- C-117 ----
+
+test('C-117 html（不到一個畫面高）→ 顯示寬＝min(頁寬, Wv)（±1px），長頁按寬縮；1280×800 視窗', async () => {
+  const service = await start([{ name: 'short.html', bytes: Buffer.from('<!doctype html><meta charset="utf-8"><p>短</p>') }]);
+  const page = await openUi(service.url);
+  try {
+    const l = await page.evaluate(LAYOUT);
+    assert.ok(Math.abs(l.cw - Math.min(2560, l.wv)) <= 1, `顯示寬 ${l.cw}，應為 min(2560, ${l.wv})`);
+  } finally { await page.close(); await service.stop(); }
+});
+
+test('C-117 高大於寬 3 倍的圖 → 顯示寬＝min(頁寬, Wv)、超出畫面高就能上下捲', async () => {
+  const service = await start([{ name: 'tall.png', bytes: grayPng(1000, 3100, 120) }]);
+  const page = await openUi(service.url);
+  try {
+    const l = await page.evaluate(LAYOUT);
+    assert.ok(Math.abs(l.cw - Math.min(1000, l.wv)) <= 1, `顯示寬 ${l.cw}，應為 min(1000, ${l.wv})`);
+    assert.ok(l.scrollable, '高圖要能上下捲');
+  } finally { await page.close(); await service.stop(); }
+});
+
+test('C-117 高不超過寬 3 倍的大圖整張在可視範圍內（不用捲）；小圖不放大超過 1 倍', async () => {
+  const big = await start([{ name: 'wide.png', bytes: grayPng(900, 800, 150) }]);
+  const page = await openUi(big.url);
+  try {
+    const l = await page.evaluate(LAYOUT);
+    assert.ok(l.cTop >= l.stTop - 1 && l.cBottom <= l.stBottom + 1, `整張要在視窗裡（畫布 ${l.cTop}～${l.cBottom}，舞台 ${l.stTop}～${l.stBottom}）`);
+    assert.equal(l.scrollable, false, '整張在視窗裡，不該能捲');
+  } finally { await page.close(); await big.stop(); }
+  const small = await start([{ name: 'small.png', bytes: grayPng(100, 100, 150) }]);
+  const again = await openUi(small.url);
+  try {
+    const l = await again.evaluate(LAYOUT);
+    assert.ok(Math.abs(l.cw - 100) < 0.5, `小圖不放大：顯示寬 ${l.cw}，應為 100`);
+  } finally { await again.close(); await small.stop(); }
+});
+
+test('C-123 快取命中的換頁：清舊畫面與畫新內容在同一個畫格做完（換回來的那一刻就是內容，不是白的）', async () => {
+  const a = await start([{ name: 'a.png', bytes: grayPng(100, 100, 100) }, { name: 'b.png', bytes: grayPng(100, 100, 200) }]);
+  const page = await openUi(a.url);
+  try {
+    // 先切到第二個檔並等它畫好（第一個檔的解碼圖是一般頁，留在快取裡）
+    await page.evaluate("document.querySelectorAll('#files button')[1].click()");
+    await page.waitFor("document.querySelector('#sheet canvas').dataset.drawn === '1/0'");
+    // 再切回第一個檔：同一個 tick 裡切回、排一個 rAF，量畫面時已經是第一個檔的內容（不是第二個檔的，也不是白的）
+    const seen = await page.evaluate(`new Promise(resolve => {
+      document.querySelectorAll('#files button')[0].click();
+      requestAnimationFrame(() => {
+        const c = document.querySelector('#sheet canvas');
+        const px = c.getContext('2d').getImageData(10, 10, 1, 1).data[0];
+        resolve({ drawn: c.dataset.drawn, red: px });
+      });
+    })`);
+    assert.equal(seen.drawn, '0/0', '同一個畫格就要畫好第一個檔');
+    assert.equal(seen.red, 100, `畫面的像素要是第一個檔的內容（實際 ${seen.red}）`);
+  } finally { await page.close(); await a.stop(); }
+});
+
+// ---- C-124 ----
+
+test('C-124 縮圖依檔、頁留在畫面之外：換頁、清單重建時不重新抓圖，同一頁的縮圖元素不換', async () => {
+  const server = await fakeServer({ count: 1, kind: 'image', pages: 3 });
+  const page = await openPage(browser, server.url);
+  try {
+    await page.waitFor("document.querySelectorAll('#pages button').length === 3 && document.querySelectorAll('#pages canvas[data-done]').length === 3");
+    // 先把三頁都看過一遍（第一次看的頁本來就要抓圖），之後再計數
+    for (const i of [1, 2, 0]) {
+      await page.evaluate(`document.querySelectorAll('#pages button')[${i}].click()`);
+      await page.waitFor(`document.querySelector('#page-number').textContent.startsWith('${i + 1} /') && document.querySelector('#sheet canvas').dataset.drawn === '0/${i}'`);
+    }
+    await page.evaluate(`(() => {
+      window.__fetchCount = 0;
+      const f = window.fetch;
+      window.fetch = (...a) => { if (String(a[0]).includes('/api/page/')) window.__fetchCount++; return f(...a); };
+      window.__thumb0 = document.querySelectorAll('#pages canvas')[0];
+    })()`);
+    await page.evaluate("document.querySelectorAll('#pages button')[1].click()");
+    await page.waitFor("document.querySelector('#page-number').textContent.startsWith('2 /')");
+    await page.evaluate("document.querySelectorAll('#pages button')[2].click()");
+    await page.waitFor("document.querySelector('#page-number').textContent.startsWith('3 /')");
+    await page.evaluate("document.querySelectorAll('#pages button')[0].click()");
+    await page.waitFor("document.querySelector('#page-number').textContent.startsWith('1 /')");
+    const { fetches, same } = await page.evaluate("({ fetches: window.__fetchCount, same: document.querySelectorAll('#pages canvas')[0] === window.__thumb0 })");
+    assert.equal(fetches, 0, `換頁與重建清單不該再抓圖（實際 ${fetches} 次）`);
+    assert.equal(same, true, '第 1 頁的縮圖元素應該還是同一個');
+  } finally { await page.close(); await server.close(); }
+});
 
 // ---- C-125 透明的圖 ----
 
@@ -142,6 +192,28 @@ test('C-125 閃爍結束後：框的中間（透明處）沒有閃爍的顏色',
 
 // ---- C-123 換到沒快取的頁 ----
 
+test('C-120 整頁意見（沒有框）的小框開著，點同一則的意見文字 → 沒有頁面錯誤、打到一半的字還在、焦點在小框裡', async () => {
+  const service = await start([{ name: 'whole.html', bytes: Buffer.from('<!doctype html><meta charset="utf-8"><p>整頁</p>') }]);
+  const page = await openUi(service.url);
+  try {
+    await page.evaluate("window.__errs = []; window.addEventListener('error', e => __errs.push(String(e.message)))");
+    await page.evaluate("document.getElementById('whole').click()");
+    await page.waitFor("!document.querySelector('#editor').hidden");
+    await page.type('整頁意見');
+    await page.press('Enter');
+    await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('整頁意見')");
+    // 點清單的意見文字：小框開在整頁意見上（沒有框）
+    await page.evaluate("document.querySelector('#list .note button.say').click()");
+    await page.waitFor("!document.querySelector('#editor').hidden && document.getElementById('comment').value === '整頁意見'");
+    await page.type('打到一半');
+    // 再點同一則的意見文字：小框已開著，只聚焦、不捲動（沒有框）
+    await page.evaluate("document.querySelector('#list .note button.say').click()");
+    assert.deepEqual(await page.evaluate('window.__errs'), [], '不該有頁面錯誤');
+    assert.equal(await page.evaluate("document.getElementById('comment').value"), '整頁意見打到一半', '打到一半的字還在');
+    assert.equal(await page.evaluate("document.activeElement.id"), 'comment', '焦點在小框的輸入框裡');
+  } finally { await page.close(); await service.stop(); }
+});
+
 test('C-123 換到還沒載好的頁：第一個畫格，畫布上沒有上一頁的內容（下一頁的圖先停住）', async () => {
   const server = await fakeServer({ count: 2, kind: 'image', pages: 1 });
   const page = await openUi(server.url);
@@ -162,38 +234,6 @@ test('C-123 換到還沒載好的頁：第一個畫格，畫布上沒有上一�
     release();
     server.state.pageHold = null;
   } finally { await page.close(); await server.close(); }
-});
-
-// ---- C-120 點意見文字 ----
-
-test('C-120 點清單的意見文字（button.say）：捲到框、小框開在框旁（框在可視範圍內）', async () => {
-  const html = '<!doctype html><meta charset="utf-8"><body style="margin:0"><div style="height:39990px"></div><p>底</p></body>';
-  const service = await start([{ name: 'say.html', bytes: Buffer.from(html) }]);
-  const page = await openUi(service.url);
-  try {
-    const at = await page.evaluate(`(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); return [r.left + r.width * 0.3, Math.max(r.top, sr.top) + 40]; })()`);
-    await page.mouse('mouseMoved', at[0], at[1], 0);
-    await page.mouse('mousePressed', at[0], at[1]);
-    await page.mouse('mouseMoved', at[0] + 40, at[1] + 60);
-    await page.mouse('mouseReleased', at[0] + 40, at[1] + 60);
-    await page.waitFor("!document.querySelector('#editor').hidden");
-    await page.type('點文字');
-    await page.press('Enter');
-    await page.waitFor("document.querySelector('#status').textContent === '已存' && document.querySelector('#list').textContent.includes('點文字')");
-    await page.evaluate("document.getElementById('stage').scrollTop = document.getElementById('stage').scrollHeight");
-    await page.waitFor("document.getElementById('stage').scrollTop > 1000");
-    await page.evaluate("document.querySelector('#list .note button.say').click()");
-    await page.waitFor("!document.querySelector('#editor').hidden");
-    const box = (await page.evaluate(DOC)).files[0].marks.find(m => m.comment === '點文字').box;
-    // 小框同步打開，捲動要在下一個畫格才做：等條件成立再量（不是量到還沒捲的位置）
-    const geo = `(() => { const sr = document.getElementById('stage').getBoundingClientRect(); const c = document.querySelector('#sheet canvas'); const r = c.getBoundingClientRect(); const k = r.width / 2560; const e = document.querySelector('#editor').getBoundingClientRect(); return { top: r.top + ${box[1]} * k, bottom: r.top + (${box[1]} + ${box[3]}) * k, left: r.left + ${box[0]} * k, right: r.left + (${box[0]} + ${box[2]}) * k, stTop: sr.top, stBottom: sr.bottom, eLeft: e.left, eTop: e.top }; })()`;
-    await page.waitFor(`(() => { const g = ${geo}; return g.top >= g.stTop && g.top <= g.stBottom; })()`);
-    // 框在可視範圍內，小框開在框旁（右邊 12px；右邊放不下就左邊 12px，或貼視窗邊）
-    await page.waitFor(`(() => { const g = ${geo}; return Math.abs(g.eLeft - g.right - 12) <= 1 || Math.abs(g.eLeft - (g.left - document.querySelector('#editor').offsetWidth - 12)) <= 1 || Math.abs(g.eLeft - g.left) <= 1 || g.eLeft < 8; })()`);
-    const g = await page.evaluate(geo);
-    assert.ok(g.top >= g.stTop && g.top <= g.stBottom, `框的上緣要在可視範圍內（實際 ${JSON.stringify(g)}）`);
-    assert.ok(Math.abs(g.eLeft - g.right - 12) <= 1 || Math.abs(g.eLeft - g.left) <= 1 || g.eLeft < 8, `小框要開在框旁（實際 eLeft ${g.eLeft}、框右 ${g.right}）`);
-  } finally { await page.close(); await service.stop(); }
 });
 
 // ---- C-124 縮圖 ----
