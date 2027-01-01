@@ -85,8 +85,10 @@ try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${
 const hostile = (c) => `<!doctype html><meta charset="utf-8"><body>${paths(c)}</body>`;
 const EXPECTED_PATHS = ['/img', '/ws', '/fetch', '/worker', '/shared'];
 
-test('C-27 惡意 HTML（img、WebSocket、fetch、Worker、SharedWorker、WebRTC）→ 金絲雀 0 次、警告 external_blocked；兩邊都關掉區域網路限制', async () => {
+test('C-27 惡意 HTML（img、WebSocket、fetch、Worker、SharedWorker、WebRTC）→ 金絲雀 0 次、警告 external_blocked；兩邊都關掉區域網路限制', async t => {
   const c = await canaries();
+  // 收尾在開瀏覽器之前就掛好：瀏覽器開不起來時金絲雀伺服器也要關（不然監聽中的伺服器撐住行程）
+  t.after(() => c.close());
   const d = dir();
   const file = path.join(d, 'evil.html');
   writeFileSync(file, hostile(c));
@@ -97,15 +99,17 @@ test('C-27 惡意 HTML（img、WebSocket、fetch、Worker、SharedWorker、WebRT
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.deepEqual(result.warnings, ['external_blocked']);
     assert.deepEqual({ tcp: c.hits.tcp, udp: c.hits.udp }, { tcp: 0, udp: 0 }, JSON.stringify(c.hits.paths));
-  } finally { await browser.close(); await c.close(); }
+  } finally { await browser.close(); }
 });
 
-test('C-27 對照組：同一頁不加封網旗標、不攔截、關掉區域網路限制 → 每一條途徑（img、WebSocket、fetch、Worker、SharedWorker、WebRTC UDP）金絲雀都被打到', async () => {
+test('C-27 對照組：同一頁不加封網旗標、不攔截、關掉區域網路限制 → 每一條途徑（img、WebSocket、fetch、Worker、SharedWorker、WebRTC UDP）金絲雀都被打到', async t => {
   const c = await canaries();
+  t.after(() => c.close());
   // 頁面從本機來（同樣的頁、同樣的途徑），直連；證明這些途徑在這台機器上是通的，不是測不到
   // 從本機 http 來源開（file:// 來源的 SharedWorker 不允許，會讓對照組失真）
   const site = createServer((req, res) => { if (req.url === '/evil.html') { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(hostile(c)); } else { res.statusCode = 404; res.end(); } });
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  t.after(() => site.close());
   const browser = await launch(UNPROTECTED);
   try {
     const page = await openPage(browser, `http://127.0.0.1:${site.address().port}/evil.html`);
@@ -116,11 +120,12 @@ test('C-27 對照組：同一頁不加封網旗標、不攔截、關掉區域網
       assert.ok(c.hits.paths.includes(p), `對照組：${p} 要到達（實際 ${JSON.stringify(c.hits.paths)}）`);
     }
     assert.ok(c.hits.udp > 0, `對照組：WebRTC 的 UDP 要到達（實際 ${c.hits.udp}）`);
-  } finally { await browser.close(); site.close(); await c.close(); }
+  } finally { await browser.close(); }
 });
 
-test('C-27 攔截層單獨：外部 img 與 fetch 在主文件裡被攔下（不靠旗標）→ 金絲雀 0 次、警告 external_blocked', async () => {
+test('C-27 攔截層單獨：外部 img 與 fetch 在主文件裡被攔下（不靠旗標）→ 金絲雀 0 次、警告 external_blocked', async t => {
   const c = await canaries();
+  t.after(() => c.close());
   const d = dir();
   const file = path.join(d, 'plain.html');
   writeFileSync(file, `<!doctype html><meta charset="utf-8"><img src="http://127.0.0.1:${c.tcpPort}/img"><script>fetch('http://127.0.0.1:${c.tcpPort}/fetch', { mode: 'no-cors' }).catch(() => {});</script><p>x</p>`);
@@ -130,7 +135,7 @@ test('C-27 攔截層單獨：外部 img 與 fetch 在主文件裡被攔下（不
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.deepEqual(result.warnings, ['external_blocked']);
     assert.deepEqual(c.hits.paths, [], JSON.stringify(c.hits.paths));
-  } finally { await browser.close(); await c.close(); }
+  } finally { await browser.close(); }
 });
 
 // ---- C-26 ----
