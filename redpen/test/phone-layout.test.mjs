@@ -4,10 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fakeServer } from './fake-server.mjs';
 import { openBrowser, openPage, withTimeout } from './browser.mjs';
-import { NARROW } from '../ui/view/layout.js';
-
-// 橫拿的媒體條件（字串要和 style.css 的 @media 一樣）
-const PHONE_LANDSCAPE = '(max-width: 899px) and (max-height: 499px)';
+import { NARROW, PHONE_LANDSCAPE } from '../ui/view/layout.js';
 
 // 每一條測試的時限：卡住就在 60 秒內失敗，不掛住整組
 const t = (name, fn) => test(name, { timeout: 60000 }, fn);
@@ -513,6 +510,21 @@ t('C-188 窄版 Esc 關抽屜（和 back 同一套次序）', async () => {
   try {
     await clickEl(s.page, '#open-notes');
     await s.page.waitFor("document.documentElement.dataset.drawer === 'notes'");
+    await s.page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await s.page.waitFor("document.documentElement.dataset.drawer === ''");
+    assert.equal(s.page.errors.length, 0, s.page.errors.join('\n'));
+  } finally { await s.done(); }
+});
+
+t('C-188（續）完成後（已取消）Esc 仍關得了已開的頁碼抽屜', async () => {
+  const s = await phone(390, 844, { notes: 1 });
+  try {
+    await clickEl(s.page, '#cancel');
+    await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+    await clickEl(s.page, '#confirm-send');
+    await s.page.waitFor("document.querySelector('#status').textContent === '已取消，可以關掉'");
+    await clickEl(s.page, '#page-number');
+    await s.page.waitFor("document.documentElement.dataset.drawer === 'pages'");
     await s.page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await s.page.waitFor("document.documentElement.dataset.drawer === ''");
     assert.equal(s.page.errors.length, 0, s.page.errors.join('\n'));

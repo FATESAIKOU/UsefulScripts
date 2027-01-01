@@ -75,6 +75,12 @@ const keepFocus = b => { b.onpointerdown = e => e.preventDefault(); b.onmousedow
 // ---- 鍵盤：小框開著時輸入框自己處理；整頁 Enter、換頁鍵、⌘Z、Esc 在這裡 ----
 
 function onKey(e) {
+  // 送出中、完成後：Esc 仍能關已開的抽屜（小框與確認框不在這裡處理，照舊）
+  if (e.key === 'Escape' && (s.busy || s.finished) && !s.confirming && !s.editor && s.drawer) {
+    e.preventDefault();
+    closeDrawer();
+    return;
+  }
   if (e.isComposing || e.keyCode === 229 || s.busy || s.finished) return;
   // 按住 Enter 的重複鍵不算新的一下（不然關掉確認框後會開出整頁意見）
   if (e.key === 'Enter' && e.repeat && !(e.shiftKey && e.target === $('comment'))) { e.preventDefault(); return; }
