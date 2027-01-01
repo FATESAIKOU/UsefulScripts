@@ -3,7 +3,7 @@ import { parentOf, hitTest, markFromItem } from '../../core/core.js';
 import { s, current, page, pageKey, typed, overLimit, commitEditor, newId } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
-import { clientBox, visibleReady, stage, sheet, unit, scheduleDraw } from './canvas.js';
+import { clientBox, visibleReady, stage, sheet, unit, scheduleDraw, drawTiles } from './canvas.js';
 import { narrow } from './layout.js';
 
 let savedScroll = null;
@@ -58,6 +58,7 @@ export function openEditor(target, index = null, text = '', id = null) {
   s.wholePending = '';
   if (s.busy || s.finished) return;
   if (deps.touch && !s.editor) {
+    drawTiles();   // 換頁後還沒排版時先排（--touch-top 要是這一頁的位置）
     savedScroll = { top: stage.scrollTop, left: stage.scrollLeft };
     movedByTouch = false;
     stage.style.setProperty('--touch-top', `${sheet.offsetTop}px`);

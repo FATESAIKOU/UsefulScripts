@@ -4,9 +4,9 @@ import { fakeServer } from './fake-server.mjs';
 import { openBrowser, openPage } from './browser.mjs';
 const browser = await openBrowser();
 after(() => browser.close());
-async function scene() {
+async function scene(query = 'touch&wide&multi') {
   const server = await fakeServer({ count: 1 });
-  const p = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?touch&wide&multi`);
+  const p = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?${query}`);
   await p.send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
   await p.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:3});
   await p.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
@@ -24,11 +24,11 @@ async function pinch(p, x, y) {
   await send(p,'touchEnd',[tp(1,x-60,y-20)]); await send(p,'touchEnd',[]); await frames(p);
 }
 // 雙指水平平移（兩指距離不變）：畫布寬於視窗才有水平捲動；垂直方向在縮放後會重新置中，平移無效
-async function pan(p, x, y, dx) {
+async function pan(p, x, y, dx, dy = 0) {
   await send(p,'touchStart',[tp(1,x-30,y)]);
   await send(p,'touchStart',[tp(1,x-30,y),tp(2,x+30,y)]);
-  await send(p,'touchMove',[tp(1,x-30+dx,y),tp(2,x+30+dx,y)]);
-  await send(p,'touchEnd',[tp(1,x-30+dx,y)]); await send(p,'touchEnd',[]); await frames(p);
+  await send(p,'touchMove',[tp(1,x-30+dx,y+dy),tp(2,x+30+dx,y+dy)]);
+  await send(p,'touchEnd',[tp(1,x-30+dx,y+dy)]); await send(p,'touchEnd',[]); await frames(p);
 }
 test('C-249 圖區灰底的手指也能縮放，單指灰底不圈選', async () => {
   const s=await scene(),p=s.p; try {
@@ -92,15 +92,20 @@ test('C-252 平常置中、無多餘捲動空間，關框回原位置', async ()
     const b=await rects(p); assert.ok(Math.abs(a.c.y-b.c.y)<2,JSON.stringify({a,b})); assert.ok(b.sh-b.ch<2);
   } finally {await s.close();}
 });
-test('C-253 小框開著後手動縮放，關框保留新的位置', async () => {
+test('C-253 小框開著後手動縮放與平移：水平關框後保留，垂直小框開著時能移、關框後回到自然範圍', async () => {
   const s=await scene(),p=s.p; try {
     let a=await rects(p); await send(p,'touchStart',[tp(1,a.c.x+a.c.w/2,a.c.y+a.c.h/2)]); await send(p,'touchEnd',[]); await p.waitFor("!document.querySelector('#editor').hidden"); await frames(p);
     // 錨點放在視窗中央，縮放後再雙指平移，讓捲動離開頂端；只縮放時畫面貼在頂端，驗不出東西
     a=await rects(p); await pinch(p,a.s.x+a.s.w/2,a.s.y+a.s.h/2); assert.ok((await rects(p)).c.w>a.c.w*1.8);
     await pan(p,a.s.x+a.s.w/2,a.s.y+a.s.h/2,-120); const b=await rects(p);
     assert.notEqual(b.left, a.left, '平移沒有改水平捲動量，這條測試驗不出東西');
+    // 小框開著時垂直平移要照走（不夾回置中）
+    await pan(p,a.s.x+a.s.w/2,a.s.y+a.s.h/2,0,-100); const v=await rects(p);
+    assert.ok(Math.abs((b.c.y-v.c.y)-100)<3, JSON.stringify({b,v}));
     await p.evaluate("document.querySelector('#close').click()"); await frames(p); const c=await rects(p);
-    assert.ok(Math.abs(c.c.x-b.c.x)<2 && Math.abs(c.c.y-b.c.y)<2,JSON.stringify({b,c}));
+    // 關框：水平保留；垂直回到自然範圍（圖蓋住整個圖區，沒有空隙）
+    assert.ok(Math.abs(c.c.x-v.c.x)<2, JSON.stringify({v,c}));
+    assert.ok(c.c.y<=c.s.y+1 && c.c.y+c.c.h>=c.s.y+c.s.h-1, JSON.stringify({v,c}));
   } finally {await s.close();}
 });
 test('C-254 忙碌、確認框、抽屜時不動；取消與換頁後手勢可重新開始', async () => {
@@ -111,17 +116,6 @@ test('C-254 忙碌、確認框、抽屜時不動；取消與換頁後手勢可�
       await pinch(p,x,y); assert.ok(Math.abs((await rects(p)).c.w-a.c.w)<1);
       await p.evaluate(`import('/logic/state.js').then(m=>m.s.${prop}=${prop === 'busy' ? 'false' : "''"})`);
     }
-    // 排好的縮放在下一畫格前進入忙碌：該畫格不可套用倍率。
-    await frames(p);
-    await p.evaluate(`(() => {const raf=window.requestAnimationFrame,caf=window.cancelAnimationFrame,q=new Map();let id=0;window.__rafRestore=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=caf};window.__rafStep=()=>{const batch=[...q.values()];q.clear();batch.forEach(fn=>fn(performance.now()))};window.requestAnimationFrame=fn=>{q.set(++id,fn);return -id};window.cancelAnimationFrame=n=>n<0?q.delete(-n):caf(n);})()`);
-    await send(p,'touchStart',[tp(8,x-20,y)]); await send(p,'touchStart',[tp(8,x-20,y),tp(9,x+20,y)]);
-    await send(p,'touchMove',[tp(8,x-40,y),tp(9,x+40,y)]);
-    await p.evaluate('window.__rafStep()');
-    await p.evaluate("import('/logic/state.js').then(m=>m.s.busy=true)");
-    await p.evaluate('window.__rafStep()');
-    assert.ok(Math.abs((await rects(p)).c.w-a.c.w)<1);
-    await p.evaluate("import('/logic/state.js').then(m=>m.s.busy=false)");
-    await p.evaluate('window.__rafStep(); window.__rafRestore()'); await send(p,'touchEnd',[]); await frames(p);
     await send(p,'touchStart',[tp(1,x,y)]); await send(p,'touchMove',[tp(1,x+20,y+20)]); await send(p,'touchCancel',[]); await frames(p);
     await send(p,'touchStart',[tp(2,x,y)]); await send(p,'touchEnd',[]); await p.waitFor("!document.querySelector('#editor').hidden");
     await p.evaluate("document.querySelector('#close').click()");
@@ -140,5 +134,65 @@ test('C-256 縮放重畫每畫格最多一次且保留最後位置', async () =>
     await p.waitFor(`document.querySelector('#canvas').getBoundingClientRect().width > ${r.c.w*2.9}`); await frames(p);
     const counts=await p.evaluate('Object.values(window.__draws)');
     assert.ok(counts.length>0 && Math.max(...counts)===1,JSON.stringify(counts));
+  } finally {await s.close();}
+});
+test('C-258 抽屜開著時還按著的手指、沒畫好時按下的手指不圈；全部放開後一般的點恢復', async () => {
+  const s=await scene(),p=s.p; try {
+    const a=await rects(p),x=a.c.x+a.c.w/2,y=a.c.y+a.c.h/2;
+    // 手指還按著時抽屜開了（重置）：之後再按下的一指不圈
+    await send(p,'touchStart',[tp(1,x,y)]);
+    await p.evaluate("import('/logic/state.js').then(m=>m.s.drawer='x')");
+    await send(p,'touchMove',[tp(1,x+5,y)]); await frames(p);   // 抽屜開著時的移動：重置，還按著的手指變成不圈
+    await p.evaluate("import('/logic/state.js').then(m=>m.s.drawer='')"); await frames(p);
+    await send(p,'touchStart',[tp(1,x+5,y),tp(2,x+40,y)]); await send(p,'touchEnd',[tp(1,x+5,y)]); await send(p,'touchEnd',[]); await frames(p);
+    assert.equal(await p.evaluate("document.querySelector('#editor').hidden"),true,'抽屜關掉後才按下的手指圈出了框');
+    // 圖沒畫好時按下的一指不圈（清掉畫好的標記，按下，再畫好）
+    await p.evaluate("document.querySelector('#canvas').removeAttribute('data-drawn')");
+    await send(p,'touchStart',[tp(4,x,y)]);
+    await p.evaluate("import('/view/canvas.js').then(c => c.scheduleDraw())"); await frames(p);
+    await send(p,'touchStart',[tp(4,x,y),tp(5,x+40,y)]); await send(p,'touchEnd',[tp(4,x,y)]); await send(p,'touchEnd',[]); await frames(p);
+    assert.equal(await p.evaluate("document.querySelector('#editor').hidden"),true,'沒畫好時按下的手指放開後圈出了框');
+    // 全部放開後，一般的點要能開小框
+    await send(p,'touchStart',[tp(6,x,y)]); await send(p,'touchEnd',[]);
+    await p.waitFor("!document.querySelector('#editor').hidden");
+  } finally {await s.close();}
+});
+test('C-261 小框有字時單指點別處，字存成一則（清單多一則、內容相同）', async () => {
+  const s=await scene(),p=s.p; try {
+    const a=await rects(p);
+    await send(p,'touchStart',[tp(1,a.c.x+a.c.w*.3,a.c.y+a.c.h*.3)]); await send(p,'touchEnd',[]); await p.waitFor("!document.querySelector('#editor').hidden"); await frames(p);
+    await p.type('別丟掉');
+    const before=await p.evaluate("document.querySelectorAll('#list .note').length");
+    const b=await rects(p);   // 小框開著後版面會變，第二下用開框後的位置
+    await send(p,'touchStart',[tp(2,b.c.x+b.c.w*.7,b.c.y+b.c.h*.7)]); await send(p,'touchEnd',[]); await frames(p);
+    assert.equal(await p.evaluate("document.querySelectorAll('#list .note').length"),before+1,'點別處時打到一半的字沒存成一則');
+    assert.equal(await p.evaluate("[...document.querySelectorAll('#list .note')].some(n => n.textContent.includes('別丟掉'))"),true);
+  } finally {await s.close();}
+});
+test('C-262 還沒載好（沒有檔）時碰圖區不丟錯', async () => {
+  const s=await scene(),p=s.p; try {
+    await p.evaluate("import('/logic/state.js').then(m=>{ m.s.files = []; })");
+    const before=p.errors.length;
+    await send(p,'touchStart',[tp(1,100,200)]); await send(p,'touchMove',[tp(1,120,220)]); await send(p,'touchEnd',[]); await frames(p);
+    await send(p,'touchStart',[tp(2,100,200)]); await send(p,'touchEnd',[]); await frames(p);
+    assert.deepEqual(p.errors.slice(before),[]);
+  } finally {await s.close();}
+});
+test('C-263 放手當下小框的輸入框就拿到焦點（同一個事件內，不等畫格）', async () => {
+  const s=await scene(),p=s.p; try {
+    const a=await rects(p);
+    await p.evaluate("document.addEventListener('pointerup', () => { window.__focusAtUp = document.activeElement?.id ?? ''; })");
+    await send(p,'touchStart',[tp(1,a.c.x+a.c.w/2,a.c.y+a.c.h/2)]); await send(p,'touchEnd',[]);
+    assert.equal(await p.evaluate('window.__focusAtUp'),'comment','放手的事件裡輸入框還沒拿到焦點');
+  } finally {await s.close();}
+});
+test('C-265 從清單點另一頁的意見：小框的 --touch-top 是那一頁的位置', async () => {
+  const s=await scene('touch&wide&multi&tall'),p=s.p; try {
+    await p.evaluate("[...document.querySelectorAll('button.say')].find(b => b.textContent.includes('第二頁的意見')).click()");
+    await p.waitFor("!document.querySelector('#editor').hidden"); await frames(p);
+    const atOpen=parseFloat(await p.evaluate("document.querySelector('#stage').style.getPropertyValue('--touch-top')"));
+    await p.evaluate("document.querySelector('#close').click()"); await frames(p);
+    const natural=await p.evaluate("document.querySelector('#sheet').offsetTop");
+    assert.ok(Math.abs(atOpen-natural)<1,JSON.stringify({atOpen,natural}));
   } finally {await s.close();}
 });

@@ -3,7 +3,7 @@ import { boundsOf, drawShot, numberMarks } from '../../core/core.js';
 import { s, current, page, pageKey } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
-import { narrow, sidePad } from './layout.js';
+import { narrow, sidePad, syncBanner } from './layout.js';
 import { bitmaps, keep, setKeep, tileKey, releaseTile, tileImage, singleTileKey, trimCache } from './tiles.js';
 export { decodeTile } from './tiles.js';
 
@@ -24,16 +24,25 @@ export { sheet, stage };
 // 畫面的解碼圖只留保留範圍內的塊（DESIGN 第 8 節）。放掉只走 releaseTile：close、移出快取（含載入中）；畫布點陣設 0×0 在 drawTiles 裡做。
 let layoutKey = '';
 let frameReq = 0;
-let pendingZoom = null;
 
 // ---- 畫面 ----
 
 const isLong = pg => ['html', 'text'].includes(current().kind) || (deps.touch ? pg.height >= 3 * pg.width : pg.height > 3 * pg.width);
 let openingScale = 1;
+// 要重算開啟倍率（換頁、旋轉）。觸控的使用者縮放過就清掉，之後不再自動改他的倍率
 let resetScale = true;
 export const opening = () => openingScale;
 export function resetZoom() { resetScale = true; }
-export function zoom(scale, done, allowed) { pendingZoom = { scale, done, allowed }; scheduleDraw(); }
+// 觸控的手動縮放：同步畫一次（一個畫格最多一次由呼叫端的畫格保證）
+export function zoom(scale) {
+  cancelAnimationFrame(frameReq);
+  frameReq = 0;
+  live.scale = scale;
+  resetScale = false;
+  drawTiles();
+}
+// 螢幕像素的線寬與虛線（觸控、窄版）；電腦寬度照圖寬算
+const screenPx = () => deps.touch || narrow();
 
 // 顯示縮放：長頁只按寬度縮、上下捲；一般頁整張塞進視窗（DESIGN 第 8 節）
 function scaleFor(pg) {
@@ -45,9 +54,9 @@ function scaleFor(pg) {
 
 // 窄版：線寬與虛線照螢幕像素（和稿的 3px 框一樣）；電腦寬度照圖寬算，不變
 function frame([x, y, w, h], color, dashed) {
-  const k = (deps.touch || narrow()) ? 1 / live.scale : 1;
+  const k = screenPx() ? 1 / live.scale : 1;
   ctx.strokeStyle = color;
-  ctx.lineWidth = (deps.touch || narrow()) ? 3 * k : Math.max(2, page().width / 500);
+  ctx.lineWidth = screenPx() ? 3 * k : Math.max(2, page().width / 500);
   ctx.setLineDash(dashed ? [8 * k, 5 * k] : []);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
@@ -57,12 +66,7 @@ function frame([x, y, w, h], color, dashed) {
 export function scheduleDraw() {
   frameReq ||= requestAnimationFrame(() => {
     frameReq = 0;
-    const request = pendingZoom;
-    pendingZoom = null;
-    const apply = request && request.allowed();
-    if (apply) live.scale = request.scale;
     drawTiles();
-    request?.done(Boolean(apply));
   });
 }
 
@@ -90,7 +94,7 @@ function drawCanvas(c, tile, image, shot, numbered) {
   ctx.save();
   ctx.translate(0, -tile.y);
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
-  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered, (deps.touch || narrow()) ? 1 / live.scale : undefined);
+  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered, screenPx() ? 1 / live.scale : undefined);
   for (const mark of current().marks) {
     if (mark.sent && mark.page === s.pageIndex + 1 && mark.box) frame(mark.box, GRAY, true);
   }
@@ -122,7 +126,9 @@ export function drawTiles() {
   const shot = { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns };
   // 警告列先顯示（它的高度影響 Hv）；版面先行：只由分塊資料與 s 決定，不等圖
   renderWarnings(f.warnings || []);
-  if (!deps.touch || resetScale) {
+  // 開啟倍率：提示列高先量（它影響可用高）；小框開著（鍵盤在）時不算，收起後再算；觸控的使用者縮放不動
+  if (!deps.touch || (resetScale && !s.editor)) {
+    syncBanner();
     live.scale = scaleFor(pg);
     openingScale = live.scale;
     resetScale = false;
@@ -217,6 +223,19 @@ export function scrollToBox(box) {
   const sr = stage.getBoundingClientRect();
   stage.scrollTop += b.top - sr.top - stage.clientHeight / 3;
   stage.scrollLeft += b.left - sr.left - stage.clientWidth / 3;
+}
+
+// 觸控手動移動後夾回圖的範圍：圖比視窗小就置中；比較大就不讓它離開邊。小框開著時不夾垂直（要能上下移到框），關框後才回到自然範圍
+export function keepInRange() {
+  const box = sheet.getBoundingClientRect(), view = stage.getBoundingClientRect();
+  if (!s.editor) {
+    if (box.height <= stage.clientHeight) stage.scrollTop += box.top + box.height / 2 - (view.top + stage.clientHeight / 2);
+    else if (box.top > view.top) stage.scrollTop += box.top - view.top;
+    else if (box.bottom < view.top + stage.clientHeight) stage.scrollTop += box.bottom - view.top - stage.clientHeight;
+  }
+  if (box.width <= stage.clientWidth) stage.scrollLeft += box.left + box.width / 2 - (view.left + stage.clientWidth / 2);
+  else if (box.left > view.left) stage.scrollLeft += box.left - view.left;
+  else if (box.right < view.left + stage.clientWidth) stage.scrollLeft += box.right - view.left - stage.clientWidth;
 }
 
 // 新的一塊畫布；指標事件由 input.js 在 sheet 上接（事件會冒泡上來）

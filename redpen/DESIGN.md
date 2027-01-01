@@ -62,7 +62,7 @@ redpen/
 | `ui/view/canvas.js` | 分塊畫布、畫框、座標換算（圖經 `io.tile`） | 決定選哪頁、存與送 |
 | `ui/view/tiles.js` | 解碼圖的快取與釋放 | 圈選、捲動 |
 | `ui/view/touch.js` | 觸控事件與純手勢邏輯接線 | 儲存、傳輸 |
-| `ui/view/editor.js` | 小框：開、收、存成一則、位置、整頁意見 | 存草稿的傳輸 |
+| `ui/view/editor.js` | 小框：開、收、存成一則、位置、整頁意見；觸控的框旁捲動（`adjustForKeyboard`）與點選命中（`selectPoint`） | 存草稿的傳輸 |
 | `ui/view/input.js` | 滑鼠（綁在 `#sheet`）、觸控（綁在 `#stage`）、鍵盤、按鈕與短語的接線 | 決定（由 logic 與其他 view 檔做） |
 | `ui/view/submit.js` | 確認框、送出（截圖由畫面畫、上傳經 `io`）、不送了 | 傳輸的細節 |
 | `ui/view/deps.js`、`ui/view/dom.js` | 共用的接頭（`io`、`sync`、重畫、存檔）與 DOM 小工具 | 決定 |
@@ -918,10 +918,20 @@ interface RedpenIo {
 - **C-250** 雙指中換指或增減第三指不跳動，仍可接著縮放（`touch-extra.test.mjs`）。
 - **C-251** 鍵盤已開著再圈下一框，新框頂仍捲到圖區頂下 16（`touch-extra.test.mjs`）。
 - **C-252** 平常圖片置中、沒有多餘捲動空間，開關小框的圖片位置不跳（`touch-extra.test.mjs`）。
-- **C-253** 小框開著時手動雙指縮放或移動，關框保留新位置（`touch-extra.test.mjs`）。
+- **C-253** 小框開著時手動雙指縮放或平移：水平關框後保留；垂直小框開著時能移（不夾回置中），關框後回到自然範圍（圖蓋住整個圖區，沒有空隙）（`touch-extra.test.mjs`）。
 - **C-254** 忙碌、確認框或抽屜開著時不處理觸控；取消或換頁中斷後可重新圈選（`touch-extra.test.mjs`）。
 - **C-255** 手指增減後以當時的兩指位置與倍率重新起算（`gesture.test.mjs`）。
 - **C-256** 縮放重畫每畫格最多一次，保留最後一次移動（`touch-extra.test.mjs`）。
+- **C-257** 重置（抽屜、忙碌、換頁）或還沒畫好時按下的手指，全部離開前不起單指、不圈；放手與取消的那一指從記錄移除，其餘還按著的不起手勢（`gesture.test.mjs`）。
+- **C-258** 抽屜開著時還按著的手指、沒畫好時按下的手指，放開後不圈；全部放開後一般的點恢復（`touch-extra.test.mjs`）。
+- **C-259** 小框開著（鍵盤在）換方向，開啟倍率不用被壓矮的高算；關框後是收起鍵盤時的開啟倍率（`touch-render.test.mjs`）。
+- **C-260** 使用者縮放過後，鍵盤出現與關框都不改他的倍率（`touch-render.test.mjs`）。
+- **C-261** 小框有字時單指點別處，字存成一則（清單多一則、內容相同）（`touch-extra.test.mjs`）。
+- **C-262** 還沒載好（沒有檔）時碰圖區不丟錯（`touch-extra.test.mjs`）。
+- **C-263** 放手當下小框的輸入框就拿到焦點，在同一個事件裡、不等畫格（`touch-extra.test.mjs`）。
+- **C-264** 只有寬度改變、方向沒變時不重設倍率（`touch-render.test.mjs`）。
+- **C-265** 從清單點另一頁的意見：小框的 `--touch-top` 是那一頁的位置（`touch-extra.test.mjs`）。
+- **C-266** 提示列多行時，開啟倍率用實際的提示列高，圖不超出圖區（`touch-render.test.mjs`）。
 
 ## 14. 測試
 

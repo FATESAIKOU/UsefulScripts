@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gesture, startGesture } from '../ui/logic/gesture.js';
-const event = (type, id, x, y) => ({ type, id, x, y });
-function send(s, type, id, x, y, scale = 1, opening = 1) { return gesture(s, event(type, id, x, y), scale, opening); }
+// ready：畫好、可圈；onImage：按在圖上（灰底的單指不圈）
+const event = (type, id, x, y, extra = {}) => ({ type, id, x, y, ready: true, onImage: true, ...extra });
+function send(s, type, id, x, y, scale = 1, opening = 1, extra) { return gesture(s, event(type, id, x, y, extra), scale, opening); }
 test('C-240 單指以放手座標判斷 8px 的點與框', () => {
   let s = send(startGesture(), 'down', 1, 10, 10).state;
   assert.deepEqual(send(s, 'up', 1, 18, 10).action, { type: 'tap', at: [18, 10] });
@@ -36,4 +37,22 @@ test('C-255 手指增減後以現有位置與倍率重新起算', () => {
   r = send(s, 'up', 1, 0, 0, 2); s = r.state;
   assert.deepEqual(r.action.middle, [50, 0]);
   assert.equal(send(s, 'move', 3, 40, 0, 2).action.scale, 2);
+});
+test('C-257 重置或沒畫好時按下的手指，全部離開前不起單指；放手與取消從記錄移除', () => {
+  // 抽屜等重置時還按著的手指：之後再按下的一指不圈，放開後才回到閒置
+  let s = send(startGesture(), 'down', 1, 0, 0).state;
+  s = gesture(s, { type: 'reset' }, 1, 1).state;
+  let r = send(s, 'down', 2, 10, 10); assert.equal(r.action, null); s = r.state;
+  r = send(s, 'up', 2, 10, 10); assert.equal(r.action, null); s = r.state;
+  r = send(s, 'up', 1, 0, 0); assert.equal(r.action, null); assert.equal(r.state.mode, 'idle');
+  // 沒畫好時按下：不圈，也不當成單指的起點
+  s = send(startGesture(), 'down', 1, 0, 0, 1, 1, { ready: false }).state;
+  assert.equal(send(s, 'up', 1, 20, 0).action, null);
+  // 取消的那一指離開記錄；其餘還按著的不起單指，全部放開後才回到閒置
+  s = send(startGesture(), 'down', 1, 0, 0).state;
+  s = send(s, 'down', 2, 20, 0).state;
+  r = send(s, 'cancel', 2, 20, 0); assert.equal(r.action, null); s = r.state;
+  r = send(s, 'down', 3, 40, 0); assert.equal(r.action, null); s = r.state;
+  r = send(s, 'up', 3, 40, 0); assert.equal(r.action, null); s = r.state;
+  r = send(s, 'up', 1, 0, 0); assert.equal(r.action, null); assert.equal(r.state.mode, 'idle');
 });

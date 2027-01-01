@@ -3,11 +3,10 @@ import { PHRASES, parentOf, markFromItem, markFromArea, boundsOf } from '../../c
 import { s, current, page, typed, undoLast, resendAll, innermost } from '../logic/state.js';
 import { narrow } from './layout.js';
 import { touch } from './touch.js';
-import { resetZoom } from './canvas.js';
 import { toggleDrawer, closeDrawer } from './drawer.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
-import { live, point, unit, visibleReady, scheduleDraw, sheet, stage } from './canvas.js';
+import { live, point, unit, visibleReady, scheduleDraw, sheet, stage, resetZoom } from './canvas.js';
 import { closeEditor, openEditor, openWhole, placeEditor, saveEditor, commentText, adjustForKeyboard, selectPoint } from './editor.js';
 import { render, refresh, step, watchBand } from './screen.js';
 import { requestSubmit, requestCancel, confirmSend, closeConfirm } from './submit.js';
