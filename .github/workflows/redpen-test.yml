@@ -36,15 +36,26 @@ jobs:
           google-chrome --version
           sysctl kernel.apparmor_restrict_unprivileged_userns || true
           timeout 60 google-chrome --headless=new --disable-gpu --dump-dom about:blank > /dev/null
-      # 第 5 張單（PDF／PPTX）加入 lib/render/pdf.mjs 起自動執行
+      # lib/render/pdf.mjs 在就自動執行
       - name: 安裝並檢查轉檔工具
         if: hashFiles('redpen/lib/render/pdf.mjs') != ''
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils libreoffice-impress
+          sudo apt-get install -y --no-install-recommends poppler-utils fonts-noto-cjk
           command -v pdftoppm
           command -v pdftotext
-          command -v soffice
+      # PPTX 用的 officecli：版本與 sha256 都寫死，對不上就停。升版要一起改這兩個值並重跑真的測試
+      - name: 安裝 officecli
+        if: hashFiles('redpen/lib/render/pptx.mjs') != ''
+        env:
+          OFFICECLI_VERSION: "1.0.169"
+          OFFICECLI_SHA256: e3649bbb9123e59fe5cb570374a7a4c5b97b0f268ad61f78f2aa8fc9c13e7435
+          OFFICECLI_SKIP_UPDATE: "1"
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/officecli" "https://github.com/iOfficeAI/OfficeCLI/releases/download/v${OFFICECLI_VERSION}/officecli-linux-x64"
+          echo "${OFFICECLI_SHA256}  $RUNNER_TEMP/officecli" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/officecli" /usr/local/bin/officecli
+          officecli --version
       - name: 測試
         shell: bash # 指定 bash 才有 pipefail
         working-directory: redpen
