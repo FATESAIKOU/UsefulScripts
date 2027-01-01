@@ -4,13 +4,23 @@ import { s, current, page, pageKey, typed, overLimit, commitEditor, newId } from
 import { $ } from './dom.js';
 import { deps } from './deps.js';
 import { clientBox, visibleReady } from './canvas.js';
+import { narrow } from './layout.js';
 
 export const commentText = () => $('comment').value;
 
 // 小框放在框旁邊：右、左、下、上，哪邊放得下用哪邊；都放不下就貼著視窗邊
+// 窄版不量框：貼在看得到的區域底端（軟鍵盤上緣），左右交給 CSS；位置用 bottom，不蓋 left／top
 export function placeEditor() {
   if (!s.editor) return;
   const el = $('editor');
+  if (narrow()) {
+    const vv = window.visualViewport;
+    el.style.left = '';
+    el.style.top = '';
+    el.style.bottom = `${vv ? Math.max(0, innerHeight - vv.offsetTop - vv.height) + 8 : 8}px`;
+    return;
+  }
+  el.style.bottom = '';
   const box = s.editor.target.box;
   const w = el.offsetWidth;
   const h = el.offsetHeight;
@@ -32,6 +42,7 @@ export function placeEditor() {
 export function openEditor(target, index = null, text = '', id = null) {
   s.wholePending = '';
   if (s.busy || s.finished) return;
+  s.drawer = '';   // 一次只開一個內層：小框開的時候抽屜收起
   s.editor = { target: { box: target.box, itemId: target.itemId, label: target.label }, index, id: index === null ? (id ?? newId()) : null };
   $('target').textContent = target.label;
   const item = page().items.find(x => x.id === target.itemId);

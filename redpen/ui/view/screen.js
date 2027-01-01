@@ -1,9 +1,10 @@
 // 畫面的清單與頁（view）：檔案、頁縮圖、意見清單、狀態列；換頁、跳到某則意見。
-import { COMMENT_LIMIT, s, current, pagesBefore, hasSent, canSend, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
+import { COMMENT_LIMIT, s, current, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
 import { closeEditor, openEditor, commentText } from './editor.js';
+import { syncLayout } from './layout.js';
 
 // 狀態與通知的字句（中文只在這裡）
 const CONFLICT = {
@@ -38,11 +39,22 @@ export function statusLine() {
 }
 
 export function refresh() {
+  const text = commentText();
   $('status').textContent = statusLine();
   $('done').hidden = !s.sentDone;
-  $('send').disabled = !canSend(commentText());
+  $('send').disabled = !canSend(text);
   $('resend').hidden = !hasSent();
   for (const control of document.querySelectorAll('button:not(#send)')) control.disabled = s.busy || s.finished;
+  $('undo').disabled = s.busy || s.finished || !canUndo();
+  // 這一頁的標題與抽屜的標題（電腦寬度不顯示）；送出鈕的則數用 data-n 由 CSS 接在字後面
+  $('page-title').textContent = `意見 ${current().marks.filter(m => m.page === s.pageIndex + 1).length}`;
+  $('open-notes').textContent = '▲';
+  document.querySelector('#notes h2 .cnt').textContent = ` ${current().marks.length}`;
+  $('send').dataset.n = String(unsentCount());
+  // 超過字數的提示放在輸入框下面（短版時狀態列看不到）
+  $('limit').hidden = !overLimit(text);
+  $('limit').textContent = `超過 ${COMMENT_LIMIT} 字（目前 ${lengthOf(text)} 字），請縮短；字沒有被動過`;
+  syncLayout();
 }
 
 function fileButton(item, i) {
@@ -97,12 +109,13 @@ function drawThumb(thumb, f, p) {
   });
 }
 
-function noteRow(mark, i, number) {
+// 一則意見的列：清單（抽屜）與這一頁的意見（strip）共用；strip 沒有「刪」，小字只有名稱
+function noteRow(mark, i, number, strip = false) {
   const row = document.createElement('div');
   row.className = mark.sent ? 'note sent' : 'note';
   const dot = document.createElement('i');
   dot.textContent = number ? String(number) : '—';
-  const where = button(`第 ${pagesBefore() + mark.page} 頁　${mark.label}${mark.sent ? '　已送出過' : ''}`, () => jumpTo(i), 'where');
+  const where = button(strip ? mark.label : `第 ${pagesBefore() + mark.page} 頁　${mark.label}${mark.sent ? '　已送出過' : ''}`, () => jumpTo(i), 'where');
   const del = button('刪', () => {
     if (!closeEditor(true)) return;
     removeMark(i);
@@ -120,8 +133,10 @@ function noteRow(mark, i, number) {
     if (m.box) live.pendingJump = m.box;   // 捲到框，小框開在框旁（畫好之後才捲，同清單的跳轉）
     openEditor(m, i, m.comment);
   }, 'say');
-  row.append(dot, where, del, say);
-  if (mark.sent) {
+  // 手機的列把名稱接在意見文字下面（CSS 讀 data-name），所以那顆名稱鈕在手機不顯示；點文字一樣會跳到框
+  say.dataset.name = where.textContent;
+  row.append(dot, where, ...(strip ? [] : [del]), say);
+  if (mark.sent && !strip) {
     row.append(button('再送', () => {
       delete mark.sent;
       deps.sync.dirty(current());
@@ -148,6 +163,7 @@ export function render() {
   const numbers = new Map();
   f.marks.forEach((mark, i) => { if (!mark.sent) numbers.set(i, numbers.size + 1); });
   $('list').replaceChildren(...f.marks.map((mark, i) => noteRow(mark, i, numbers.get(i))));
+  $('page-list').replaceChildren(...f.marks.map((mark, i) => (mark.page === s.pageIndex + 1 ? noteRow(mark, i, numbers.get(i), true) : null)).filter(Boolean));
   refresh();
   scheduleDraw();
 }

@@ -5,6 +5,7 @@ import { $ } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile } from './canvas.js';
 import { closeEditor } from './editor.js';
+import { narrow } from './layout.js';
 
 // 確認框開著時背景設為 inert：Tab 走不到後面的畫面
 function setBackgroundInert(on) {
@@ -18,22 +19,43 @@ function restWords() {
   return r.first === r.total ? `第 ${r.total} 張還沒有意見` : `第 ${r.first}～${r.total} 張還沒有意見`;
 }
 
-export function requestSubmit() {
-  s.wholePending = '';
-  if (s.busy || s.finished || s.confirming || !closeEditor(true)) return;
-  if (!unsentAny()) return;
-  const rest = restWords();
-  $('confirm-text').textContent = `送出 ${unsentCount()} 則意見？`;
+// 共用的確認框：kind 是 'send' 或 'cancel'（窄版的「不送了」先再問一次）；鈕的字跟著 kind
+function ask(kind, text, rest = '') {
+  $('confirm-text').textContent = text;
   $('confirm-rest').textContent = rest;
   $('confirm-rest').hidden = !rest;
-  s.confirming = true;
+  $('confirm-send').textContent = kind === 'cancel' ? '不送了' : '送出';
+  s.confirming = kind;
   setBackgroundInert(true);
   $('confirm').hidden = false;
   $('confirm-back').focus();
 }
 
+export function requestSubmit() {
+  s.wholePending = '';
+  if (s.busy || s.finished || s.confirming || !closeEditor(true)) return;
+  if (!unsentAny()) return;
+  ask('send', `送出 ${unsentCount()} 則意見？`, restWords());
+}
+
+// 電腦寬度照舊直接取消；窄版先再問一次
+export function requestCancel() {
+  s.wholePending = '';
+  if (s.busy || s.finished || s.confirming) return;
+  if (!narrow()) return cancel();
+  ask('cancel', '不送了？這次的意見不會送出。');
+}
+
+// 確認框的送出鈕：依開的是哪一種決定做什麼
+export function confirmSend() {
+  const kind = s.confirming;
+  closeConfirm();
+  if (kind === 'cancel') cancel();
+  else submit();
+}
+
 export function closeConfirm() {
-  s.confirming = false;
+  s.confirming = '';
   setBackgroundInert(false);
   $('confirm').hidden = true;
   $('send').focus();

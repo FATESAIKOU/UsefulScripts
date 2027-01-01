@@ -57,6 +57,8 @@ const assets = {
   '/view/screen.js': ['../ui/view/screen.js', 'text/javascript'],
   '/view/input.js': ['../ui/view/input.js', 'text/javascript'],
   '/view/submit.js': ['../ui/view/submit.js', 'text/javascript'],
+  '/view/layout.js': ['../ui/view/layout.js', 'text/javascript'],
+  '/view/drawer.js': ['../ui/view/drawer.js', 'text/javascript'],
   '/core/core.js': ['../core/core.js', 'text/javascript'],
   '/fake-io.js': ['./fake-io.js', 'text/javascript'],
 };

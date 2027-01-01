@@ -9,5 +9,8 @@
   "ui/view/editor.js",
   "ui/view/screen.js",
   "ui/view/input.js",
-  "ui/view/submit.js"
+  "ui/view/submit.js",
+  "ui/view/drawer.js",
+  "ui/view/layout.js",
+  "ui/style.css"
 ]

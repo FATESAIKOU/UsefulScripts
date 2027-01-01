@@ -3,6 +3,7 @@ import { boundsOf, drawShot, numberMarks } from '../../core/core.js';
 import { s, current, page, pageKey } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
+import { narrow } from './layout.js';
 
 const canvas = $('canvas');
 let ctx = canvas.getContext('2d');
@@ -93,10 +94,12 @@ function scaleFor(pg) {
   return Math.max(0.05, Math.min(1, wv / pg.width, hv / pg.height));
 }
 
+// 窄版：線寬與虛線照螢幕像素（和稿的 3px 框一樣）；電腦寬度照圖寬算，不變
 function frame([x, y, w, h], color, dashed) {
+  const k = narrow() ? 1 / live.scale : 1;
   ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(2, page().width / 500);
-  ctx.setLineDash(dashed ? [8, 5] : []);
+  ctx.lineWidth = narrow() ? 3 * k : Math.max(2, page().width / 500);
+  ctx.setLineDash(dashed ? [8 * k, 5 * k] : []);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
 }
@@ -133,7 +136,7 @@ function drawCanvas(c, tile, image, shot, numbered) {
   ctx.save();
   ctx.translate(0, -tile.y);
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
-  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered);
+  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered, narrow() ? 1 / live.scale : undefined);
   for (const mark of current().marks) {
     if (mark.sent && mark.page === s.pageIndex + 1 && mark.box) frame(mark.box, GRAY, true);
   }

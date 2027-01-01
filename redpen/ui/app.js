@@ -1,13 +1,14 @@
 // 圈選畫面的組裝：接上 logic 與 view，匯出 mount(io, host?) → { back, flush, dirty }。
 // 傳輸 io 由呼叫的人給（電腦版是 io-http.js；假 io 是測試用的 test/fake-io.js）。這裡只接線，不做決定。
 // host 是呼叫的人選的行為，全部預設關：commitOnHidden（轉背景時小框的字存成一則）、saveWhileTyping（停打時存暫存）。
-import { s, current, unsaved, giveIds, startPosition, snapshotOf } from './logic/state.js';
+import { s, current, unsaved, giveIds, startPosition, innermost, snapshotOf } from './logic/state.js';
 import { createSync } from './logic/sync.js';
 import { deps } from './view/deps.js';
 import { $ } from './view/dom.js';
 import { closeEditor, commentText, flushWhole, placeEditor } from './view/editor.js';
 import { render, refresh, statusLine } from './view/screen.js';
 import { closeConfirm } from './view/submit.js';
+import { closeDrawer } from './view/drawer.js';
 import { attach } from './view/input.js';
 
 export function mount(io, host = {}) {
@@ -36,11 +37,13 @@ export function mount(io, host = {}) {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') commitBox(); });
   }
   return {
-    // 關最內層（確認框、小框）；關了回 true，沒有可關的回 false（呼叫的人再決定要不要離開）
+    // 關最內層：確認框 → 小框 → 抽屜，一次一層；關了回 true，沒有可關的回 false（呼叫的人再決定要不要離開）
     back() {
-      if (s.confirming) { closeConfirm(); return true; }
-      if (s.editor) { closeEditor(false); return true; }
-      return false;
+      const inner = innermost();
+      if (inner === 'confirm') closeConfirm();
+      else if (inner === 'editor') closeEditor(false);
+      else if (inner === 'drawer') closeDrawer();
+      return inner !== '';
     },
     // 小框裡的字存成一則，並把草稿存到最新版
     async flush() {

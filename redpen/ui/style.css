@@ -71,7 +71,7 @@ header button { border: 1px solid var(--line); border-radius: 6px; padding: 4px 
 
 #thumbs { border-top: 1px solid var(--line); padding: 10px 14px; max-height: 45%; overflow: auto; }
 .pager { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.pager span { flex: 1; text-align: center; color: var(--muted); }
+.pager #page-number { flex: 1; text-align: center; color: var(--muted); }
 #pages { display: flex; flex-direction: column; gap: 8px; }
 #pages button { display: flex; align-items: flex-start; gap: 8px; text-align: left; }
 #pages canvas { outline: 1px solid var(--line); }
@@ -102,6 +102,8 @@ main {
   border-left: 1px solid var(--ink);
 }
 #notes h2 { font-size: 14px; padding: 14px; }
+/* 窄版才有的鈕與提示（電腦寬度不顯示；撤銷、換行、超字的提示在手機的 @media 裡才出來） */
+#undo, #open-notes, #nl, #limit, #page-notes, #drawer-close, #notes h2 .cnt { display: none; }
 #list { flex: 1; overflow: auto; padding: 0 14px; }
 .note {
   display: grid;
@@ -183,3 +185,141 @@ main {
 #confirm .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 #confirm .actions button { border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; }
 #confirm #confirm-send { background: var(--red); color: #fff; border-color: var(--red); font-weight: 700; }
+
+/* 窄版（寬 < 900，數值照 mock.css）：頂列一排 44；圖區是中間的 55%；這一頁的意見在圖下面；底列 52（‹ 2／5 › 整頁 撤銷 送出 n）。
+   電腦寬度的畫面沒有這些規則，DOM 與 id 同一份；控制項用固定定位排到底列，抽屜蓋在圖上。 */
+@media (max-width: 899px) {
+  body { display: block; font-size: 16px; }
+  body::after { content: ''; position: fixed; left: 0; right: 0; bottom: 0; height: 52px; z-index: 2; background: var(--paper); border-top: 1px solid var(--line); }
+  button { min-height: 44px; min-width: 44px; }
+
+  /* 頂列：檔名（單行省略）、狀態、不送了（看起來 32 高，按得到的範圍 44，離邊 12） */
+  header { position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: 44px; padding: 0; display: flex; justify-content: flex-end; align-items: center; background: var(--paper); border-bottom: 1px solid var(--ink); }
+  header b { display: none; }
+  #status { flex: none; max-width: 90px; margin-right: 8px; font-size: 13px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  header #cancel { position: relative; z-index: 0; height: 44px; min-width: 80px; margin: 0 12px 0 0; padding: 0 10px; border: 0; background: none; }
+  header #cancel::before { content: ''; position: absolute; z-index: -1; top: 6px; bottom: 6px; left: 0; right: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  .bar { position: fixed; top: 0; left: 12px; right: 214px; z-index: 5; height: 44px; display: flex; align-items: center; padding: 0; background: none; border: 0; }
+  .bar strong { flex: 1; min-width: 0; font-size: 15px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #whole .hint, #close .hint { display: none; }
+
+  /* 圖區：頂列下面，高是中間可用高的 55%，圖置中 */
+  main#stage { position: fixed; top: 44px; left: 0; right: 0; height: calc((100% - 96px) * .55); z-index: 5; display: flex; flex-direction: column; }
+  #sheet { margin: auto; }
+
+  /* 這一頁的意見：圖下面，標題列（意見 n ▲）＋清單，可捲 */
+  #page-notes { display: flex; position: fixed; z-index: 2; left: 0; right: 0; top: calc(44px + (100% - 96px) * .55); bottom: 52px; flex-direction: column; padding: 0 12px; background: var(--paper); border-top: 1px solid var(--line); }
+  #page-notes .ph { display: flex; align-items: center; height: 44px; flex: none; }
+  #page-notes .ph strong { flex: 1; font-size: 15px; font-weight: 400; }
+  #open-notes { display: block; position: relative; width: 44px; height: 44px; padding: 0; font-size: 0; color: var(--muted); }
+  #open-notes::after { content: ''; position: absolute; left: 16px; top: 18px; width: 9px; height: 9px; border-left: 1.5px solid currentColor; border-top: 1.5px solid currentColor; transform: rotate(45deg); }
+  #page-list { flex: 1; min-height: 0; overflow: auto; }
+
+  /* 底列：‹ 2／5 ›（一組外框）、整頁、撤銷、送出 n（紅、撐滿剩下的寬）；四組左右 16 */
+  .pager { position: fixed; z-index: 4; left: 16px; bottom: 4px; width: 132px; margin: 0; height: 44px; display: flex; align-items: center; border-radius: 6px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+  .pager button { width: 44px; height: 44px; padding: 0; border: 0; background: none; font-size: 18px; }
+  .pager #page-number { flex: 1; min-width: 44px; font-size: 15px; text-align: center; color: var(--ink); }
+  #whole { position: fixed; z-index: 4; left: 156px; bottom: 4px; width: 51px; height: 44px; padding: 0; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  #undo { display: block; position: fixed; z-index: 4; left: 215px; bottom: 4px; width: 51px; height: 44px; padding: 0; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  #send { position: fixed; z-index: 4; left: 274px; right: 16px; bottom: 4px; height: 44px; margin: 0; padding: 0; border-radius: 6px; font-size: 16px; font-weight: 700; }
+  #send::after { content: " " attr(data-n); }
+  #previous, #next { font-size: 0; }
+  #previous::after { content: "‹"; font-size: 22px; }
+  #next::after { content: "›"; font-size: 22px; }
+
+  /* 意見的列（清單與這一頁共用）：編號、意見文字在上（16、不加底線）、名稱在下（小字灰色）；清單的列右邊有 44 的「刪」 */
+  .note { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px; gap: 0 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .note > i { grid-row: 1; align-self: start; margin-top: 2px; }
+  .note > button.say { grid-row: 1; grid-column: 2; justify-self: stretch; min-height: 44px; padding: 0; text-align: left; font-size: 16px; line-height: 1.45; text-decoration: none; }
+  .note > button.say::after { content: attr(data-name); display: block; font-size: 13px; line-height: 1.3; color: var(--muted); }
+  .note .where { display: none; }
+  .note > button:last-child:not(.say) { grid-row: 2; grid-column: 2 / -1; justify-self: start; }
+  .note .del { grid-row: 1; grid-column: 3; width: 44px; height: 44px; font-size: 15px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; }
+  #page-list .note { grid-template-columns: 22px minmax(0, 1fr); }
+  #page-list .note > button.say { grid-column: 2; }
+
+  /* 抽屜：意見清單（▲ 開）：自己的標題列「✕ 意見 n」、清單、底部滿寬「送出 n」；開著時底列收起。最高 70%。 */
+  /* 檔與頁（頁碼鈕開）：檔在頂列下、頁在底列上。一次只開一個。 */
+  html[data-drawer="pages"] #page-notes, html[data-drawer="notes"] #page-notes, html[data-editing] #page-notes { display: none; }
+  #side, #thumbs, #notes { display: contents; }
+  #notes h2, .keys, #files, #pages, #list, #resend { display: none; }
+  html[data-drawer="pages"] #files { display: block; position: fixed; top: 44px; left: 0; right: 0; z-index: 6; max-height: 30vh; overflow: auto; background: var(--paper); border-bottom: 1px solid var(--line); }
+  html[data-drawer="pages"] #pages { display: flex; position: fixed; bottom: 52px; left: 0; right: 0; z-index: 6; max-height: 50vh; overflow: auto; padding: 8px 12px; background: var(--paper); border-top: 1px solid var(--line); }
+  html[data-drawer="notes"] #notes { display: flex; flex-direction: column; position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 70vh; padding-bottom: 0; background: var(--paper); border: 0; border-top: 1px solid var(--ink); }
+  /* 抽屜或小框開著：圖區與下面的空隙用圖區的灰，不露白 */
+  html[data-drawer="notes"] body, html[data-drawer="pages"] body, html[data-editing] body { background: var(--stage); }
+  html[data-drawer="notes"] #notes h2 { display: flex; align-items: center; height: 52px; flex: none; padding: 0 0 0 12px; font-size: 16px; font-weight: 400; border-bottom: 1px solid var(--line); }
+  html[data-drawer="notes"] #notes h2 .cnt { display: inline; margin-left: 6px; }
+  html[data-drawer="notes"] #drawer-close { display: block; order: -1; width: 52px; height: 52px; padding: 0; border: 0; background: none; font-size: 18px; }
+  html[data-drawer="notes"] #list { display: block; flex: 1; min-height: 0; overflow: auto; padding: 0 12px; }
+  html[data-drawer="notes"] #resend { display: block; flex: none; height: 44px; margin: 0; text-decoration: underline; }
+  html[data-drawer="notes"] #undo, html[data-drawer="notes"] .pager, html[data-drawer="notes"] #whole { display: none; }
+  html[data-drawer="notes"] body::after { display: none; }
+  html[data-drawer="notes"] main#stage { height: auto; bottom: 40vh; }
+  html[data-drawer="notes"] #send { position: static; left: auto; right: auto; bottom: auto; flex: none; height: 48px; margin: 8px 12px; }
+
+  /* 小框：貼在看得到區域底端（bottom 由 view 依軟鍵盤算），左右各 8；下列與清單收起，不從小框後面露出來 */
+  html[data-editing] :is(.pager, #whole, #undo, #send) { display: none; }
+  html[data-editing] body::after { display: none; }
+  #editor { left: 8px; right: 8px; width: auto; bottom: 8px; padding: 8px; }
+  #editor .head { display: flex; align-items: center; gap: 6px; height: 44px; }
+  #target { flex: 1; min-width: 0; font-size: 15px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #editor .head button { height: 44px; min-width: 60px; padding: 0 10px; font-size: 15px; text-decoration: none; border: 1px solid var(--line); border-radius: 6px; }
+  #nl, #limit { display: block; }
+  #limit[hidden] { display: none; }
+  #limit { color: var(--red); font-size: 13px; padding-top: 4px; }
+  #comment { height: 52px; margin-top: 4px; padding: 8px; font-size: 16px; border: 1px solid var(--ink); }
+  #phrases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+  #phrases button { height: 44px; min-height: 44px; padding: 0 4px; font-size: 15px; text-align: center; border: 1px solid var(--line); border-radius: 6px; }
+  #confirm .actions { flex-direction: column; }
+  #confirm .actions button { min-height: 44px; }
+}
+
+/* 橫拿（寬 < 900、高 < 500）：左邊圖置中放到最大；右欄 256 是頂列、檔名、清單、一排「‹ 2／5 › 整頁 撤銷」、滿寬「送出 n」 */
+@media (max-width: 899px) and (max-height: 499px) {
+  body::after { left: auto; width: 256px; height: 100px; }
+  header { left: auto; width: 256px; }
+  #status { max-width: 40px; }
+  .bar { top: 0; left: auto; right: 148px; width: 96px; padding: 0; }
+  main#stage { top: 0; bottom: 0; right: 256px; height: auto; }
+  #page-notes { display: none; }
+  #notes { display: flex; flex-direction: column; position: fixed; top: 44px; bottom: 100px; right: 0; width: 256px; z-index: 3; padding: 0 8px 0 12px; background: var(--paper); border-left: 1px solid var(--line); }
+  #list { display: block; flex: 1; min-height: 0; overflow: auto; }
+  #resend { display: block; flex: none; height: 44px; margin: 0; text-decoration: underline; }
+  html[data-drawer="pages"] #list, html[data-drawer="pages"] #resend { display: none; }
+  html[data-drawer="pages"] #files { top: 44px; bottom: auto; left: auto; right: 0; width: 256px; max-height: 40vh; }
+  html[data-drawer="pages"] #pages { top: auto; bottom: 100px; left: auto; right: 0; width: 256px; max-height: 50vh; border-top: 0; border-left: 1px solid var(--line); }
+  .pager { left: auto; right: 120px; bottom: 52px; }
+  #whole { left: auto; right: 68px; bottom: 52px; width: 44px; }
+  #undo { left: auto; right: 16px; bottom: 52px; width: 44px; }
+  #send { left: auto; right: 16px; bottom: 4px; width: 224px; }
+}
+
+/* 很矮的橫拿（高 < 300，例如鍵盤出來的時候）：右欄不超過一半；清單進抽屜；只留一排頁碼、撤銷、送出 */
+@media (max-width: 899px) and (max-height: 299px) {
+  header, body::after, #notes { width: 49vw; }
+  main#stage { right: 49vw; }
+  .bar { display: flex; top: 44px; left: auto; right: 0; width: 49vw; padding: 0 8px; }
+  #whole, #list, #resend { display: none; }
+  html[data-drawer="notes"] #notes { display: flex; bottom: 52px; top: 44px; }
+  html[data-drawer="notes"] #list { display: block; }
+  .pager { right: 56px; left: auto; width: 132px; bottom: 52px; }
+  #undo { right: 8px; left: auto; bottom: 52px; width: 44px; }
+  #send { right: 8px; left: auto; width: calc(49vw - 16px); bottom: 4px; }
+}
+
+/* 短版（可用高 < 240，小框開著；不管寬度）：只剩一行輸入框與右邊的取消；超字的提示在輸入框下面 */
+html[data-short][data-editing] :is(header, .bar, #side, #notes, #page-notes) { display: none !important; }
+html[data-short][data-editing] main#stage { top: 0; bottom: 0; height: auto; }
+html[data-short][data-editing] body::after { display: none; }
+html[data-short][data-editing] #editor { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 6px; left: 8px; right: 8px; bottom: 8px; padding: 6px; }
+html[data-short][data-editing] #editor .head { display: contents; }
+html[data-short][data-editing] #target, html[data-short][data-editing] #parent, html[data-short][data-editing] #nl, html[data-short][data-editing] #phrases { display: none; }
+html[data-short][data-editing] #comment { grid-column: 1; grid-row: 1; height: 44px; margin: 0; }
+html[data-short][data-editing] #close { grid-column: 2; grid-row: 1; }
+html[data-short][data-editing] #limit { grid-column: 1 / -1; grid-row: 2; }
+
+/* 觸控裝置不顯示快捷鍵提示 */
+@media (pointer: coarse) {
+  .keys { display: none !important; }
+}
