@@ -3,7 +3,9 @@ import { boundsOf, drawShot, numberMarks } from '../../core/core.js';
 import { s, current, page, pageKey } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
-import { narrow, sidePad } from './layout.js';
+import { narrow, sidePad, syncBanner } from './layout.js';
+import { bitmaps, keep, setKeep, tileKey, releaseTile, tileImage, singleTileKey, trimCache } from './tiles.js';
+export { decodeTile } from './tiles.js';
 
 const canvas = $('canvas');
 let ctx = canvas.getContext('2d');
@@ -20,85 +22,44 @@ export { sheet, stage };
 
 // ---- 圖片 ----
 // 畫面的解碼圖只留保留範圍內的塊（DESIGN 第 8 節）。放掉只走 releaseTile：close、移出快取（含載入中）；畫布點陣設 0×0 在 drawTiles 裡做。
-const bitmaps = new Map();   // key（file/page/tile）→ ImageBitmap，只有保留範圍內的
-const loading = new Map();   // key → 載入中的 promise
-let keep = new Set();        // 目前保留範圍的 key
-let layoutKey = '';          // 目前排版的是哪一頁（file/page）
+let layoutKey = '';
 let frameReq = 0;
-const tileKey = (f, p, t) => `${f}/${p}/${t}`;
-
-function releaseTile(key) {
-  bitmaps.get(key)?.close();
-  bitmaps.delete(key);
-  loading.delete(key);
-}
-
-function tileImage(f, p, t) {
-  const key = tileKey(f, p, t);
-  if (!loading.has(key)) {
-    const pending = deps.io.tile(f, p, t)
-      .then(blob => createImageBitmap(blob))
-      .then(bitmap => {
-        // 載完時已不在保留範圍（或已換頁）：直接 close，不進快取
-        // 一般頁（單塊）換頁後才載完的圖留在快取裡（上限由 trimCache 管）；其他不在範圍的直接 close
-        if (!keep.has(key) && !singleTileKey(key)) {
-          bitmap.close();
-          loading.delete(key);
-          return null;
-        }
-        // 同一把 key 已經有圖（換頁前的載入還沒結束）：關掉新的，沿用快取裡的，不留兩份
-        if (bitmaps.has(key)) {
-          bitmap.close();
-          return bitmaps.get(key);
-        }
-        bitmaps.set(key, bitmap);
-        return bitmap;
-      });
-    pending.catch(() => loading.delete(key));
-    loading.set(key, pending);
-  }
-  return loading.get(key);
-}
-
-// 一般頁（單塊）的解碼圖換頁後保留，合計超過上限就放最久沒看的；目前頁的不放
-const CACHE_PX = 64e6;
-const singleTileKey = key => {
-  const [f, p] = key.split('/');
-  return s.files[f].pages[p].tiles.length === 1;
-};
-function trimCache() {
-  let total = 0;
-  for (const b of bitmaps.values()) total += b.width * b.height;
-  for (const key of [...bitmaps.keys()]) {
-    if (total <= CACHE_PX) break;
-    if (keep.has(key)) continue;
-    total -= bitmaps.get(key).width * bitmaps.get(key).height;
-    releaseTile(key);
-  }
-}
-
-// 縮圖與送出截圖各自解碼：不讀寫畫面的快取，用完即 close
-export async function decodeTile(f, p, t) {
-  return createImageBitmap(await deps.io.tile(f, p, t));
-}
 
 // ---- 畫面 ----
 
-const isLong = pg => ['html', 'text'].includes(current().kind) || pg.height > 3 * pg.width;
+const isLong = pg => ['html', 'text'].includes(current().kind) || (deps.touch ? pg.height >= 3 * pg.width : pg.height > 3 * pg.width);
+let openingScale = 1;
+// resetScale：開啟倍率待重算（換頁、換方向，或可用高度變高）；userScaled：使用者縮放過，重算時不丟掉他的倍率
+let resetScale = true, userScaled = false;
+export const opening = () => openingScale;
+// 換頁、換方向：開啟倍率與使用者的縮放都重設
+export function resetZoom() { resetScale = true; userScaled = false; }
+// 可用高度變高（鍵盤收起）：只待重算，使用者的縮放不動
+export function openingPending() { resetScale = true; }
+// 觸控的手動縮放：倍率真的改變才算使用者縮放；同步畫一次（一個畫格最多一次由呼叫端的畫格保證）
+export function zoom(scale) {
+  cancelAnimationFrame(frameReq);
+  frameReq = 0;
+  if (scale !== live.scale) userScaled = true;
+  live.scale = scale;
+  drawTiles();
+}
+// 螢幕像素的線寬與虛線（觸控、窄版）；電腦寬度照圖寬算
+const screenPx = () => deps.touch || narrow();
 
 // 顯示縮放：長頁只按寬度縮、上下捲；一般頁整張塞進視窗（DESIGN 第 8 節）
 function scaleFor(pg) {
   const wv = stage.clientWidth - 2 * sidePad();
-  if (isLong(pg)) return Math.min(1, wv / pg.width);
-  const hv = stage.clientHeight - sheet.offsetTop - 24;
+  if (isLong(pg)) return deps.touch ? wv / pg.width : Math.min(1, wv / pg.width);
+  const hv = stage.clientHeight - (deps.touch ? 48 : sheet.offsetTop + 24);
   return Math.max(0.05, Math.min(1, wv / pg.width, hv / pg.height));
 }
 
 // 窄版：線寬與虛線照螢幕像素（和稿的 3px 框一樣）；電腦寬度照圖寬算，不變
 function frame([x, y, w, h], color, dashed) {
-  const k = narrow() ? 1 / live.scale : 1;
+  const k = screenPx() ? 1 / live.scale : 1;
   ctx.strokeStyle = color;
-  ctx.lineWidth = narrow() ? 3 * k : Math.max(2, page().width / 500);
+  ctx.lineWidth = screenPx() ? 3 * k : Math.max(2, page().width / 500);
   ctx.setLineDash(dashed ? [8 * k, 5 * k] : []);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
@@ -136,7 +97,7 @@ function drawCanvas(c, tile, image, shot, numbered) {
   ctx.save();
   ctx.translate(0, -tile.y);
   // 和截圖同一套畫法：分塊、紅框、編號圓點都由 core 的 drawShot 畫
-  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered, narrow() ? 1 / live.scale : undefined);
+  drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, numbered, screenPx() ? 1 / live.scale : undefined);
   for (const mark of current().marks) {
     if (mark.sent && mark.page === s.pageIndex + 1 && mark.box) frame(mark.box, GRAY, true);
   }
@@ -153,13 +114,19 @@ function drawCanvas(c, tile, image, shot, numbered) {
   c.dataset.drawn = pageKey();
 }
 
+// 開框前要先排好本頁（--touch-top 用）：只有換了頁才排（drawTiles 會換頁並算倍率），同頁不動
+export function ensureLayout() {
+  if (layoutKey !== pageKey()) drawTiles();
+}
+// 排版與畫格。開啟倍率在換頁、或待重算且小框沒開時算（小框開著先不算，關框後算）
 export function drawTiles() {
   const f = current();
   const pg = page();
   if (layoutKey !== pageKey()) {
     for (const key of [...bitmaps.keys()]) if (!singleTileKey(key)) releaseTile(key);
-    keep = new Set();
+    setKeep(new Set());
     layoutKey = pageKey();
+    resetZoom();
   }
   const tiles = pg.tiles;
   const numbered = numberMarks(f.marks.filter(m => !m.sent));
@@ -167,7 +134,13 @@ export function drawTiles() {
   const shot = { y0: 0, w: pg.width, h: pg.height, scale: 1, width: pg.width, height: pg.height, ns };
   // 警告列先顯示（它的高度影響 Hv）；版面先行：只由分塊資料與 s 決定，不等圖
   renderWarnings(f.warnings || []);
-  live.scale = scaleFor(pg);
+  // 開啟倍率：提示列高先量（它影響可用高）；小框開著（鍵盤在）時不算，收起後再算；使用者縮放過就保留他的倍率
+  if (!deps.touch || (resetScale && !s.editor)) {
+    syncBanner();
+    openingScale = scaleFor(pg);
+    live.scale = userScaled ? Math.max(live.scale, openingScale) : openingScale;
+    resetScale = false;
+  }
   while (tileCanvases.length < tiles.length) tileCanvases.push(addTileCanvas());
   for (const extra of tileCanvases.splice(tiles.length)) extra.remove();
   shownTiles = tiles;
@@ -183,7 +156,7 @@ export function drawTiles() {
     scrollToBox(box);
   }
   if (live.drag?.last) live.drag.end = point(live.drag.last);
-  keep = new Set();
+  setKeep(new Set());
   const [lo, hi] = keepRange(tiles);
   for (let i = lo; i <= hi; i++) keep.add(tileKey(s.fileIndex, s.pageIndex, i));
   let ready = true;
@@ -258,6 +231,19 @@ export function scrollToBox(box) {
   const sr = stage.getBoundingClientRect();
   stage.scrollTop += b.top - sr.top - stage.clientHeight / 3;
   stage.scrollLeft += b.left - sr.left - stage.clientWidth / 3;
+}
+
+// 觸控手動移動後夾回圖的範圍：圖比視窗小就置中；比較大就不讓它離開邊。小框開著時不夾垂直（要能上下移到框），關框後才回到自然範圍
+export function keepInRange() {
+  const box = sheet.getBoundingClientRect(), view = stage.getBoundingClientRect();
+  if (!s.editor) {
+    if (box.height <= stage.clientHeight) stage.scrollTop += box.top + box.height / 2 - (view.top + stage.clientHeight / 2);
+    else if (box.top > view.top) stage.scrollTop += box.top - view.top;
+    else if (box.bottom < view.top + stage.clientHeight) stage.scrollTop += box.bottom - view.top - stage.clientHeight;
+  }
+  if (box.width <= stage.clientWidth) stage.scrollLeft += box.left + box.width / 2 - (view.left + stage.clientWidth / 2);
+  else if (box.left > view.left) stage.scrollLeft += box.left - view.left;
+  else if (box.right < view.left + stage.clientWidth) stage.scrollLeft += box.right - view.left - stage.clientWidth;
 }
 
 // 新的一塊畫布；指標事件由 input.js 在 sheet 上接（事件會冒泡上來）

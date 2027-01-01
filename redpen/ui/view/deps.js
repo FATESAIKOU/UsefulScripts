@@ -3,6 +3,7 @@
 // 各檔只在呼叫時讀，不在載入時讀，所以檔與檔之間不會循環載入。
 export const deps = {
   io: null,
+  touch: false,
   sync: null,
   render: () => {},
   refresh: () => {},

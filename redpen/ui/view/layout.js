@@ -16,7 +16,14 @@ export const availHeight = () => window.visualViewport?.height ?? innerHeight;
 
 // 寫到 <html> 的屬性，CSS 讀屬性：short＝可用高不到 240 ；editing＝小框開著 ；drawer＝開的抽屜；
 // banner＝頂列下的提示列有字（窄版才會顯示）；retry＝圖讀不到、頂列有「再試一次」
-// 提示列的實際高（--banner）不在這裡量：screen.js 的 ResizeObserver 負責，高度變了才寫
+// 提示列的實際高寫到 --banner，圖區的頂端跟著它；回傳有沒有變（畫圖算倍率前呼叫，觀察器也呼叫）
+export function syncBanner() {
+  const value = `${document.getElementById('band').offsetHeight}px`;
+  if (document.documentElement.style.getPropertyValue('--banner') === value) return false;
+  document.documentElement.style.setProperty('--banner', value);
+  return true;
+}
+
 export function syncLayout(banner = false, retry = false) {
   const root = document.documentElement;
   root.toggleAttribute('data-short', availHeight() < SHORT_HEIGHT);

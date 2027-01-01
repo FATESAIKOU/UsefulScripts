@@ -1,10 +1,25 @@
 // 小框（view）：開、收、存成一則，小框貼在框旁邊；整頁意見。決定（字數、有沒有小框）在 logic。
-import { parentOf } from '../../core/core.js';
+import { parentOf, hitTest, markFromItem } from '../../core/core.js';
 import { s, current, page, pageKey, typed, overLimit, commitEditor, newId } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
-import { clientBox, visibleReady } from './canvas.js';
+import { clientBox, visibleReady, stage, sheet, unit, scheduleDraw, ensureLayout } from './canvas.js';
 import { narrow } from './layout.js';
+
+let savedScroll = null;
+let movedByTouch = false;
+export function touchMoved() { if (s.editor) movedByTouch = true; }
+export function selectPoint(at, previous) {
+  let item = hitTest(page(), ...at);
+  if (item && previous?.itemId === item.id) item = parentOf(page(), item) || item;
+  openEditor(markFromItem(page(), item, ...at, unit()));
+}
+export function adjustForKeyboard() {
+  if (!deps.touch || !s.editor?.target.box) return;
+  const box = clientBox(s.editor.target.box);
+  stage.scrollTop += box.top - stage.getBoundingClientRect().top - 16;
+  scheduleDraw();
+}
 
 export const commentText = () => $('comment').value;
 
@@ -42,6 +57,13 @@ export function placeEditor() {
 export function openEditor(target, index = null, text = '', id = null) {
   s.wholePending = '';
   if (s.busy || s.finished) return;
+  if (deps.touch && !s.editor) {
+    savedScroll = { top: stage.scrollTop, left: stage.scrollLeft };   // 先記：排版可能捲到待跳的框
+    ensureLayout();   // 換頁後還沒排版時先排（--touch-top 要是這一頁的位置）；同頁不動，倍率留到關框後算
+    movedByTouch = false;
+    stage.style.setProperty('--touch-top', `${sheet.offsetTop}px`);
+    stage.classList.add('editing');
+  }
   s.drawer = '';   // 一次只開一個內層：小框開的時候抽屜收起
   s.editor = { target: { box: target.box, itemId: target.itemId, label: target.label }, index, id: index === null ? (id ?? newId()) : null };
   $('target').textContent = target.label;
@@ -52,11 +74,22 @@ export function openEditor(target, index = null, text = '', id = null) {
   placeEditor();
   deps.render();
   $('comment').focus();
+  if (deps.touch) requestAnimationFrame(adjustForKeyboard);
 }
 
 // 收起小框時先離開焦點：不然隱藏中的輸入框還拿著焦點，快速按的鍵會被它吃掉
 export function closeBox() {
   s.editor = null;
+  if (deps.touch) {
+    const before = sheet.getBoundingClientRect();
+    const oldTop = stage.scrollTop, oldLeft = stage.scrollLeft;
+    stage.classList.remove('editing');
+    const after = sheet.getBoundingClientRect();
+    stage.scrollTop = movedByTouch ? oldTop + after.top - before.top : savedScroll?.top ?? oldTop;
+    stage.scrollLeft = movedByTouch ? oldLeft + after.left - before.left : savedScroll?.left ?? oldLeft;
+    savedScroll = null;
+    scheduleDraw();
+  }
   $('comment').blur();
   $('editor').hidden = true;
   $('comment').value = '';

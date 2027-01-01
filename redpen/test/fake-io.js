@@ -14,23 +14,30 @@ const drafts = [];
 window.__drafts = drafts;
 // host 從網址來：?hidden 轉背景存一則；?typing 停打暫存（測試用，預設全關）
 const query = new URLSearchParams(location.search);
-const host = { commitOnHidden: query.has('hidden'), saveWhileTyping: query.has('typing') };
+const imageWidth = query.has('wide') ? 1600 : 100;
+const imageHeight = query.has('long') ? (query.has('wide') ? 4800 : 400) : (query.has('wide') ? 900 : 100);
+const host = { touch: query.has('touch'), commitOnHidden: query.has('hidden'), saveWhileTyping: query.has('typing') };
 // ?sent：初始的意見都帶「已送出」（測試用）
 
 const tilePng = await new Promise(resolve => {
   const c = document.createElement('canvas');
-  c.width = 100;
-  c.height = 100;
+  c.width = imageWidth;
+  c.height = imageHeight;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#c8c8c8';
-  ctx.fillRect(0, 0, 100, 100);
+  ctx.fillRect(0, 0, c.width, c.height);
+  if (query.has('long')) {
+    ctx.fillStyle = '#555';
+    ctx.font = '12px sans-serif';
+    for (let y = 30; y < 400; y += 40) { ctx.fillText(`Page ${y}`, 8, y); ctx.fillRect(8, y + 5, 80, 1); }
+  }
   c.toBlob(resolve, 'image/png');
 });
 
 const doc = {
   files: [{
-    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed', ...(query.has('sent') ? { sent: true } : {}) })), restored: false,
-    pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }],
+    name: 'a.png', kind: 'image', warnings: query.has('warn') ? ['external_blocked', 'clipped_width', 'layout_moved', 'no_text_layer', 'marks_moved'] : [], rev: 1, marks: [...Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed', ...(query.has('sent') ? { sent: true } : {}) })), ...(query.has('tall') ? [{ id: 'p2', page: 2, box: [100, 100, 200, 80], itemId: null, label: '第二頁', comment: '第二頁的意見', input: 'typed' }] : []), ...(query.has('farmark') ? [{ id: 'far', page: 1, box: [100, 3000, 200, 100], itemId: null, label: '遠處', comment: '遠處的意見', input: 'typed' }] : [])], restored: false,
+    pages: Array.from({ length: query.has('multi') ? 2 : 1 }, (_, i) => { const h = i === 1 && query.has('tall') ? imageHeight * 2 : imageHeight; return { width: imageWidth, height: h, items: [], tiles: [{ y: 0, height: h }] }; }),
   }],
 };
 let saved = [];

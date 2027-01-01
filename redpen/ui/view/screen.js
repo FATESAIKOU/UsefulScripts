@@ -4,7 +4,8 @@ import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
 import { closeEditor, openEditor, commentText } from './editor.js';
-import { syncLayout, narrow } from './layout.js';
+import { resetTouch } from './touch.js';
+import { syncLayout, syncBanner, narrow } from './layout.js';
 
 // 狀態與通知的字句（中文只在這裡）
 const CONFLICT = {
@@ -56,14 +57,7 @@ export function showStatus() {
 
 // 提示列的實際高寫到 --banner，圖區的頂端跟著它；高度變了才寫、才重畫（文字換行、內容增減、視窗寬度都會讓它變）
 export function watchBand() {
-  const band = $('band');
-  const fit = () => {
-    const value = `${band.offsetHeight}px`;
-    if (document.documentElement.style.getPropertyValue('--banner') === value) return;
-    document.documentElement.style.setProperty('--banner', value);
-    if (s.files.length) scheduleDraw();   // 還沒有檔（剛開的觀察器第一次會呼叫）就不畫
-  };
-  new ResizeObserver(fit).observe(band);
+  new ResizeObserver(() => { if (syncBanner() && s.files.length) scheduleDraw(); }).observe($('band'));   // 還沒有檔（剛開的觀察器第一次會呼叫）就不畫
 }
 
 // 控制鈕停用規則：busy 或完成時全部停用，但抽屜的開關與頁碼不停（看清單、換頁鈕本身照舊）
@@ -205,6 +199,7 @@ export function navigate(f, p) {
   s.wholePending = '';
   if (!closeEditor(true)) return;
   if (moveTo(f, p)) {
+    if (deps.touch) resetTouch();   // 換頁的倍率重設由 canvas 的 layoutKey 換了就做（drawTiles）
     stage.scrollTop = 0;
     stage.scrollLeft = 0;
   }
