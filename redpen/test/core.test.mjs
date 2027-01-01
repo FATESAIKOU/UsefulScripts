@@ -112,9 +112,14 @@ test('C-41 模組純度、短語及固定向量', () => {
   const source = readFileSync(new URL('../core/core.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/\bimport\b|\bdocument\b|\bwindow\b|\bDate\b|Math\.random/);
   assert.deepEqual(c.PHRASES,['字太小','看不懂','刪掉','位置怪','數字不對','太長']);
-  const vectors = [...JSON.parse(readFileSync(new URL('../core/vectors.json',import.meta.url))), ...JSON.parse(readFileSync(new URL('../lib/desktop-vectors.json',import.meta.url)))];
-  for (const v of vectors) {
-    assert.deepEqual(c[v.fn](...v.args),v.out,v.name);
+  // 兩個向量檔各只用自己的模組跑：core/vectors.json 只用 core.js，lib/desktop-vectors.json 只用 desktop-core.mjs（不合併，放錯檔就紅）
+  for (const v of JSON.parse(readFileSync(new URL('../core/vectors.json',import.meta.url)))) {
+    assert.equal(typeof core[v.fn], 'function', `core/vectors.json ${v.name}：core.js 沒有 ${v.fn}`);
+    assert.deepEqual(core[v.fn](...v.args),v.out,v.name);
+  }
+  for (const v of JSON.parse(readFileSync(new URL('../lib/desktop-vectors.json',import.meta.url)))) {
+    assert.equal(typeof desk[v.fn], 'function', `lib/desktop-vectors.json ${v.name}：desktop-core.mjs 沒有 ${v.fn}`);
+    assert.deepEqual(desk[v.fn](...v.args),v.out,v.name);
   }
 });
 
@@ -199,6 +204,23 @@ test('C-200 core 不提供電腦版專用的函式；它們在 lib/desktop-core.
     assert.equal(core[name], undefined, `core 不該有 ${name}`);
     assert.equal(typeof desk[name], 'function', `lib/desktop-core.mjs 要有 ${name}`);
   }
+});
+
+test('C-201 整頁意見（box:null）的起點照 unit；unit 是 null 當沒給（紅框不消失）', () => {
+  const shot = {y0:0,w:640,h:400,scale:1,width:640,height:400,ns:[1]};
+  const whole = c.numberMarks([mark(null)]);
+  const scaled = recording();
+  c.drawShot(scaled.ctx,[],shot,whole,2);
+  assert.deepEqual(scaled.calls.filter(x=>x[0]==='arc').map(x=>x.slice(1,4)),[[20,372,20]], '起點：x＝2×10、y＝H−2×10−4×2');
+  const plain = recording();
+  c.drawShot(plain.ctx,[],shot,whole);
+  assert.deepEqual(plain.calls.filter(x=>x[0]==='arc').map(x=>x.slice(1,4)),[[10,386,10]]);
+  const nulled = recording();
+  c.drawShot(nulled.ctx,[],shot,c.numberMarks([mark([100,100,50,40])]),null);
+  const given = recording();
+  c.drawShot(given.ctx,[],shot,c.numberMarks([mark([100,100,50,40])]));
+  assert.deepEqual(nulled.calls, given.calls, 'unit 為 null 與沒傳一樣');
+  assert.deepEqual(nulled.calls.filter(x=>x[0]==='fillRect').map(x=>[x[3],x[4]]), [[50,3],[50,3],[3,40],[3,40]], '四邊線寬 3、不是 0');
 });
 
 test('C-201 drawShot 的 unit：有傳圓點半徑 10×unit、編號字 12×unit、線寬 3×unit；沒傳照舊（圖寬 640 時半徑 10、線寬 3）', () => {

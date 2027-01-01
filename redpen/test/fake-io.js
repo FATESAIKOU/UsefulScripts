@@ -1,7 +1,7 @@
 // 假 io 的入口（只由 fake-server 的 /fake-io.html 載入）：畫面照常啟動，傳輸是這裡的假物件，不碰網路。
 // 呼叫紀錄放在 window.__calls，測試從頁面讀。
-import { start } from '/app.js';
-import { numberMarks } from '/core.js';
+import { mount } from '/app.js';
+import { numberMarks } from '/core/core.js';
 import { planShots } from '/lib/desktop-core.mjs';
 
 // 任何 fetch 都是錯的：畫面只該經 io 拿圖、存、送
@@ -22,13 +22,13 @@ const tilePng = await new Promise(resolve => {
 
 const doc = {
   files: [{
-    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: [], restored: false,
+    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed' })), restored: false,
     pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }],
   }],
 };
 let saved = [];
 
-start({
+const screen = mount({
   async load() {
     return doc;
   },
@@ -38,6 +38,8 @@ start({
   async saveDraft(f, marks, baseRev) {
     saved = marks;
     calls.push({ op: 'saveDraft', f, marks: marks.length, baseRev });
+    window.__ids = marks.map(m => m.id ?? null);
+    if (window.__hold) await window.__hold;   // 測試用：可以按住草稿的存檔
     return { rev: baseRev + 1 };
   },
   async submit(revs, renderShot) {
@@ -57,3 +59,5 @@ start({
   close() {},
   resume() {},
 });
+// 測試用：從頁面呼叫 back、flush、dirty
+window.__screen = screen;

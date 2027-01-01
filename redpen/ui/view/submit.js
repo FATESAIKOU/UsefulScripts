@@ -1,0 +1,92 @@
+// 送出（view）：確認框、送出、不送了。送出的截圖由畫面畫（renderShot，畫法同 core）；上傳與 plan 由 io 做。
+import { drawShot } from '../../core/core.js';
+import { s, unsentAny, unsentCount, restRange, markAllSent, isConflict } from '../logic/state.js';
+import { $ } from './dom.js';
+import { deps } from './deps.js';
+import { decodeTile } from './canvas.js';
+import { closeEditor } from './editor.js';
+
+// 確認框開著時背景設為 inert：Tab 走不到後面的畫面
+function setBackgroundInert(on) {
+  for (const el of document.querySelectorAll('body > *:not(#confirm)')) el.inert = on;
+}
+
+// 第 a～b 張還沒有意見（跨檔流水號）；沒有就空字串
+function restWords() {
+  const r = restRange();
+  if (!r) return '';
+  return r.first === r.total ? `第 ${r.total} 張還沒有意見` : `第 ${r.first}～${r.total} 張還沒有意見`;
+}
+
+export function requestSubmit() {
+  s.wholePending = '';
+  if (s.busy || s.finished || s.confirming || !closeEditor(true)) return;
+  if (!unsentAny()) return;
+  const rest = restWords();
+  $('confirm-text').textContent = `送出 ${unsentCount()} 則意見？`;
+  $('confirm-rest').textContent = rest;
+  $('confirm-rest').hidden = !rest;
+  s.confirming = true;
+  setBackgroundInert(true);
+  $('confirm').hidden = false;
+  $('confirm-back').focus();
+}
+
+export function closeConfirm() {
+  s.confirming = false;
+  setBackgroundInert(false);
+  $('confirm').hidden = true;
+  $('send').focus();
+  deps.refresh();
+}
+
+// 送出的一張截圖：畫面自己畫（分塊的圖由 io 取，畫法同 core）
+async function renderShot(fi, shot, marks) {
+  const out = document.createElement('canvas');
+  out.width = shot.width;
+  out.height = shot.height;
+  const ctx = out.getContext('2d');
+  const pg = s.files[fi].pages[shot.page - 1];
+  for (const [t, tile] of pg.tiles.entries()) {
+    if (!(tile.y < shot.y0 + shot.h && tile.y + tile.height > shot.y0)) continue;
+    const image = await decodeTile(fi, shot.page - 1, t);
+    try { drawShot(ctx, [{ image, y: tile.y, height: tile.height }], shot, []); } finally { image.close(); }
+  }
+  drawShot(ctx, [], shot, marks);
+  return new Promise(resolve => out.toBlob(resolve, 'image/png'));
+}
+
+export async function submit() {
+  if (s.busy || s.finished || !closeEditor(true)) return;
+  if (!unsentAny()) return;
+  s.notice = null;
+  s.busy = true;
+  deps.refresh();
+  try {
+    for (const f of s.files) await deps.sync.settle(f);
+    await deps.io.submit(s.files.map(f => f.rev), renderShot);
+    markAllSent();
+    s.finished = true;
+    s.sentDone = true;
+    s.finishedKind = 'sent';
+  } catch (error) {
+    s.notice = isConflict(error.code) ? { code: error.code }
+      : error.code === 'unsaved' ? { code: 'unsaved' }
+        : { code: 'submit_failed', message: error.message };
+  } finally {
+    s.busy = false;
+    deps.render();
+  }
+}
+
+export async function cancel() {
+  try {
+    await deps.io.cancel();
+    s.finished = true;
+    s.finishedKind = 'cancelled';
+    deps.render();
+  } catch (error) {
+    s.notice = { code: 'cancel_failed', message: error.message };
+    deps.refresh();
+  }
+}

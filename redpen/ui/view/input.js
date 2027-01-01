@@ -1,0 +1,151 @@
+// 輸入（view）：指標（圈選、點元素）、鍵盤、按鈕與短語的接線。決定（能不能圈、要不要換頁）在 logic 與其他 view 檔。
+import { PHRASES, hitTest, parentOf, markFromItem, markFromArea, boundsOf } from '../../core/core.js';
+import { s, current, page, typed, undoLast, resendAll } from '../logic/state.js';
+import { $, button } from './dom.js';
+import { deps } from './deps.js';
+import { live, point, unit, visibleReady, scheduleDraw, sheet, stage } from './canvas.js';
+import { closeEditor, openEditor, openWhole, saveEditor, commentText } from './editor.js';
+import { render, refresh, step } from './screen.js';
+import { requestSubmit, closeConfirm, submit, cancel } from './submit.js';
+
+// ---- 指標：綁在 #sheet 上，事件冒泡上來（每一塊畫布都不必各綁一次）----
+
+function onPointerDown(e) {
+  // 圖還沒畫好（或載入失敗）時不能圈，不然會圈在舊圖上
+  if (e.target.tagName !== 'CANVAS' || s.busy || s.finished || e.button !== 0 || !visibleReady()) return;   // 只有畫布接指標（sheet 本身不接）
+  const previous = s.editor?.target;
+  if (!closeEditor(true)) return;
+  live.drag = { start: point(e), x: e.clientX, y: e.clientY, previous, last: e };   // last：最後一次的指標（捲動時用它重算終點）
+  e.target.setPointerCapture(e.pointerId);
+}
+function onPointerMove(e) {
+  if (!live.drag) return;
+  live.drag.last = e;
+  live.drag.end = point(e);
+  scheduleDraw();
+}
+function onPointerUp(e) {
+  if (!live.drag) return;
+  const d = live.drag;
+  live.drag = null;
+  const end = point(e);
+  if (Math.hypot(end[0] - d.start[0], end[1] - d.start[1]) * live.scale > 5) {
+    openEditor(markFromArea(page(), boundsOf([d.start, end])));
+    return;
+  }
+  let item = hitTest(page(), ...d.start);
+  // 再點同一個元素就往外擴一層
+  if (item && d.previous?.itemId === item.id) item = parentOf(page(), item) || item;
+  openEditor(markFromItem(page(), item, ...d.start, unit()));
+}
+function onPointerCancel() {
+  live.drag = null;
+  scheduleDraw();
+}
+
+// ---- 復原（⌘Z）----
+
+function undo() {
+  const f = current();
+  if (!undoLast()) return;
+  deps.dirty(f);
+  render();
+}
+
+// ---- 鍵盤：小框開著時輸入框自己處理；整頁 Enter、換頁鍵、⌘Z、Esc 在這裡 ----
+
+function onKey(e) {
+  if (e.isComposing || e.keyCode === 229 || s.busy || s.finished) return;
+  // 按住 Enter 的重複鍵不算新的一下（不然關掉確認框後會開出整頁意見）
+  if (e.key === 'Enter' && e.repeat && !(e.shiftKey && e.target === $('comment'))) { e.preventDefault(); return; }
+  // 確認框開著：只認 Esc（＝再看看），其他鍵不作用；按鈕的 Enter 由瀏覽器處理（預設焦點在「再看看」）
+  if (s.confirming) {
+    if (e.key === 'Escape') { e.preventDefault(); closeConfirm(); }
+    return;
+  }
+  const typing = e.target.matches('textarea, input');
+  const cmd = e.metaKey || e.ctrlKey;
+  if (e.key === 'Escape' && s.editor) {
+    e.preventDefault();
+    closeEditor(false);
+  } else if (cmd && s.editor && e.key.toLowerCase() === 'z') {
+    // 小框開著：不攔，交給輸入框的原生復原／重做（只動打的字）
+    $('comment').focus();
+  } else if (cmd && !e.shiftKey && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    undo();
+  } else if (typing || cmd) {
+    // 送出沒有快捷鍵；其他 ⌘ 組合也不作用
+    return;
+  } else if (e.key === 'ArrowRight' || (e.key === 'ArrowDown' && ['pdf', 'pptx'].includes(current().kind))) {
+    e.preventDefault();
+    step(1);
+  } else if (e.key === 'ArrowLeft' || (e.key === 'ArrowUp' && ['pdf', 'pptx'].includes(current().kind))) {
+    e.preventDefault();
+    step(-1);
+  } else if (e.key === 'Enter' && !e.target.matches('button')) {
+    e.preventDefault();
+    openWhole();
+  }
+}
+
+function onCommentKey(e) {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Enter' && e.repeat && !e.shiftKey) { e.preventDefault(); return; }
+  const cmd = e.metaKey || e.ctrlKey;
+  if (e.key === 'Enter' && cmd) {
+    e.preventDefault();
+  } else if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    saveEditor(e.target.value, 'typed');
+  } else if (!e.target.value && /^[1-6]$/.test(e.key) && !cmd) {
+    e.preventDefault();
+    saveEditor(PHRASES[Number(e.key) - 1], 'phrase');
+  }
+}
+
+// ---- 按鈕與短語 ----
+
+// 接上所有的事件。只在 mount 時呼叫一次
+export function attach() {
+  sheet.onpointerdown = onPointerDown;
+  sheet.onpointermove = onPointerMove;
+  sheet.onpointerup = onPointerUp;
+  sheet.onpointercancel = onPointerCancel;
+  addEventListener('keydown', onKey);
+  addEventListener('resize', () => scheduleDraw());
+  stage.addEventListener('scroll', scheduleDraw);
+
+  $('parent').onclick = () => {
+    const item = page().items.find(x => x.id === s.editor.target.itemId);
+    const parent = item && parentOf(page(), item);
+    if (!parent) return;
+    openEditor(markFromItem(page(), parent, 0, 0, unit()), s.editor.index, commentText());
+  };
+  $('close').onclick = () => closeEditor(false);
+  $('whole').onclick = openWhole;
+  $('previous').onclick = () => step(-1);
+  $('next').onclick = () => step(1);
+  $('resend').onclick = () => {
+    resendAll();
+    deps.dirty(current());
+    render();
+  };
+  $('send').onclick = requestSubmit;
+  $('confirm-back').onclick = closeConfirm;
+  // 點到遮罩不搶焦點：焦點留在確認框裡（連按兩下時第二下不會把焦點丟到背景）
+  $('confirm').addEventListener('mousedown', e => { if (e.target === e.currentTarget) e.preventDefault(); });
+  $('confirm-send').onclick = () => { closeConfirm(); submit(); };
+  $('cancel').onclick = cancel;
+  $('phrases').replaceChildren(...PHRASES.map((phrase, i) => button(`${i + 1} ${phrase}`, () => {
+    if (!typed(commentText())) return saveEditor(phrase, 'phrase');
+    // 已經打了字：接在後面，不換掉。用 execCommand 才進得了復原歷史；不支援時退回直接改 value
+    const box = $('comment');
+    box.focus();
+    box.setSelectionRange(box.value.trimEnd().length, box.value.length);
+    if (!document.execCommand('insertText', false, `，${phrase}`)) box.value = `${box.value.trimEnd()}，${phrase}`;
+    refresh();
+  })));
+  $('comment').oninput = refresh;
+  $('comment').onkeydown = onCommentKey;
+}
