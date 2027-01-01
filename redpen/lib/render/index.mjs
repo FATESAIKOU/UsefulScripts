@@ -1,6 +1,6 @@
 import { renderImage } from './image.mjs';
 import { renderHtml, renderText } from './html.mjs';
-import { textPage } from './page.mjs';
+import { MAX_HTML, textPage } from './page.mjs';
 import { renderPdf } from './pdf.mjs';
 import { renderPptx } from './pptx.mjs';
 
@@ -24,7 +24,9 @@ export async function render(browser, snap, extension, options = {}) {
   throw new Error('目前只支援 PNG、JPEG、WebP、GIF、HTML、純文字、PDF 與 PPTX');
 }
 
-// 不開 Chrome 的預檢（DESIGN 第 8 節）：文字檔要是 UTF-8，不是就拋錯。redpen 只走這裡。
+// 不開 Chrome 的預檢（DESIGN 第 8 節）：文字檔要是 UTF-8、轉成的網頁不超過 70 MiB；HTML 本身不超過 70 MiB（C-159、C-160）。不是就拋錯。redpen 只走這裡。
 export function check(snap, extension) {
-  if (EXTENSIONS.get(extension.toLowerCase()) === 'text') textPage(snap.data);
+  const kind = EXTENSIONS.get(extension.toLowerCase());
+  if (kind === 'text' && Buffer.byteLength(textPage(snap.data).html) > MAX_HTML) throw new Error('文字檔太大（轉成網頁超過 70 MiB），請分成較小的檔');
+  if (kind === 'html' && snap.data.length > MAX_HTML) throw new Error('檔案太大（上限 70 MiB），請把圖片改成同資料夾的檔案');
 }
