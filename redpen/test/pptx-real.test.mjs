@@ -156,7 +156,8 @@ test('C-152 外部與本機參照（連結圖片、連結背景、連結媒體�
       try {
         pages = (await renderDeck(deck(spec))).pages;
       } catch (error) {
-        // officecli 拒收這一種：照 DESIGN，這一種不收，金絲雀仍然 0 次。
+        // 內嵌 SVG 不准拒收：拒收就是失敗（DESIGN 第 8 節「PPTX」：C-152 紅就不收 PPTX，不是放寬）。其他種若被拒，照設計：不收，金絲雀仍然 0 次。
+        if (name.startsWith('embedded SVG')) throw error;
         assert.match(error.message, /officecli 讀不了這個 PPTX/, `${name}：拒收只能是讀不了`);
         assert.equal(watch.hits() - before, 0, `${name}：金絲雀 0 次`);
         continue;

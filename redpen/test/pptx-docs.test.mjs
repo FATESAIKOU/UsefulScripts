@@ -10,7 +10,7 @@ import { fontAliasCss } from '../lib/render/pptx.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const redpen = path.join(root, 'redpen.mjs');
 
-// DESIGN 第 5 節的表：別名（family）→ 400 與 700 的 local() 來源，依序。
+// DESIGN 第 8 節「PPTX」的字型別名表：別名（family）→ 400 與 700 的 local() 來源，依序。
 const FAMILIES = [
   { names: ['游明朝', 'Yu Mincho', 'ＭＳ 明朝', 'ＭＳ Ｐ明朝', 'MS Mincho', 'MS PMincho'], regular: ['YuMin-Medium', 'HiraMinProN-W3'], bold: ['YuMin-Demibold', 'HiraMinProN-W6'] },
   { names: ['游ゴシック', '游ゴシック Light', '游ゴシック Medium', 'Yu Gothic', 'Yu Gothic Light', 'Yu Gothic Medium', 'Yu Gothic UI', 'ＭＳ ゴシック', 'ＭＳ Ｐゴシック', 'MS Gothic', 'MS PGothic', 'メイリオ', 'Meiryo'], regular: ['YuGo-Medium', 'HiraKakuProN-W3'], bold: ['YuGo-Bold', 'HiraKakuProN-W6'] },

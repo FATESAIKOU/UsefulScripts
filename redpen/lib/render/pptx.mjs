@@ -4,7 +4,7 @@ import path from 'node:path';
 import { runTool } from './run.mjs';
 import { COLLECT, SCALE, checkItems, openPage, segmentMs, withTimeout } from './page.mjs';
 
-// PPTX 轉換（DESIGN 第 3～6 節）：officecli 把整份檔轉成一份 HTML，隔離分頁裡一張投影片拍一頁。
+// PPTX 轉換（DESIGN 第 8 節「PPTX」）：officecli 把整份檔轉成一份 HTML，隔離分頁裡一張投影片拍一頁。
 // 不解析 zip、不用 LibreOffice；版面是 officecli 排的。
 export const MAX_SLIDES = 100;
 const TOOL_MS = 120000;                  // officecli 轉檔 120 秒（測試用 REDPEN_RENDER_TIMEOUT_MS 改短，同 PDF）
@@ -14,7 +14,7 @@ const INSTALL = 'PPTX 需要它：brew install officecli 或 npm install -g @off
 const UNREADABLE = 'officecli 的輸出讀不懂（在 officecli 1.0.169 測過）';
 const ROOT = '.main > .slide-container[data-redpen] > .slide-wrapper > .slide';
 
-// 拍圖前的樣式（DESIGN 第 4 節）：只留投影片，蓋過 officecli 的縮放（!important 蓋得掉 inline transform 與 wrapper 尺寸）。
+// 拍圖前的樣式（DESIGN 第 8 節「PPTX」）：只留投影片，蓋過 officecli 的縮放（!important 蓋得掉 inline transform 與 wrapper 尺寸）。
 const HIDE_CSS = [
   '.sidebar,.sidebar-toggle,.toggle-zone,.page-counter,.slide-label,.slide-notes,.file-title{display:none!important}',
   'html,body{margin:0!important;padding:0!important;display:block!important;height:auto!important;overflow:visible!important;background:#fff!important}',
@@ -25,7 +25,7 @@ const HIDE_CSS = [
   '.slide-container[data-redpen]>.slide-wrapper>.slide{transform:none!important;margin:0!important;box-shadow:none!important;border-radius:0!important}',
 ].join('\n');
 
-// 日文字型別名（DESIGN 第 5 節）：每個名字各一組 400、700；自己的名字放第一個，機器上真的有就不被蓋掉。
+// 日文字型別名（DESIGN 第 8 節「PPTX」）：每個名字各一組 400、700；自己的名字放第一個，機器上真的有就不被蓋掉。
 const MINCHO = {
   names: ['游明朝', 'Yu Mincho', 'ＭＳ 明朝', 'ＭＳ Ｐ明朝', 'MS Mincho', 'MS PMincho'],
   regular: ['YuMin-Medium', 'HiraMinProN-W3'],
@@ -56,7 +56,7 @@ export function slideCount(html) {
   return numbers.length;
 }
 
-// 起 officecli（DESIGN 第 3 節）：參數固定，原檔名不進指令列；工具的輸出不進錯誤訊息。
+// 起 officecli（DESIGN 第 8 節「PPTX」）：參數固定，原檔名不進指令列；工具的輸出不進錯誤訊息。
 async function convert(input, out, dir, { timeoutMs, signal, totalMs }) {
   let outcome;
   try {

@@ -1,5 +1,5 @@
 // #99 真的 officecli 那組用的 fixture：全部假內容（測試程式自己產生）。
-// 最小的 PPTX（不經 officecli 產生）：沒有在 officecli 1.0.169 上驗過，CI 第一次跑才知道收不收（DESIGN 第 11 節）。
+// 最小的 PPTX（手寫，不經 officecli 產生）；officecli 1.0.169 在 CI 上收。
 import { crc32, deflateSync } from 'node:zlib';
 
 const EMU = 9525;   // 1 CSS px

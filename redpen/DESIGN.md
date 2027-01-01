@@ -1,6 +1,6 @@
 # redpen 設計：在瀏覽器圈選成果物，把意見交回給 AI
 
-狀態：PPTX 依 #99 實作中（第 3～6 節、契約 C-145～C-158）；其餘已實作。本檔是行為與介面的依據；改介面先改本檔。
+狀態：已實作。本檔是行為與介面的依據；改介面先改本檔。
 
 `redpen <檔案…>` 開瀏覽器，使用者點元素或拖框、寫意見、按「送出」；指令印出 JSON，並存下畫好紅框的截圖。圈選的共用邏輯之後給手機 App 用。
 
@@ -353,7 +353,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 文字、Markdown | 只收 UTF-8（開頭 BOM 去掉，不是就結束碼 1）；原文逐行跳脫後套固定版型，走 HTML 同一條；Markdown 不排版 | 每行一個，帶行號 |
 | 圖片 | 原檔一塊；大小用 Chrome 解碼取得（含 EXIF 轉向） | 無 |
 | PDF | `pdftoppm -png -scale-to 2000 -cropbox`＋`pdftotext -bbox-layout -cropbox` | 文字區塊與行；沒字或圖文長寬比對不上 → 無元素，警告 `no_text_layer` |
-| PPTX | officecli 轉成一份 HTML（全部投影片，200 MiB 上限；120 秒逾時）→ 隔離分頁裡一張投影片拍一頁（最多 100 張）。見第 3～6 節（#99） | 同 HTML，每張投影片的元素 |
+| PPTX | officecli 轉成一份 HTML（全部投影片，200 MiB 上限；120 秒逾時）→ 隔離分頁裡一張投影片拍一頁（最多 100 張）。見第 8 節「PPTX」 | 同 HTML，每張投影片的元素 |
 
 **轉換器入口**：`lib/render/index.mjs` 出 `EXTENSIONS`（支援的副檔名）、`check(snap, ext)`（不開 Chrome 的預檢：文字檔要是 UTF-8，不是就拋錯；`redpen` 只走這裡，不碰轉換器內部）與 `render(browser, snap, ext, {workDir, signal}?) → {kind, type, warnings, pages}`。`snap` 是 `store.snapshot` 的結果；`type` 是分塊位元組的 MIME（圖片是原檔的，HTML、文字是 `image/png`），`server` 用它回 `/api/page`。`redpen` 不再自己留副檔名對 MIME 的表。
 
@@ -413,7 +413,35 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 警告：`marks_moved`（接回的意見超出頁面而調整過，`redpen` 加的，見第 4 節）、`external_blocked`（拍圖時有對外請求被擋）、`clipped_width`（文件寬超過 1280）、`layout_moved`（拍圖前後元素框移動超過 2 CSS px）、`no_text_layer`。
 
-**PPTX**（`render/pptx.mjs`，#99，不解析 zip、不用 LibreOffice）：起 officecli 把整份檔轉成一份 HTML（參數固定 `view <dir>/input.pptx html -o <dir>/out.html`；`env` 設 `OFFICECLI_SKIP_UPDATE=1`、`OFFICECLI_NO_AUTO_RESIDENT=1`；`cwd`＝該資料夾）；輸出先看大小（超過 200 MiB 不讀）、投影片序號要 1～N 依序、超過 100 張在拍任何一張之前就擋。拍圖用 `page.mjs` 的 `openPage`：HTML 當不可信（隔離分頁、`folder: null`、攔截與旗標照舊）；每張先設 `data-redpen` 只留那一張、視窗＝`.slide` 的設計尺寸、`deviceScaleFactor: 2`，元素框減掉 `.slide` 的原點後夾進頁內。字型別名用 `@font-face`＋`local()`（`fontAliasCss()`）。錯誤表、逾時與訊號、拍圖細節與限制見 #99 設計第 3～6、10、12 節；契約 C-145～C-158（第 13 節）。撤銷 PR #125 的拒收與金絲雀（C-23、C-56、C-57）。
+**PPTX**（`render/pptx.mjs`；不解析 zip、不用 LibreOffice）。整份檔交給 officecli 轉成一份 HTML，隔離分頁裡一張投影片拍一頁，頁碼＝投影片序號。
+
+- **工具**：執行檔是 `REDPEN_OFFICECLI`，沒設就找 `officecli`；在 officecli 1.0.169 測過，其他版本的結構不同時由下面的結構檢查擋下。參數固定 `view <dir>/input.pptx html -o <dir>/out.html`，原檔名不進指令列。環境併入 `OFFICECLI_SKIP_UPDATE=1`、`OFFICECLI_NO_AUTO_RESIDENT=1`（`PATH`、`HOME` 保留）；`cwd` 是該資料夾。資料夾 0700、輸入檔 0600（`wx`），轉完由 `redpen` 刪整個工作資料夾。逾時 120 秒（`REDPEN_RENDER_TIMEOUT_MS` 可改短）；行程群組的收法同 PDF 的 `runTool`。
+- **輸出的檢查**（不成立就讀不懂，結束碼 1）：out.html 要在，而且不超過 200 MiB（先看大小才讀）；投影片容器 `<div class="slide-container" data-slide="N">` 的序號必須是 1～N 依序；超過 100 張在開分頁之前就擋；每張要有 `.slide`，它的量得的邊長是整數 1～5400 CSS px。
+- **拍圖**：用 `openPage`（和網頁同一套隔離：旗標、請求攔截、對話框與彈窗一律拒；主文件名 `deck.html`，沒有素材資料夾）。第一段（載入、注入樣式、檢查結構）30 秒；每張各 30 秒。每張依序：(1) `scrollTo(0,0)`，只在該容器設 `data-redpen`；(2) 讀 `.slide` 的 `offsetWidth`、`offsetHeight`，視窗設成它、`deviceScaleFactor: 2`；(3) 圖改成 `loading="eager"` 並等 `decode()`，空的 `.katex-formula` 填入原始碼（officecli 自己的後備），等字型與兩個畫格；(4) 原點是 `.slide` 的框，換算同元素（×2、取 floor），元素只收 `.slide` 的後代；(5) `captureScreenshot`，`captureBeyondViewport`，clip 從原點÷2 起、寬高是設計尺寸；(6) 元素框減原點後夾進 `W×2`、`H×2`，寬或高 <1 的丟掉；(7) 拿掉 `data-redpen`。
+- **樣式**：注入一個 `<style>`：隱藏側欄、頁碼、標籤、備忘稿、檔名標題；`.main`、`.slide-container`、`.slide-wrapper` 改成區塊；`.slide` 的 `transform:none` 用 `!important` 蓋過 officecli 寫的縮放（inline transform 與 wrapper 寬高）。隱藏的投影片照拍，頁碼才等於序號。版面固定，不做 `layout_moved`、`clipped_width`。
+- **字型別名**（`fontAliasCss()`，`@font-face` 加 `local()`，不改 officecli 的 HTML）。Mac 的 Chrome 載不到 `Yu Gothic`、`Yu Mincho`（內文指定最多的兩個），日文會落到中文字形，所以用別名。每個名字各一組 400、700；**自己的名字放第一個**，機器上真的有就不被蓋掉。
+
+| 別名（family） | 400 的來源（依序） | 700 的來源（依序） |
+|---|---|---|
+| 游明朝、Yu Mincho、ＭＳ 明朝、ＭＳ Ｐ明朝、MS Mincho、MS PMincho | 自己的名字、`YuMin-Medium`、`HiraMinProN-W3` | 自己的名字加 ` Bold`、`YuMin-Demibold`、`HiraMinProN-W6` |
+| 游ゴシック、游ゴシック Light、游ゴシック Medium、Yu Gothic、Yu Gothic Light、Yu Gothic Medium、Yu Gothic UI、ＭＳ ゴシック、ＭＳ Ｐゴシック、MS Gothic、MS PGothic、メイリオ、Meiryo | 自己的名字、`YuGo-Medium`、`HiraKakuProN-W3` | 自己的名字加 ` Bold`、`YuGo-Bold`、`HiraKakuProN-W6` |
+
+- **外部資源與特殊內容**：連結圖片是灰色佔位框（officecli 不抓）；公式向外抓 KaTeX 被攔截，圖上是 LaTeX 原始碼，並記 `external_blocked`；3D 模型不保證；沒有公式與 3D 的簡報不送外部請求。連結的背景與填色會缺，只列為已知限制。不清洗 zip、rels、SVG：officecli 輸出 HTML 時不抓網路、不讀外部本機檔（契約 C-152 用金絲雀驗；只代表測過的種類，紅就不收 PPTX）。
+- **上限**：100 張、轉檔 120 秒、拍每張 30 秒、HTML 200 MiB；每張一塊，全部檔合計的 100 塊照 `redpen` 既有的規則。
+- **錯誤**（全部結束碼 1；訊息不含工具的輸出與檔案內容；不開埠、不留檔）：
+
+| 情況 | 訊息 |
+|---|---|
+| 起不來（ENOENT、EACCES） | 找不到 officecli（PPTX 需要它：`brew install officecli` 或 `npm install -g @officecli/officecli`；也可以用 REDPEN_OFFICECLI 指定路徑） |
+| 其他起不來的錯誤 | 無法執行 officecli |
+| 逾時 | 轉檔逾時（超過 120 秒） |
+| 結束碼非 0 | officecli 讀不了這個 PPTX（結束碼 N）（可能有密碼或檔案損壞；也可以匯出成 PDF 再開） |
+| 被訊號結束 | officecli 被中途結束 |
+| 輸出不合上面的檢查 | officecli 的輸出讀不懂（在 officecli 1.0.169 測過） |
+| 輸出超過 200 MiB | officecli 的輸出太大（超過 200 MiB） |
+| 超過 100 張 | 投影片最多 100 張 |
+
+- **使用者看得到的說明**：`--help`、README、AI-USAGE 寫明 PPTX 需要 officecli（裝法同上，在 1.0.169 測過）、最多 100 張，以及「版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開」。不自動判斷版面對不對。
 
 ## 9. JSON（schema 1）
 
@@ -549,7 +577,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 | 被圈 HTML 連外 | 臨時設定檔＋下列旗標＋攔截；權限、下載、彈窗、對話框一律拒 | C-27 |
 | 被圈 HTML 讀資料夾外的檔 | 假來源供應（下述） | C-28 |
 | 被圈 HTML 卡死拍圖 | 分段各 30 秒逾時、收掉 Chrome | C-26、C-113 |
-| PPTX 轉檔抓外部資源 | officecli 輸出 HTML 時不抓網路、不讀外部本機檔（#99 第 7 節）；拍圖走同一套隔離（攔截、旗標）。金絲雀只證明測過的種類 | C-145、C-152 |
+| PPTX 轉檔抓外部資源 | officecli 輸出 HTML 時不抓網路、不讀外部本機檔（第 8 節「PPTX」）；拍圖走同一套隔離（攔截、旗標）。金絲雀只證明測過的種類 | C-145、C-152 |
 | 回覆檔（`redpen.json`）是怪資料 | 大小上限、逐欄檢查；讀哪些圖只看命令列參數、輸出檔名自取；錯誤訊息不引用檔案內容。它的 `comment` 會被當成指示，只餵信得過的回覆（驗寄件人是呼叫端的事） | C-85 |
 | `/tmp` 裡被別的帳號讀、預先放連結 | 新資料夾、0700／0600、不沿用既有名稱；寫、刪、發布前核對身分 | C-63、C-68 |
 | 安裝 skill 蓋掉別人的檔 | 只寫兩個 `redpen/`，另外只建缺少的上層資料夾與 `skills/` 裡的暫存檔；`redpen/` 或其中的 `SKILL.md` 是連結就不動（上層的 `skills/` 是連結照常跟隨）；非自己裝的不動 | C-73～C-77、C-107～C-110 |
@@ -582,10 +610,10 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - PDF：缺字型時用替代字型，文字框的高度跟著替代字型（量過同一個字 22 與 31 pt），可能比字高出一截；中文跨行的 `element_text` 中間多一個空白；`kill -9` `redpen` 會留下轉檔行程，沒有人替它計時。
 - PDF：轉檔工具的記憶體不設限，刻意構造的檔可能在逾時前吃光記憶體。兩個工具都回報成功、頁數也一致但內容缺漏的壞檔，看不出來；例如頁樹 `/Count` 寫錯時兩個工具一起照錯的數字走（實測 5 頁的檔：寫 2 只出 2 頁、寫 8 出 8 頁），沒有任何提示。
 - 網頁用 iframe 嵌自己時，那一格是空白（主文件只供應一次）。
-- 尚未驗證：macOS 上的行為（含長頁拖框的順暢度與記憶體）、PDF／PPTX 轉檔、各 AI 工具實際執行與它們的指令沙箱能否開埠與啟動 Chrome。
+- 尚未驗證：macOS 上長頁拖框的順暢度與記憶體、PPTX 轉檔、各 AI 工具實際執行與它們的指令沙箱能否開埠與啟動 Chrome。
 - 背景指令結束時，有些 AI 工具不會自動通知；送出後要跟它說一聲。
 
-- PPTX（#99）：版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開；不自動判斷版面對不對。連結圖片是灰色佔位框、連結的背景與填色會缺；公式顯示 LaTeX 原始碼、3D 模型不保證；動畫與轉場只拍靜態；沒指定字型的日文可能是中文字形；`游ゴシック Light` 會用 Medium；officecli 換版後舊草稿的元素可能對不上；其他版本的 officecli 沒試過（結構對不上就讀不懂）；Mac 上字型別名（C-157 只驗表的內容，效果要人工看）與沙箱開著的 Chrome 沒驗；HTML 與記憶體（Node 峰值約為 HTML 大小的數倍）未量；officecli、Chrome 的記憶體不設限。
+- PPTX：版面是 officecli 排的，和 PowerPoint 不同時，匯出成 PDF 再開；不自動判斷版面對不對。連結圖片是灰色佔位框、連結的背景與填色會缺；公式顯示 LaTeX 原始碼、3D 模型不保證；動畫與轉場只拍靜態；沒指定字型的日文可能是中文字形；`游ゴシック Light` 會用 Medium；officecli 換版後舊草稿的元素可能對不上；其他版本的 officecli 沒試過（結構對不上就讀不懂）；Mac 上字型別名（C-157 只驗表的內容，效果要人工看）與沙箱開著的 Chrome 沒驗；HTML 與記憶體（Node 峰值約為 HTML 大小的數倍）未量；officecli、Chrome 的記憶體不設限。
 
 **捨棄的方案**：活網頁圈選；單一 HTML 檔下載 JSON（指令拿不到）；`file://` 拍圖（能讀本機檔）；開 CDP 偵錯埠（任何本機程式可接管）；固定埠；pid 鎖檔（pid 重用會鎖住）；結果與草稿放同一處（`/tmp` 會清、家目錄會越積越多）；要求 `redpen` 在 PATH（AI 工具的 shell 環境不一定一樣）；用連結把 skill 指回 repo（帶不了指令路徑、分不出有沒有被改過，且不是每個工具都寫明支援）。
 
@@ -638,7 +666,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-20 文字檔元素行號正確；超過 6000 字與超長行不截斷；內容裡的 `<script>` 原樣顯示、不執行。
 - C-21 EXIF 轉向 6 的 JPEG → 頁寬高是轉正後的。
 - C-22 PDF 三頁：直的一頁、轉 90° 與轉 270° 的非正方形頁各一（旋轉頁有字落在未旋轉的寬高範圍外；其中一個字含 `&` 與 `<`）→ 3 頁，每頁都有元素、元素框蓋到字的像素、元素 `text` 是原字；純圖 PDF → `no_text_layer`、無元素。
-- C-23（撤銷，#99：LibreOffice 的拒收，不再適用）。
+- C-23（撤銷：LibreOffice 的拒收，不再適用）。
 - C-24 兩張投影片的 PPTX → 2 頁。
 - C-25 合計超過 100 塊 → 1。單一 HTML、文字檔自己就超過時，一塊都不拍就拒絕。
 - C-26 `while(true)` 的 HTML 在逾時內 → 1、Chrome 子行程收掉；`alert()` 不卡住。
@@ -650,12 +678,12 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - C-103 超過 100 頁的 PDF → 1，`pdftoppm` 沒被呼叫。
 - C-104 PDF 元素照第 8 節：id、順序、`parent`、`line` 是 null、`text` 最多 501 碼點、座標是夾進頁內的像素；沒字或兩個方向比例都差超過 1% 的頁沒有元素、該檔有一次 `no_text_layer`；旋轉頁的 XML fixture（頁 300×200、PNG 400×600、字框 y 超過 200）→ 元素座標是字框的 2 倍，不被丟掉或夾扁；近正方形旋轉頁（頁 200×201、PNG 402×400、字框靠右下）→ 座標是字框的 2 倍（±0.5 px）；字的內文 `A&amp;B &lt;x&gt;` → `text` 是 `A&B <x>`。
 - C-105 轉檔工具逾時或被中止 → 整個行程群組（含它起的子行程）收掉；工具正常結束但留下背景子行程，也收掉。轉檔中收到 SIGINT（含第二次）→ 2、不留任何檔、程序退出時工作資料夾已刪、沒有遺留的工具行程；逾時 → 1。兩個假工具各睡超過總時限的一半（用 `REDPEN_RENDER_TIMEOUT_MS` 改短）→ 1。轉檔成功後（印出網址時）工作資料夾已不存在。
-- C-106（撤銷，#99：`.pptx` 改為收，見 C-145～C-158）。
+- C-106（撤銷：`.pptx` 改為收，見 C-145～C-158）。
 - C-111 用假工具：任一個結束碼非 0、`bbox.html` 沒有 `<page>`、PNG 的編號和 1～N 不一致（少、多、跳號）→ 各自是 1、指出哪個檔與哪個工具，不開埠、不留任何檔。10 頁以上、編號補零時照頁號配對。
 - C-112 用假工具記下參數：輸入是子資料夾裡的 `input.pdf`、輸出也在同一個子資料夾、原檔名不在參數裡；工具讀 stdin 直接到結尾。
 - C-55 拍圖中的頁面 `isSecureContext` 為 false，沒有 `navigator.serviceWorker` 與 `WebTransport`。
-- C-56（撤銷，#99）。
-- C-57（撤銷，#99）。
+- C-56（撤銷）。
+- C-57（撤銷）。
 - C-92 轉檔進行中收到 SIGINT → 不等轉完（遠早於 30 秒逾時）就回 2、不留任何檔、Chrome 收掉。
 - C-93 HTML、文字檔的元素 `text` 最多 501 個碼點；更長的元素，`feedback.json` 的 `element_text` 仍是 500 字＋`…`。
 - C-96 `.txt`／`.md`／`.markdown` 不是合法 UTF-8（含 UTF-16）→ 1、指出哪個檔、訊息說要 UTF-8，不開埠、不留任何檔；帶 BOM 的 UTF-8 照收，BOM 不出現在圖上與 `element_text`。
@@ -757,7 +785,7 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - **C-154**（假）100 張可開；101 張 → 1，一張都沒拍。
 - **C-155**（假）officecli 逾時 → 1、整個行程群組收掉；執行中收 SIGINT → 2、不留檔、workDir 已刪、沒有遺留行程。
 - **C-156**（假）有空的 `.katex-formula` 且頁面向外抓資源 → 元素文字含公式原始碼，`warnings` 含 `external_blocked`。
-- **C-157** `fontAliasCss()` 對第 5 節表裡每個名字各有 400、700 兩條 `@font-face`，`local()` 順序如表。（效果在 Mac 人工驗，CI 驗不到。）
+- **C-157** `fontAliasCss()` 對第 8 節「PPTX」的字型別名表裡每個名字各有 400、700 兩條 `@font-face`，`local()` 順序如表。（效果在 Mac 人工驗，CI 驗不到。）
 - **C-158** `--help`、README、AI-USAGE 列出 `.pptx`、officecli、匯出 PDF 那一句；`--version` 是 0.4.0。
 
 ## 14. 測試
@@ -769,6 +797,6 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 - `render`：不監聽埠＝stderr 沒有 `redpen: http` 行，且用 `--import` 讓 `listen` 一呼叫就拋錯時仍回 0；不開視窗＝`CHROME` 指向「記下參數再轉給真 Chrome」的包裝，只被呼叫一次、帶 `--headless`、沒有 `http` 網址。停點靠標準輸入放行，所以停點測試的 `--marks` 用檔案。
 - skill 與草稿：`HOME`、`REDPEN_STATE_DIR` 指到暫存目錄，清掉 `CLAUDE_CONFIG_DIR`、`XDG_STATE_HOME`；不碰真的家目錄。
 - PDF／PPTX：缺工具時印「略過」；CI 設 `REDPEN_REQUIRE_ALL=1`，缺就紅。
-- 測試檔是 `redpen/test/*.test.mjs`，共用塊的一定叫 `core.test.mjs`。CI 先檢查它在、跑完通過數要大於 0。`lib/chrome.mjs` 存在才檢查 Chrome 與沙箱，`lib/render/pdf.mjs` 存在才安裝並檢查 poppler、officecli；工具檢查是獨立步驟，不靠測試自己發現。
+- 測試檔是 `redpen/test/*.test.mjs`，共用塊的一定叫 `core.test.mjs`。CI 先檢查它在、跑完通過數要大於 0。`lib/chrome.mjs` 存在才檢查 Chrome 與沙箱，`lib/render/pdf.mjs` 存在才安裝並檢查 poppler，`lib/render/pptx.mjs` 存在才檢查 officecli；工具檢查是獨立步驟，不靠測試自己發現。
 - fixture 全部假內容。
 - 只能在 Mac 上手動試：很長的頁面在畫面上看得到（畫布上限只在 Linux 量過）、沙箱開著的 Chrome、`open`、中文輸入法、三種 AI 工具看得到並叫得動 skill。
