@@ -51,7 +51,7 @@ export function statusCode(text) {
 
 // 意見 id：畫面新增時給；改的時候保留；載入的意見沒有就補
 // 跳過所有檔已用的 id（載入的意見可能已帶 m1，手機的傳輸會保留 id）
-const newId = () => {
+export const newId = () => {
   const used = new Set(s.files.flatMap(f => f.marks.map(m => m.id)));
   let id;
   do { id = `m${++s.seq}`; } while (used.has(id));
@@ -61,25 +61,54 @@ export function giveIds(marks) {
   for (const m of marks) if (!m.id) m.id = newId();
 }
 
+// 小框的意見 id：開框時給（s.editor.id）；改舊的沿用它的 id。直接設 s.editor 沒給 id 時，第一次用到才補
+const editorId = old => (old ? old.id : (s.editor.id ??= newId()));
+
+// 小框的字組成一則：commitEditor 與暫存共用。改了字或框，送過的就不再算已送出
+function buildMark(f, comment, input) {
+  const { target, index } = s.editor;
+  const old = index === null ? null : f.marks[index];
+  const mark = { id: editorId(old), page: s.pageIndex + 1, box: target.box, itemId: target.itemId, label: target.label, comment, input };
+  const changed = old && (old.comment !== comment || JSON.stringify(old.box) !== JSON.stringify(mark.box));
+  if (old?.sent && !changed) mark.sent = true;
+  return mark;
+}
+
 // 小框的字成為一則（新的，或改舊的）。回 false：沒有字、沒有小框、超過上限，什麼都不動
 export function commitEditor(text, input) {
   const comment = text.trim();
   if (!comment || !s.editor || lengthOf(comment) > COMMENT_LIMIT) return false;
   const f = current();
-  const { target, index } = s.editor;
+  const { index } = s.editor;
   const old = index === null ? null : f.marks[index];
-  const mark = { id: old ? old.id : newId(), page: s.pageIndex + 1, box: target.box, itemId: target.itemId, label: target.label, comment, input };
+  const mark = buildMark(f, comment, input);
   if (!old) {
     f.marks.push(mark);
     s.added.push(mark);
   } else {
-    const changed = old.comment !== comment || JSON.stringify(old.box) !== JSON.stringify(mark.box);
-    if (old.sent && !changed) mark.sent = true;
     f.marks[index] = mark;
     const k = s.added.indexOf(old);
     if (k >= 0) s.added[k] = mark;
   }
   return true;
+}
+
+// 暫存用的清單：小框的字套在複本上（新的加在後面、改舊的換掉），不動 f.marks。
+// 空字＝原清單；超過上限存前 2000 字（畫面上的超限仍照 commitEditor 不收）
+export function draftMarks(f, text) {
+  const comment = [...text.trim()].slice(0, COMMENT_LIMIT).join('');
+  if (!comment || !s.editor) return f.marks;
+  const marks = f.marks.slice();
+  const mark = buildMark(f, comment, 'typed');
+  if (s.editor.index === null) marks.push(mark);
+  else marks[s.editor.index] = mark;
+  return marks;
+}
+
+// 存檔時這個檔要送的清單。沒有開 saveWhileTyping 或 commitOnHidden（drafting 為假）就永遠是畫面上的清單，
+// 未確定的字不會被任何一次存檔（包括重試）送出去；開了才可能是套上小框的字的複本
+export function snapshotOf(f, text, drafting) {
+  return drafting && s.editor && f === current() ? draftMarks(f, text) : f.marks;
 }
 
 // 刪掉第 i 則（同時從復原歷史拿掉）

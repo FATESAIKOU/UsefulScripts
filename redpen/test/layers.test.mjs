@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 // 網路在這個檔裡一律是錯的：logic 不該碰 fetch（測試前就換掉，之後任何呼叫都會丟錯）
 globalThis.fetch = () => { throw new Error('logic 不該呼叫 fetch'); };
-const { s, statusCode, commitEditor, undoLast, stepTarget, restRange, startPosition, giveIds, unsaved, canSend } = await import('../ui/logic/state.js');
+const { s, statusCode, commitEditor, undoLast, stepTarget, restRange, startPosition, giveIds, unsaved, canSend, draftMarks, snapshotOf } = await import('../ui/logic/state.js');
 const { createSync } = await import('../ui/logic/sync.js');
 
 // redpen/ 的路徑：測試在副本裡跑也照副本的檔案
@@ -287,4 +287,321 @@ test('C-175 畫面的每個檔不超過 300 行', async () => {
     const lines = (await read(f)).split('\n').length;
     assert.ok(lines <= 300, `${f} 有 ${lines} 行`);
   }
+});
+
+// ---- C-210 到 C-215 不掉字：暫存的清單、小框的 id、停打計時、取消與確定、存不到（純 Node，計時器用假的）----
+
+// 假計時器：記下每次排的時間，測試自己決定哪一個到了
+function fakeTimer() {
+  const timers = [];
+  const cleared = [];
+  // fire：瀏覽器不會觸發已清掉的計時器，這裡也一樣（清掉的就不動）
+  const fire = id => { const t = timers.find(x => x.id === id); if (t && !cleared.includes(id)) t.fn(); };
+  return {
+    timers,
+    cleared,
+    fire,
+    firePending: ms => { const t = timers.filter(x => x.ms === ms && !cleared.includes(x.id)).at(-1); if (t) fire(t.id); return Boolean(t); },
+    set: (fn, ms) => { timers.push({ fn, ms, id: timers.length + 1 }); return timers.length; },
+    clear: id => { if (id) cleared.push(id); },
+  };
+}
+const draftFile = marks => {
+  reset([file('a.html', 1, marks)]);
+  const f = s.files[0];
+  Object.assign(f, { index: 0, version: 0, savedVersion: 0, rev: 1 });
+  return f;
+};
+
+test('C-210 暫存的清單：新的加在後面、改舊的換掉，都是複本（f.marks 不動）；空字是原清單；超過 2000 字存前 2000 字；改了字才去掉「已送出」', () => {
+  const f = draftFile([{ id: 'm1', page: 1, box: null, itemId: null, label: '整頁', comment: '舊', input: 'typed', sent: true }]);
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm9' };
+  const added = draftMarks(f, ' 新 ');
+  assert.deepEqual(added.map(m => m.comment), ['舊', '新'], '新的加在後面');
+  assert.equal(added[1].id, 'm9', '用開框時給的 id');
+  assert.equal(f.marks.length, 1, '畫面清單不動');
+  assert.equal(draftMarks(f, '   '), f.marks, '空字：原清單');
+  assert.equal([...draftMarks(f, '字'.repeat(2500))[1].comment].length, 2000, '超過上限存前 2000 字');
+
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: 0, id: null };
+  assert.equal(draftMarks(f, '舊')[0].sent, true, '字沒變：還是已送出');
+  const changed = draftMarks(f, '改了');
+  assert.equal(changed[0].comment, '改了');
+  assert.equal(changed[0].id, 'm1', '改舊的沿用 id');
+  assert.equal(changed[0].sent, undefined, '字變了：不再算已送出');
+  assert.equal(f.marks[0].comment, '舊', '原清單不動');
+});
+
+test('C-211 小框的 id 在開框時給：暫存與確定同一個；沒給 id 時第一次用到才補，之後不換', () => {
+  const f = draftFile([]);
+  s.editor = { target: { box, itemId: null, label: '段落' }, index: null, id: 'm7' };
+  assert.equal(draftMarks(f, '甲')[0].id, 'm7');
+  assert.equal(commitEditor('甲', 'typed'), true);
+  assert.equal(f.marks[0].id, 'm7', '確定：同一個 id');
+
+  const g = draftFile([]);
+  s.editor = { target: { box, itemId: null, label: '段落' }, index: null };
+  const guess = draftMarks(g, '乙')[0].id;
+  assert.ok(guess, '沒給 id 也要有');
+  commitEditor('乙', 'typed');
+  assert.equal(g.marks[0].id, guess, '之後確定用的還是同一個');
+});
+
+test('C-212 打字暫存：停 1 秒存一次、一直打最多 2 秒存一次，存的是暫存那則、畫面清單不動；沒開 saveWhileTyping 不排計時器', async () => {
+  const f = draftFile([]);
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  const timer = fakeTimer();
+  const saved = [];
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => { saved.push(marks); return { rev: rev + 1 }; },
+    notify: () => {}, timer, snapshot: g => draftMarks(g, '打到一半'), saveWhileTyping: true,
+  });
+  sync.typing(f);
+  assert.deepEqual(timer.timers.map(t => t.ms), [1000, 2000], '停 1 秒；一直打最多 2 秒');
+  sync.typing(f);
+  assert.deepEqual(timer.timers.slice(2).map(t => t.ms), [1000], '還在打：停打計時器重來，最長計時器不再排');
+  assert.deepEqual(timer.cleared, [1], '舊的停打計時器收掉');
+  const pending = (timer.timers[2].fn(), f.saving);
+  await pending;
+  assert.equal(saved.length, 1);
+  assert.deepEqual(saved[0].map(m => m.comment), ['打到一半'], '存的是暫存那則');
+  assert.equal(f.marks.length, 0, '畫面清單不動');
+
+  const quiet = fakeTimer();
+  createSync({ saveDraft: async () => ({ rev: 2 }), notify: () => {}, timer: quiet }).typing(f);
+  assert.equal(quiet.timers.length, 0, '沒開 saveWhileTyping：不排計時器');
+});
+
+test('C-213 取消：停打存過暫存才把原清單再存一次；確定（dirty）收掉還在等的暫存計時器；沒存過暫存的取消不多存', async () => {
+  const f = draftFile([]);
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  const timer = fakeTimer();
+  const saved = [];
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => { saved.push(marks.length); return { rev: rev + 1 }; },
+    notify: () => {}, timer, snapshot: g => draftMarks(g, '打到一半'), saveWhileTyping: true,
+  });
+  sync.typing(f);
+  const pending = (timer.timers[0].fn(), f.saving);
+  await pending;
+  assert.deepEqual(saved, [1], '停打存了暫存');
+  s.editor = null;
+  sync.abandon(f);
+  const again = f.saving;
+  await again;
+  assert.deepEqual(saved, [1, 0], '取消：原清單（0 則）再存一次');
+
+  sync.abandon(f);
+  assert.equal(saved.length, 2, '已經存回原清單：不再多存');
+
+  sync.typing(f);
+  s.editor = null;
+  sync.dirty(f);
+  assert.ok(timer.cleared.includes(timer.timers.at(-1).id) && timer.cleared.includes(timer.timers.at(-2).id), '確定：停打與最長的計時器都收掉');
+  await f.saving;
+});
+
+test('C-214 暫存存不到或衝突：小框的字與畫面清單都不動，不掉字', async () => {
+  const f = draftFile([]);
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  const timer = fakeTimer();
+  const fail = code => Object.assign(new Error(code), { code });
+  let next = 'internal';
+  const sync = createSync({
+    saveDraft: async () => { throw fail(next); },
+    notify: () => {}, timer, snapshot: g => draftMarks(g, '別掉'), saveWhileTyping: true,
+  });
+  sync.typing(f);
+  const first = (timer.timers[0].fn(), f.saving);
+  await first;
+  assert.equal(f.failing, true, '存不到：排重試');
+  assert.equal(timer.timers.at(-1).ms, 1500);
+  assert.equal(f.marks.length, 0);
+  assert.ok(s.editor, '小框還開著');
+
+  next = 'stale_page';
+  const second = (timer.timers.at(-1).fn(), f.saving);
+  await second;
+  assert.equal(f.conflict, 'stale_page', '衝突：停下');
+  assert.equal(f.marks.length, 0, '畫面清單不動');
+  assert.ok(s.editor, '小框還開著，字還在');
+});
+
+test('C-215 deps 不再有 dirty：view 與 app 都走 deps.sync.dirty', async () => {
+  for (const f of [...VIEW, 'ui/app.js']) {
+    assert.doesNotMatch(stripComments(await read(f)), /deps\.dirty\b/, `${f} 還在呼叫 deps.dirty`);
+  }
+  assert.doesNotMatch(stripComments(await read('ui/view/deps.js')), /\bdirty\b/, 'deps 不再帶 dirty');
+});
+
+// ---- C-223 到 C-225 追加：沒開暫存時送出的永遠是畫面清單；送出的是暫存與否由存檔迴圈記下；超限的截斷複本取消後還原 ----
+
+test('C-223 沒開 saveWhileTyping 也沒開 commitOnHidden：存檔（含重試）送的清單永遠是畫面上的清單，未確定的字不外送；開了同一情境會外送（對照）', async () => {
+  const fail = code => Object.assign(new Error(code), { code });
+  for (const drafting of [false, true]) {
+    const f = draftFile([]);
+    const timer = fakeTimer();
+    const sent = [];
+    let next = 'internal';
+    const sync = createSync({
+      saveDraft: async (index, marks, rev) => {
+        sent.push(marks.map(m => m.comment));
+        if (next) { const code = next; next = null; throw fail(code); }
+        return { rev: rev + 1 };
+      },
+      notify: () => {}, timer, snapshot: g => snapshotOf(g, '未確定', drafting),
+    });
+    sync.dirty(f);                       // 第一次存失敗，排重試
+    await f.saving;
+    assert.equal(f.failing, true);
+    s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };   // 小框開著、字還沒確定
+    timer.timers.at(-1).fn();            // 重試
+    await f.saving;
+    if (drafting) assert.deepEqual(sent.at(-1), ['未確定'], '對照：開了暫存，重試會送出未確定的字');
+    else assert.deepEqual(sent.flat(), [], '沒開：重試送的是畫面清單（空），沒有未確定的字');
+    s.editor = null;
+  }
+});
+
+test('C-224 存檔迴圈記下這次送的是不是暫存：重試送出暫存後取消，原清單再存一次；送的是畫面清單就不多存', async () => {
+  const fail = code => Object.assign(new Error(code), { code });
+  const f = draftFile([]);
+  const timer = fakeTimer();
+  const saved = [];
+  let next = 'internal';
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => {
+      if (next) { const code = next; next = null; throw fail(code); }
+      saved.push(marks.length);
+      return { rev: rev + 1 };
+    },
+    notify: () => {}, timer, snapshot: g => snapshotOf(g, '打到一半', true),
+  });
+  sync.dirty(f);                         // 小框沒開：送出畫面清單，失敗排重試
+  await f.saving;
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  timer.timers.at(-1).fn();              // 重試時小框開著：送出暫存那則
+  await f.saving;
+  assert.deepEqual(saved, [1], '重試送的是暫存');
+  assert.equal(f.drafted, true, '記下：這次送的不是畫面清單');
+  s.editor = null;
+  sync.abandon(f);                       // 取消
+  await f.saving;
+  assert.deepEqual(saved, [1, 0], '取消：原清單再存一次');
+  assert.equal(f.drafted, false);
+  sync.abandon(f);
+  assert.deepEqual(saved, [1, 0], '最後送的是畫面清單：不多存');
+});
+
+test('C-225 超過上限存的是截到 2000 字的複本；之後取消，原清單再存一次', async () => {
+  const f = draftFile([]);
+  const timer = fakeTimer();
+  const saved = [];
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => { saved.push(marks.map(m => [...m.comment].length)); return { rev: rev + 1 }; },
+    notify: () => {}, timer, snapshot: g => snapshotOf(g, '字'.repeat(2001), true),
+  });
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  sync.dirty(f);                         // 轉背景或 flush 超過上限：存截斷的複本，框留著
+  await f.saving;
+  assert.deepEqual(saved, [[2000]], '存的是 2000 字的複本');
+  assert.equal(s.editor !== null, true, '框留著');
+  s.editor = null;
+  sync.abandon(f);
+  await f.saving;
+  assert.deepEqual(saved, [[2000], []], '取消：原清單（0 則）再存一次');
+});
+
+// ---- C-227 追加 2：取消無條件收掉停打計時器（還沒暫存過也收）；取消後開下一框、跨檔，舊計時器都不提前存 ----
+
+test('C-227 取消：停打計時器一律收掉；還沒暫存過就不存；取消後開下一框，舊計時器不提前暫存；跨檔也一樣', async () => {
+  reset([file('a.html', 1), file('b.html', 1)]);
+  const [f, g] = s.files;
+  Object.assign(f, { index: 0, version: 0, savedVersion: 0, rev: 1, marks: [] });
+  Object.assign(g, { index: 1, version: 0, savedVersion: 0, rev: 1, marks: [] });
+  let box = '';
+  const timer = fakeTimer();
+  const saved = [];
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => { saved.push({ index, comments: marks.map(m => m.comment) }); return { rev: rev + 1 }; },
+    notify: () => {}, timer, snapshot: h => snapshotOf(h, box, true), saveWhileTyping: true,
+  });
+
+  // A：打了字（計時器排著），還沒暫存過就取消：計時器收掉，觸發也不存
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  box = '甲';
+  sync.typing(f);
+  assert.equal(timer.timers.length, 2, '停打與最長的計時器都排了');
+  s.editor = null; box = '';
+  sync.abandon(f);
+  assert.deepEqual(timer.cleared, [1, 2], '取消：兩個計時器都收掉');
+  timer.fire(1); timer.fire(2);
+  assert.deepEqual(saved, [], '沒暫存過就取消：不存，舊計時器也不動');
+
+  // B：取消後馬上開下一框（同一檔），舊計時器不會把新框的字提前存
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm2' };
+  box = '第二';
+  timer.fire(1); timer.fire(2);
+  assert.deepEqual(saved, [], '新框的字還沒打完時，舊計時器不存');
+
+  // C：跨檔：A 檔的計時器還在時換到 B 檔開框，A 檔的舊計時器不存到 A，B 檔照自己的計時器存
+  sync.typing(f);                       // 讓 A 檔的計時器排著（取消後又打）
+  s.editor = null; box = '';
+  sync.abandon(f);                      // 在 A 檔取消
+  s.fileIndex = 1;
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm3' };
+  box = '第三';
+  sync.typing(g);
+  timer.fire(3); timer.fire(4);         // A 檔的計時器（上面取消時收掉了）
+  assert.deepEqual(saved, [], 'A 檔舊計時器不動');
+  timer.firePending(1000);              // B 檔的停打計時器
+  await g.saving;
+  assert.deepEqual(saved, [{ index: 1, comments: ['第三'] }], '只有 B 檔照自己的計時器存了暫存');
+});
+
+// ---- C-231 追加 3：空字（清空）收計時器；還沒暫存過就不存；暫存在途時清空，最後送的是原清單 ----
+
+test('C-231 清空：第一次暫存前不存、沒有待觸發的計時器；暫存在途時清空，最後送的是原清單', async () => {
+  reset([file('a.html', 1)]);
+  const f = s.files[0];
+  Object.assign(f, { index: 0, version: 0, savedVersion: 0, rev: 1, marks: [] });
+  let box = '';
+  const timer = fakeTimer();
+  const saved = [];
+  const sync = createSync({
+    saveDraft: async (index, marks, rev) => { saved.push(marks.length); return { rev: rev + 1 }; },
+    notify: () => {}, timer, snapshot: g => snapshotOf(g, box, true), saveWhileTyping: true,
+  });
+  const pendingTimers = () => timer.timers.filter(t => !timer.cleared.includes(t.id));
+
+  // A：打了字、還沒暫存就清空：收計時器，不存
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm1' };
+  box = '甲';
+  sync.typing(f);
+  box = '';
+  sync.abandon(f);                       // 視圖在空字時呼叫
+  assert.deepEqual(saved, [], '第一次暫存前清空：0 次存檔');
+  assert.deepEqual(pendingTimers(), [], '沒有待觸發的計時器');
+
+  // B：暫存在途時清空：在途的那次回來後，最後送的是原清單（0 則）
+  const sent = [];
+  const release = [];
+  const sync2 = createSync({
+    saveDraft: (index, marks, rev) => new Promise(resolve => { sent.push(marks.length); release.push(() => resolve({ rev: rev + 1 })); }),
+    notify: () => {}, timer: fakeTimer(), snapshot: g => snapshotOf(g, box, true), saveWhileTyping: true,
+  });
+  s.editor = { target: { box: null, itemId: null, label: '整頁' }, index: null, id: 'm2' };
+  box = '乙';
+  sync2.typing(f);
+  // 讓暫存在途：直接送一次暫存（和計時器到了一樣）
+  sync2.dirty(f);
+  assert.deepEqual(sent, [1], '暫存在途');
+  box = '';
+  sync2.abandon(f);                      // 清空：已在途，要再存回原清單
+  release[0]();
+  await new Promise(resolve => setImmediate(resolve));   // 讓在途的那次回來、接著送第二次（不是等時間）
+  assert.equal(release.length, 2, '接著送第二次');
+  release[1]();
+  await f.saving;
+  assert.deepEqual(sent, [1, 0], '最後送的是原清單');
 });

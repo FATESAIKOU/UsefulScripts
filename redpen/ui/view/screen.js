@@ -106,7 +106,7 @@ function noteRow(mark, i, number) {
   const del = button('刪', () => {
     if (!closeEditor(true)) return;
     removeMark(i);
-    deps.dirty(current());
+    deps.sync.dirty(current());
     render();
   }, 'del');
   const say = button(mark.comment, () => {
@@ -124,7 +124,7 @@ function noteRow(mark, i, number) {
   if (mark.sent) {
     row.append(button('再送', () => {
       delete mark.sent;
-      deps.dirty(current());
+      deps.sync.dirty(current());
       render();
     }));
   }

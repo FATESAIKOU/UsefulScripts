@@ -9,6 +9,13 @@ globalThis.fetch = () => { throw new Error('假 io 的頁不該呼叫 fetch'); }
 
 const calls = [];
 window.__calls = calls;
+// 每次存草稿的則數與最後一則的字數（測試用）
+const drafts = [];
+window.__drafts = drafts;
+// host 從網址來：?hidden 轉背景存一則；?typing 停打暫存（測試用，預設全關）
+const query = new URLSearchParams(location.search);
+const host = { commitOnHidden: query.has('hidden'), saveWhileTyping: query.has('typing') };
+// ?sent：初始的意見都帶「已送出」（測試用）
 
 const tilePng = await new Promise(resolve => {
   const c = document.createElement('canvas');
@@ -22,7 +29,7 @@ const tilePng = await new Promise(resolve => {
 
 const doc = {
   files: [{
-    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed' })), restored: false,
+    name: 'a.png', kind: 'image', warnings: [], rev: 1, marks: Array.from({ length: Number(new URLSearchParams(location.search).get('marks') ?? 0) }, (_, i) => ({ page: 1, box: null, itemId: null, label: '整頁', comment: `既有${i + 1}`, input: 'typed', ...(query.has('sent') ? { sent: true } : {}) })), restored: false,
     pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }],
   }],
 };
@@ -38,6 +45,7 @@ const screen = mount({
   async saveDraft(f, marks, baseRev) {
     saved = marks;
     calls.push({ op: 'saveDraft', f, marks: marks.length, baseRev });
+    drafts.push({ marks: marks.length, len: [...(marks.at(-1)?.comment ?? '')].length, sent: Boolean(marks.at(-1)?.sent) });
     window.__ids = marks.map(m => m.id ?? null);
     if (window.__hold) await window.__hold;   // 測試用：可以按住草稿的存檔
     return { rev: baseRev + 1 };
@@ -58,6 +66,6 @@ const screen = mount({
   },
   close() {},
   resume() {},
-});
+}, host);
 // 測試用：從頁面呼叫 back、flush、dirty
 window.__screen = screen;

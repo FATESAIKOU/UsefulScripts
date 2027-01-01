@@ -48,7 +48,7 @@ function onPointerCancel() {
 function undo() {
   const f = current();
   if (!undoLast()) return;
-  deps.dirty(f);
+  deps.sync.dirty(f);
   render();
 }
 
@@ -120,7 +120,7 @@ export function attach() {
     const item = page().items.find(x => x.id === s.editor.target.itemId);
     const parent = item && parentOf(page(), item);
     if (!parent) return;
-    openEditor(markFromItem(page(), parent, 0, 0, unit()), s.editor.index, commentText());
+    openEditor(markFromItem(page(), parent, 0, 0, unit()), s.editor.index, commentText(), s.editor.id);
   };
   $('close').onclick = () => closeEditor(false);
   $('whole').onclick = openWhole;
@@ -128,7 +128,7 @@ export function attach() {
   $('next').onclick = () => step(1);
   $('resend').onclick = () => {
     resendAll();
-    deps.dirty(current());
+    deps.sync.dirty(current());
     render();
   };
   $('send').onclick = requestSubmit;
@@ -143,9 +143,18 @@ export function attach() {
     const box = $('comment');
     box.focus();
     box.setSelectionRange(box.value.trimEnd().length, box.value.length);
-    if (!document.execCommand('insertText', false, `，${phrase}`)) box.value = `${box.value.trimEnd()}，${phrase}`;
+    // 退路改 value 不會觸發 input 事件，所以這裡自己排暫存
+    if (!document.execCommand('insertText', false, `，${phrase}`)) {
+      box.value = `${box.value.trimEnd()}，${phrase}`;
+      deps.sync.typing(current());
+    }
     refresh();
   })));
-  $('comment').oninput = refresh;
+  // 有字：排暫存。空字：收計時器；送過或在途的暫存才馬上存回原清單（沒暫存過就什麼都不存）
+  $('comment').oninput = () => {
+    refresh();
+    if (typed(commentText())) deps.sync.typing(current());
+    else deps.sync.abandon(current());
+  };
   $('comment').onkeydown = onCommentKey;
 }
