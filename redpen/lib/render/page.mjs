@@ -22,11 +22,12 @@ const ASSET_TYPES = {
 export const segmentMs = () => Number(process.env.REDPEN_RENDER_TIMEOUT_MS || 30000);
 const TIMEOUT_MESSAGE = '拍圖逾時（超過 30 秒）';
 
-export const withTimeout = (promise, ms) => {
+// stop（素材超限）先到也照樣清計時器；不然超限後計時器還掛著，行程會多等 30 秒。
+export const withTimeout = (promise, ms, stop = new Promise(() => {})) => {
   let timer;
   promise.catch(() => {});   // 逾時後才失敗的操作，不另外報未處理的錯誤
   const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(TIMEOUT_MESSAGE)), ms); });
-  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, deadline, stop]).finally(() => clearTimeout(timer));
 };
 
 // 路徑逐段解碼一次（壞的 % 回 null）。主文件的名字不受隱藏檔規則限制，所以解碼與素材規則分開。
@@ -246,8 +247,6 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
   const limit = segmentMs();
   const page = await openPage(browser, { main, folder });
   const { warnings, send, evaluate, tooLarge } = page;
-  // 每一段都和素材超限競速：超限就立刻失敗（C-161）
-  const guard = p => Promise.race([p, tooLarge]);
   try {
     // 第 (1) 段：開始載入到拍第一塊之前（載入、捲一遍、字型、量高、收元素與位置）
     const first = (async () => {
@@ -270,24 +269,24 @@ export async function renderPage(browser, { main, folder, mode = 'html' }) {
       const before = await evaluate(locate);
       return { pageHeight, items, before, locate };
     })();
-    const { pageHeight, items, before, locate } = await guard(withTimeout(first, limit));
+    const { pageHeight, items, before, locate } = await withTimeout(first, limit, tooLarge);
     // 第 (2) 段：每一塊各自的拍圖都有上限
     const tiles = [];
     for (let y = 0; y < pageHeight; y += TILE_PX) {
       const h = Math.min(TILE_PX, pageHeight - y);
       // 文字檔：視窗高度設成這一塊的高、捲到這一塊、等兩個畫格再拍（比帶 captureBeyondViewport 快很多；C-114）。HTML 照舊。
-      const shot = await guard(withTimeout((async () => {
+      const shot = await withTimeout((async () => {
         if (mode === 'text') {
           await send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: h / SCALE, deviceScaleFactor: SCALE, mobile: false });
           await evaluate(`scrollTo(0, ${y / SCALE}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
           return send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: y / SCALE, width: WIDTH, height: h / SCALE, scale: 1 } });
         }
         return send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: y / SCALE, width: WIDTH, height: h / SCALE, scale: 1 } });
-      })(), limit));
+      })(), limit, tooLarge);
       tiles.push({ png: Buffer.from(shot.data, 'base64'), y, height: h });
     }
     // 第 (3) 段：拍完重量位置
-    const after = await guard(withTimeout(evaluate(locate), limit));
+    const after = await withTimeout(evaluate(locate), limit, tooLarge);
     if (before.some(([x, y], i) => Math.abs(x - after[i][0]) > MOVED_CSS || Math.abs(y - after[i][1]) > MOVED_CSS)) warnings.add('layout_moved');
     return { pages: [{ width: WIDTH * SCALE, height: pageHeight, tiles, items }], warnings: [...warnings].sort() };
   } finally {
