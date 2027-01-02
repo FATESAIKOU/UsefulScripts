@@ -685,6 +685,9 @@ t('C-297 非觸控模式不呼叫 requestKeyboard；缺方法時觸控模式照�
       files: [{ name: 'a.png', kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
         pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }] }],
     };
+    window.__pageErrors = [];
+    window.addEventListener('error', e => window.__pageErrors.push(e.message || String(e.error)));
+    window.addEventListener('unhandledrejection', e => window.__pageErrors.push(String(e.reason)));
     mount({
       load: async () => doc,
       tile: async () => blob,
@@ -697,5 +700,6 @@ t('C-297 非觸控模式不呼叫 requestKeyboard；缺方法時觸控模式照�
     await s2.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
     await s2.page.evaluate("document.querySelector('#whole').click()");
     await s2.page.waitFor("document.querySelector('#editor').hidden === false");
+    assert.deepEqual(await s2.page.evaluate("window.__pageErrors"), []);
   } finally { await s2.done(); }
 });
