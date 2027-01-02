@@ -4,8 +4,15 @@ import { deps } from './deps.js';
 
 export const bitmaps = new Map();   // key（file/page/tile）→ ImageBitmap，只有保留範圍內的
 const loading = new Map();   // key → 載入中的 promise
+const mismatched = new Set(); // key → 尺寸對不上的塊（不因重畫或 releaseTile 清掉）
 export let keep = new Set();        // 目前保留範圍的 key
 export const tileKey = (f, p, t) => `${f}/${p}/${t}`;
+export const isMismatched = (f, p, t) => mismatched.has(tileKey(f, p, t));
+export function pageMismatched(f, p) {
+  const prefix = `${f}/${p}/`;
+  for (const k of mismatched) if (k.startsWith(prefix)) return true;
+  return false;
+}
 
 export function releaseTile(key) {
   bitmaps.get(key)?.close();
@@ -19,6 +26,14 @@ export function tileImage(f, p, t) {
     const pending = deps.io.tile(f, p, t)
       .then(blob => createImageBitmap(blob))
       .then(bitmap => {
+        const pg = s.files[f]?.pages[p];
+        const tile = pg?.tiles?.[t];
+        if (tile && (bitmap.width !== pg.width || bitmap.height !== tile.height)) {
+          bitmap.close();
+          loading.delete(key);
+          mismatched.add(key);
+          return null;
+        }
         // 載完時已不在保留範圍（或已換頁）：直接 close，不進快取
         // 一般頁（單塊）換頁後才載完的圖留在快取裡（上限由 trimCache 管）；其他不在範圍的直接 close
         if (!keep.has(key) && !singleTileKey(key)) {

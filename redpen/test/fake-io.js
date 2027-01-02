@@ -19,20 +19,29 @@ const imageHeight = query.has('long') ? (query.has('wide') ? 4800 : 400) : (quer
 const host = { touch: query.has('touch'), commitOnHidden: query.has('hidden'), saveWhileTyping: query.has('typing') };
 // ?sent：初始的意見都帶「已送出」（測試用）
 
-const tilePng = await new Promise(resolve => {
-  const c = document.createElement('canvas');
-  c.width = imageWidth;
-  c.height = imageHeight;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#c8c8c8';
-  ctx.fillRect(0, 0, c.width, c.height);
-  if (query.has('long')) {
-    ctx.fillStyle = '#555';
-    ctx.font = '12px sans-serif';
-    for (let y = 30; y < 400; y += 40) { ctx.fillText(`Page ${y}`, 8, y); ctx.fillRect(8, y + 5, 80, 1); }
+const tilePngs = new Map();
+async function makeTilePng(w, h) {
+  const key = `${w}x${h}`;
+  if (!tilePngs.has(key)) {
+    const blob = await new Promise(resolve => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#c8c8c8';
+      ctx.fillRect(0, 0, c.width, c.height);
+      if (query.has('long')) {
+        ctx.fillStyle = '#555';
+        ctx.font = '12px sans-serif';
+        for (let y = 30; y < 400; y += 40) { ctx.fillText(`Page ${y}`, 8, y); ctx.fillRect(8, y + 5, 80, 1); }
+      }
+      c.toBlob(resolve, 'image/png');
+    });
+    tilePngs.set(key, blob);
   }
-  c.toBlob(resolve, 'image/png');
-});
+  return tilePngs.get(key);
+}
+const tilePng = await makeTilePng(imageWidth, imageHeight);
 
 const doc = {
   files: [{
@@ -46,8 +55,10 @@ const screen = mount({
   async load() {
     return doc;
   },
-  async tile() {
-    return tilePng;
+  async tile(f, p, t) {
+    const pg = doc.files[f]?.pages[p];
+    const h = pg?.tiles?.[t]?.height ?? imageHeight;
+    return pg && (pg.width !== imageWidth || h !== imageHeight) ? makeTilePng(pg.width, h) : tilePng;
   },
   async saveDraft(f, marks, baseRev) {
     saved = marks;

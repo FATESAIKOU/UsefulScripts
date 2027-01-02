@@ -34,7 +34,12 @@ export function grayPng(width, height, gray) {
     chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
   ]);
 }
-const png = grayPng(100, 100, 200);
+const pngCache = new Map([['100x100', grayPng(100, 100, 200)]]);
+function pngOf(w, h) {
+  const key = `${w}x${h}`;
+  if (!pngCache.has(key)) pngCache.set(key, grayPng(w, h, 200));
+  return pngCache.get(key);
+}
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 // 測試用的停點最多等這麼久；超過就放行，讓測試自己用錯誤結束，不掛住整組
 const HOLD_LIMIT = 20000;
@@ -127,8 +132,11 @@ export async function fakeServer({ count = 23, kind = 'image', pages = 1 } = {})
       if (state.pageFail) { res.statusCode = 500; return res.end(); }
       if (state.failOnce === path) { state.failOnce = null; res.statusCode = 500; return res.end(); }
       if (state.pageHold) await held(state.pageHold);
+      const [, , , f, p, t] = path.split('/');
+      const pg = state.files[Number(f)]?.pages[Number(p)];
+      const tile = pg?.tiles?.[Number(t)];
       res.setHeader('Content-Type', 'image/png');
-      return res.end(png);
+      return res.end(pngOf(pg?.width || 100, tile?.height || 100));
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);

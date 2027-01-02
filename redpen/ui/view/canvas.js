@@ -4,7 +4,7 @@ import { s, current, page, pageKey } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
 import { narrow, sidePad, syncBanner } from './layout.js';
-import { bitmaps, keep, setKeep, tileKey, releaseTile, tileImage, singleTileKey, trimCache } from './tiles.js';
+import { bitmaps, keep, setKeep, tileKey, isMismatched, pageMismatched, releaseTile, tileImage, singleTileKey, trimCache } from './tiles.js';
 export { decodeTile } from './tiles.js';
 
 const canvas = $('canvas');
@@ -159,29 +159,33 @@ export function drawTiles() {
   setKeep(new Set());
   const [lo, hi] = keepRange(tiles);
   for (let i = lo; i <= hi; i++) keep.add(tileKey(s.fileIndex, s.pageIndex, i));
-  let ready = true;
+  let ready = true, hasLoading = false;
   tiles.forEach((tile, i) => {
     const c = tileCanvases[i];
     const key = tileKey(s.fileIndex, s.pageIndex, i);
-    if (!keep.has(key)) {
-      releaseTile(key);
-      if (c.width) {
-        c.width = 0;
-        c.height = 0;
-      }
+    if (pg.unavailable || !keep.has(key)) {
+      if (!pg.unavailable) releaseTile(key);
+      if (c.width) { c.width = 0; c.height = 0; }
       delete c.dataset.drawn;
+      return;
+    }
+    if (isMismatched(s.fileIndex, s.pageIndex, i)) {
+      ready = false;
+      delete c.dataset.drawn;
+      if (c.width) { c.width = 0; c.height = 0; }
       return;
     }
     const image = bitmaps.get(key);
     if (!image) {
-      ready = false;
+      ready = false; hasLoading = true;
       delete c.dataset.drawn;
       // 還沒載好：畫布點陣歸零，不留上一頁的內容（DESIGN：換頁時畫布不留上一頁的內容）
-      if (c.width) {
-        c.width = 0;
-        c.height = 0;
-      }
-      tileImage(s.fileIndex, s.pageIndex, i).then(scheduleDraw, () => {
+      if (c.width) { c.width = 0; c.height = 0; }
+      tileImage(s.fileIndex, s.pageIndex, i).then(() => {
+        if (isMismatched(s.fileIndex, s.pageIndex, i)) deps.refresh();
+        scheduleDraw();
+      }, () => {
+        s.tileLoading = false;
         s.notice = { code: 'tile_failed' };
         deps.refresh();
       });
@@ -192,11 +196,12 @@ export function drawTiles() {
     drawCanvas(c, tile, image, shot, numbered);
   });
   trimCache();
-  // 圖自動取回（或重試成功）：清掉錯誤時同步更新畫面，不然狀態與重試鈕還停在失敗
-  if (ready && s.notice?.code === 'tile_failed') {
-    s.notice = null;
-    deps.refresh();
-  }
+  const bad = pageMismatched(s.fileIndex, s.pageIndex);
+  const wantLoading = Boolean(deps.touch && !pg.unavailable && hasLoading && !bad && s.notice?.code !== 'tile_failed');
+  let changed = false;
+  if (s.tileLoading !== wantLoading) { s.tileLoading = wantLoading; changed = true; }
+  if (ready && s.notice?.code === 'tile_failed') { s.notice = null; changed = true; }
+  if (changed) deps.refresh();
   deps.afterDraw();
 }
 
@@ -271,6 +276,7 @@ export function point(e) {
 
 // 可視範圍的每一張畫布都已畫好（DESIGN 第 8 節）：用當下的捲動與幾何算，不存旗標。點擊閘門與整頁 Enter 共用。
 export function visibleReady() {
+  if (page().unavailable || pageMismatched(s.fileIndex, s.pageIndex)) return false;
   const sr = stage.getBoundingClientRect();
   return tileCanvases.every(c => {
     const r = c.getBoundingClientRect();
