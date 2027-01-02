@@ -757,3 +757,19 @@ t('C-273 390×484 與 412×440 小框開著：頂列＋圖＋小框直排，圈�
   }
 });
 
+t('C-273 短版 390×230 小框開著且超字：圖區仍滿寬、高度大於 0、與沒超字時相同', async () => {
+  const s = await phone(390, 230);
+  try {
+    await openBox(s.page);
+    const before = await s.page.evaluate("(() => { const m = document.querySelector('main#stage').getBoundingClientRect(); return { w: m.width, h: m.height, winW: innerWidth }; })()");
+    assert.equal(before.w, before.winW, '沒超字時圖區應滿寬');
+    assert.ok(before.h > 0, '沒超字時圖區高度應 > 0');
+    await s.page.evaluate("const c = document.querySelector('#comment'); c.value = 'a'.repeat(2005); c.dispatchEvent(new Event('input', { bubbles: true }));");
+    await s.page.waitFor("!document.querySelector('#limit').hidden");
+    const after = await s.page.evaluate("(() => { const m = document.querySelector('main#stage').getBoundingClientRect(); return { w: m.width, h: m.height, winW: innerWidth }; })()");
+    assert.equal(after.w, after.winW, '超字時圖區應滿寬');
+    assert.ok(after.h > 0, `超字時圖區高度應 > 0，實為 ${after.h}`);
+    assert.equal(after.h, before.h, `超字時圖區高度應與沒超字時相同（${before.h} vs ${after.h}）`);
+  } finally { await s.done(); }
+});
+

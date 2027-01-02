@@ -17,6 +17,7 @@ export function resetTouch() {
   cancelAnimationFrame(frame);
   frame = 0;
   queue = [];
+  panMovedPending = false;
   live.drag = null;
   scheduleDraw();
 }

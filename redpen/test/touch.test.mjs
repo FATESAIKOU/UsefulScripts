@@ -7,10 +7,17 @@ const browser = await openBrowser();
 after(() => browser.close());
 async function scene(query = 'touch&wide') {
   const server = await fakeServer({ count: 1 });
-  const page = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?${query}`);
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
-  await page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+  let page;
+  try {
+    page = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?${query}`);
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    await page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+  } catch (error) {
+    await page?.close();
+    await server.close();   // 開頁失敗也要收，不然整檔結束不了
+    throw error;
+  }
   return { page, async close() { await page.close(); await server.close(); } };
 }
 const tp = (id, x, y) => ({ id, x, y, radiusX: 1, radiusY: 1, force: 1 });

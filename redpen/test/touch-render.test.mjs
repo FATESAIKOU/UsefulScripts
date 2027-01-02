@@ -66,7 +66,8 @@ async function touchPage(query, w, h, angle = 0) {
   const metrics = (width, height, a = 0) => p.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true, screenOrientation: { type: a ? 'landscapePrimary' : 'portraitPrimary', angle: a } });
   await metrics(w, h, angle);
   await p.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
-  await p.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+  // 開頁失敗也要收，不然整檔結束不了
+  await p.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined").catch(async error => { await p.close(); await server.close(); throw error; });
   const frames = (n = 3) => p.evaluate(`new Promise(r => { let k = ${n}; const f = () => --k ? requestAnimationFrame(f) : r(); requestAnimationFrame(f); })`);
   const rect = () => p.evaluate(`(() => {const r=document.querySelector('#canvas').getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height};})()`);
   const send = (type, points) => p.send('Input.dispatchTouchEvent', { type, touchPoints: points });
