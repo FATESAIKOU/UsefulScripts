@@ -61,7 +61,7 @@ async function loadDoc(io) {
     s.docNotice = doc.notice || '';
     s.sentLeft = 0;
     s.sentCount = 0;
-    s.sentLocked = false;
+    s.sentLocked = '';
     s.tileLoading = false;
     s.files = doc.files.map((f, index) => ({
       ...f, index, version: 0, savedVersion: 0, saving: null, retry: null, failing: false, conflict: null,

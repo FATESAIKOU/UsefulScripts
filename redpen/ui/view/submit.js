@@ -120,6 +120,8 @@ async function renderShot(fi, shot, marks) {
   return new Promise(resolve => out.toBlob(resolve, 'image/png'));
 }
 
+const totalUnsent = () => s.files.reduce((n, f) => n + f.marks.filter(m => !m.sent).length, 0);
+
 export async function submit() {
   if (s.busy || s.finished || s.sentLocked || !closeEditor(true)) return;
   if (!unsentAny()) return;
@@ -131,9 +133,9 @@ export async function submit() {
     for (const f of s.files) await deps.sync.settle(f);
     const res = await deps.io.submit(s.files.map(f => f.rev), renderShot);
     const left = res?.left ?? [];
-    const prevUnsent = s.files.reduce((n, f) => n + f.marks.filter(m => !m.sent).length, 0);
+    const prevUnsent = totalUnsent();
     markSent(left);
-    const nextUnsent = s.files.reduce((n, f) => n + f.marks.filter(m => !m.sent).length, 0);
+    const nextUnsent = totalUnsent();
     s.sentCount = prevUnsent - nextUnsent;
     s.sentLeft = nextUnsent;
     s.finished = true;
@@ -141,8 +143,7 @@ export async function submit() {
     s.finishedKind = 'sent';
   } catch (error) {
     if (error.code === 'locked') {
-      s.sentLocked = true;
-      s.notice = { code: 'locked', message: error.message };
+      s.sentLocked = error.message || '這次已經送過，重新打開再送';
     } else {
       s.notice = isConflict(error.code) ? { code: error.code }
         : error.code === 'unsaved' ? { code: 'unsaved' }

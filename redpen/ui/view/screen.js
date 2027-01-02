@@ -30,7 +30,6 @@ const TEXT = {
 const SHORT = { typed: '打字中', saving: '存檔中', saved: '已存' };
 const NOTICE = {
   tile_failed: () => '圖片載入失敗',
-  locked: n => n.message || '已鎖定',
   open_failed: n => `打不開：${n.message}`,
   submit_failed: n => `沒送出：${n.message}`,
   unsaved: () => '沒送出：意見沒存好，請稍後再送',
@@ -40,6 +39,7 @@ const PAN_HINT = '兩指可上下捲';
 
 export function statusLine() {
   const st = statusCode(commentText());
+  if (st.code === 'locked') return st.message;
   if (st.code === 'notice') return NOTICE[st.notice.code]?.(st.notice) ?? CONFLICT[st.notice.code];
   if (st.code === 'over_limit') return `小框裡的字超過 ${COMMENT_LIMIT} 字（目前 ${st.count} 字），請縮短；字沒有被動過`;
   if (narrow() && SHORT[st.code]) return SHORT[st.code];

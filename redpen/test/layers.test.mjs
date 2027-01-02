@@ -638,9 +638,10 @@ test('C-275/C-276/C-278/C-279/C-280 logic：markSent、canSend、markUnavailable
   assert.equal(canSend(''), false, '只剩不可圈頁有未送意見時不能送');
 
   delete f1.marks[1].sent;
-  s.sentLocked = true;
+  s.sentLocked = '已鎖';
   assert.equal(canSend(''), false, 'sentLocked 時不能送');
-  s.sentLocked = false;
+  assert.deepEqual(statusCode(''), { code: 'locked', message: '已鎖' });
+  s.sentLocked = '';
 
   s.docNotice = '測試說明';
   const sync = createSync({

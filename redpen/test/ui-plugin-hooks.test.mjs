@@ -369,7 +369,7 @@ t('C-282 100 個單頁檔載入後只抓目前頁，換頁才抓下一頁', asyn
   } finally { await s.done(); }
 });
 
-t('C-275 追加：37 則裝不下時確認框高不超過視窗（390×844、844×390），清單自己捲、兩顆鈕都在畫面內', async () => {
+t('C-275 37 則裝不下時確認框高不超過視窗（390×844、844×390），清單自己捲、兩顆鈕都在畫面內', async () => {
   for (const vp of [{ w: 390, h: 844, mobile: true }, { w: 844, h: 390, mobile: true }]) {
     const s = await scene(`
       import { mount } from '/app.js';
@@ -405,7 +405,7 @@ t('C-275 追加：37 則裝不下時確認框高不超過視窗（390×844、844
   }
 });
 
-t('C-278 追加：不可圈頁按 Enter 換頁後不自己開框；滑鼠與觸控都不開框；整頁鈕停用', async () => {
+t('C-278 不可圈頁按 Enter 換頁後不自己開框；滑鼠與觸控都不開框；整頁鈕停用', async () => {
   const s = await scene(`
     import { mount } from '/app.js';
     const blob = await fetch('/tile/100x100.png').then(r => r.blob());
@@ -440,7 +440,7 @@ t('C-278 追加：不可圈頁按 Enter 換頁後不自己開框；滑鼠與觸�
   } finally { await s.done(); }
 });
 
-t('C-280 追加：電腦版圖卡住不顯示載入中；觸控有「沒送出」通知時換到載入中頁通知還在', async () => {
+t('C-280 電腦版圖卡住不顯示載入中；觸控有「沒送出」通知時換到載入中頁通知還在', async () => {
   const sDesk = await scene(`
     import { mount } from '/app.js';
     const doc = {
@@ -488,7 +488,7 @@ t('C-280 追加：電腦版圖卡住不顯示載入中；觸控有「沒送出�
   } finally { await sTouch.done(); }
 });
 
-t('C-281 追加：多塊頁每塊與自己 tiles[t].height 相符時照常可圈', async () => {
+t('C-281 多塊頁每塊與自己 tiles[t].height 相符時照常可圈', async () => {
   const s = await scene(`
     import { mount } from '/app.js';
     import { visibleReady } from '/view/canvas.js';
@@ -509,5 +509,114 @@ t('C-281 追加：多塊頁每塊與自己 tiles[t].height 相符時照常可圈
     await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
     assert.equal(await s.page.evaluate("document.querySelector('#page-unavailable').hidden"), true, '無尺寸對不上警告');
     assert.equal(await s.page.evaluate("window.__visibleReady()"), true, '多塊頁可圈');
+  } finally { await s.done(); }
+});
+
+t('C-276 locked 後新增一則並存檔成功原因仍在且 #send 仍停用；locked 後圖抓失敗原因仍在且 #retry 看得到', async () => {
+  const s = await scene(`
+    import { mount } from '/app.js';
+    import { s } from '/logic/state.js';
+    window.__state = s;
+    const blob = await fetch('/tile/100x100.png').then(r => r.blob());
+    const doc = {
+      files: [{ name: 'a.png', kind: 'image', warnings: [], rev: 1, restored: false,
+        pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }],
+        marks: [{ id: 'm1', page: 1, box: null, itemId: null, label: '甲', comment: '一', input: 'typed' }] }],
+    };
+    mount({
+      load: async () => doc, tile: async () => blob,
+      saveDraft: async (_f, _m, rev) => ({ rev: rev + 1 }),
+      submit: async () => { throw { code: 'locked', message: '已經送過，不能再送' }; },
+      cancel: async () => {}, close() {}, resume() {},
+    }, {});
+    window.__ready = true;
+  `);
+  try {
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await s.page.evaluate("document.querySelector('#send').click()");
+    await s.page.waitFor("document.querySelector('#confirm').hidden === false");
+    await s.page.evaluate("document.querySelector('#confirm-send').click()");
+    await s.page.waitFor("document.querySelector('#status').textContent === '已經送過，不能再送'");
+    // 新增一則並存檔成功
+    await s.page.press('Enter');
+    await s.page.type('新意見');
+    await s.page.press('Enter');
+    await s.page.waitFor("window.__state.files[0].savedVersion === window.__state.files[0].version");
+    assert.equal(await s.page.evaluate("document.querySelector('#status').textContent"), '已經送過，不能再送', '存檔後 locked 原因仍在');
+    assert.equal(await s.page.evaluate("document.querySelector('#send').disabled"), true, '存檔後 #send 仍停用');
+    // 模擬抓圖失敗
+    await s.page.evaluate("window.__state.notice = { code: 'tile_failed' }; import('/view/screen.js').then(m => m.refresh());");
+    assert.equal(await s.page.evaluate("document.querySelector('#status').textContent"), '已經送過，不能再送', '抓圖失敗後 locked 原因仍在');
+    assert.equal(await s.page.evaluate("document.querySelector('#retry').hidden"), false, '#retry 仍看得到');
+  } finally { await s.done(); }
+});
+
+t('C-280 舊頁圖晚到失敗不影響現在這頁（touch:true）', async () => {
+  const s = await scene(`
+    import { mount } from '/app.js';
+    import { visibleReady } from '/view/canvas.js';
+    window.__visibleReady = visibleReady;
+    const blob = await fetch('/tile/100x100.png').then(r => r.blob());
+    window.__p = [{}, {}];
+    const doc = {
+      files: [{ name: 'a.png', kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
+        pages: [
+          { width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] },
+          { width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] },
+        ] }],
+    };
+    mount({
+      load: async () => doc,
+      tile: (_f, p) => new Promise((res, rej) => { window.__p[p] = { res: () => res(blob), rej }; }),
+      saveDraft: async (_f, _m, rev) => ({ rev: rev + 1 }),
+      submit: async () => ({ state: 'sent' }), cancel: async () => {}, close() {}, resume() {},
+    }, { touch: true });
+    window.__ready = true;
+  `, { w: 390, h: 844, mobile: true });
+  try {
+    await s.page.waitFor("document.querySelector('#status').textContent === '載入中'");
+    await s.page.evaluate("document.querySelector('#next').click()");
+    await s.page.waitFor("typeof window.__p[1].res === 'function'");
+    await s.page.evaluate("window.__p[0].rej(new Error('late fail'))");
+    await s.page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+    assert.equal(await s.page.evaluate("document.querySelector('#status').textContent"), '載入中', '仍顯示載入中');
+    assert.equal(await s.page.evaluate("document.querySelector('#retry').hidden"), true, '無圖片載入失敗');
+    await s.page.evaluate("window.__p[1].res()");
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined && window.__visibleReady() === true");
+  } finally { await s.done(); }
+});
+
+t('C-281 多塊長頁只有最後一塊尺寸不符；未捲到前可圈，捲到底顯示尺寸對不上，捲回頂端仍不可圈', async () => {
+  const s = await scene(`
+    import { mount } from '/app.js';
+    import { visibleReady } from '/view/canvas.js';
+    window.__visibleReady = visibleReady;
+    const okBlob = await fetch('/tile/200x2000.png').then(r => r.blob());
+    const badBlob = await fetch('/tile/100x100.png').then(r => r.blob());
+    const doc = {
+      files: [{ name: 'long.png', kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
+        pages: [{ width: 200, height: 10000, items: [], tiles: Array.from({ length: 5 }, (_, i) => ({ y: i * 2000, height: 2000 })) }] }],
+    };
+    mount({
+      load: async () => doc,
+      tile: async (_f, _p, t) => t === 4 ? badBlob : okBlob,
+      saveDraft: async (_f, _m, rev) => ({ rev: rev + 1 }),
+      submit: async () => ({ state: 'sent' }), cancel: async () => {}, close() {}, resume() {},
+    }, {});
+    window.__ready = true;
+  `);
+  try {
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    assert.equal(await s.page.evaluate("window.__visibleReady()"), true, '未捲到前可圈');
+    assert.equal(await s.page.evaluate("document.querySelector('#page-unavailable').hidden"), true);
+    await s.page.evaluate("(() => { const st = document.querySelector('#stage'); st.scrollTop = st.scrollHeight; })()");
+    await s.page.waitFor("document.querySelector('#page-unavailable').textContent === '尺寸對不上'");
+    await s.page.evaluate("document.querySelector('#stage').scrollTop = 0");
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    assert.equal(await s.page.evaluate("window.__visibleReady()"), false, '捲回頂端仍不可圈');
+    const pt = await s.page.evaluate("(() => { const r = document.querySelector('#canvas').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+    await s.page.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', x: pt.x, y: pt.y, clickCount: 1 });
+    await s.page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', x: pt.x, y: pt.y, clickCount: 1 });
+    assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true, '點畫布不開框');
   } finally { await s.done(); }
 });

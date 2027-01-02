@@ -185,6 +185,7 @@ export function drawTiles() {
         if (isMismatched(s.fileIndex, s.pageIndex, i)) deps.refresh();
         scheduleDraw();
       }, () => {
+        if (!keep.has(key)) return;
         s.tileLoading = false;
         s.notice = { code: 'tile_failed' };
         deps.refresh();

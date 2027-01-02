@@ -17,7 +17,7 @@ export const s = {
   drawer: '',          // 窄版的抽屜：'notes'（意見清單）、'pages'（檔與頁）；'' 是沒開（電腦寬度不用）
   sentDone: false,     // 已送出成功，畫面顯示接著圈的說明
   docNotice: '',       // 載入時的說明（Doc.notice），不被存檔清掉
-  sentLocked: false,   // 送出後收到 locked，送出鈕停用
+  sentLocked: '',      // 送出後收到 locked 的訊息（非空時送出鈕停用，不被存檔或抓圖失敗清掉）
   sentCount: 0,        // 這次已送出的則數
   sentLeft: 0,         // 這次留下的則數
   confirmDisabled: false, // 確認框的送出鈕停用（可送則數為 0）
@@ -55,6 +55,7 @@ export function statusCode(text) {
   if (blocked) return { code: blocked.conflict };
   if (s.files.some(f => f.failing)) return { code: 'failing' };
   if (s.files.some(f => f.rejected)) return { code: 'rejected' };
+  if (s.sentLocked) return { code: 'locked', message: s.sentLocked };
   if (s.notice) return { code: 'notice', notice: s.notice };
   if (overLimit(text)) return { code: 'over_limit', count: lengthOf(text) };
   if (s.tileLoading) return { code: 'tile_loading' };
