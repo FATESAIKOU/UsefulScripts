@@ -110,3 +110,41 @@ test('C-283 忽略版本不符的 receipt 與 ask', async () => {
   assert.equal(called, 0); assert.equal(x.messages.length, count);
   await x.reply(pending); await save;
 });
+
+test('C-295 requestKeyboard 送出正確格式且不進 pending', async () => {
+  const x = setup(); await x.load();
+  const before = x.messages.length;
+  x.io.requestKeyboard();
+  assert.equal(x.messages.length, before + 1);
+  const msg = x.messages.at(-1);
+  assert.equal(msg.v, 1);
+  assert.equal(msg.type, 'keyboard');
+  assert.ok(typeof msg.rid === 'string' && msg.rid.length > 0);
+  assert.equal(msg.session, 'session');
+  assert.equal(msg.action, 'show');
+  // 另一個 saveDraft 照常配對自己的 rid，不受 keyboard 影響
+  const save = x.io.saveDraft(0, [mark()], 0); await turn();
+  const saveMsg = x.messages.at(-1);
+  assert.notEqual(saveMsg.rid, msg.rid);
+  await x.reply(saveMsg); await save;
+});
+
+test('C-296 keyboard receipt（ok:true/false）靜默忽略；postMessage 拋錯或無 session 不丟錯', async () => {
+  // 無 session 時不送、不丟錯
+  const noSession = setup();
+  assert.doesNotThrow(() => noSession.io.requestKeyboard());
+  assert.equal(noSession.messages.length, 0);
+
+  // 已 load 後收到 ok:true / ok:false receipt 均靜默忽略
+  const x = setup(); await x.load();
+  x.io.requestKeyboard();
+  const kbMsg = x.messages.at(-1);
+  const count = x.messages.length;
+  await x.reply(kbMsg, { ok: true });
+  await x.reply(kbMsg, { ok: false, code: 'bad_message' });
+  assert.equal(x.messages.length, count);
+
+  // postMessage 拋錯時不丟錯
+  x.host.postMessage = () => { throw new Error('bridge error'); };
+  assert.doesNotThrow(() => x.io.requestKeyboard());
+});

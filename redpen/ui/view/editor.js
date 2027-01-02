@@ -74,7 +74,10 @@ export function openEditor(target, index = null, text = '', id = null) {
   placeEditor();
   deps.render();
   $('comment').focus();
-  if (deps.touch) requestAnimationFrame(adjustForKeyboard);
+  if (deps.touch) {
+    deps.io.requestKeyboard?.();
+    requestAnimationFrame(adjustForKeyboard);
+  }
 }
 
 // 收起小框時先離開焦點：不然隱藏中的輸入框還拿著焦點，快速按的鍵會被它吃掉
