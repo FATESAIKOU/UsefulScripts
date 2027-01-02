@@ -11,7 +11,25 @@ async function scene(query = 'touch&wide&multi') {
     p = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?${query}`);
     await p.send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
     await p.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:3});
-    await p.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    try {
+      await p.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    } catch (error) {
+      let state;
+      try {
+        state = await p.evaluate(`(async () => {
+          const s = (await import('/logic/state.js')).s;
+          const raf = await Promise.race([
+            new Promise(resolve => requestAnimationFrame(() => resolve(true))),
+            new Promise(resolve => setTimeout(() => resolve(false), 2000)),
+          ]);
+          return { files: s.files.length, notice: s.notice, tileLoading: s.tileLoading,
+            visibilityState: document.visibilityState, raf };
+        })()`);
+      } catch (diagnosticError) {
+        state = { diagnosticError: diagnosticError.message };
+      }
+      throw new Error(`${error.message}; page=${JSON.stringify(state)}; errors=${JSON.stringify(p.errors)}`, { cause: error });
+    }
     await p.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
   } catch (error) {
     await p?.close();

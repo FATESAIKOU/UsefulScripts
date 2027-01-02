@@ -28,8 +28,8 @@ const layerOf = file => {
   if (file.startsWith('ui/logic/')) return 'logic';
   if (file.startsWith('ui/view/')) return 'view';
   if (file === 'ui/app.js') return 'app';
-  if (file === 'ui/io-http.js') return 'io';
-  if (file === 'ui/desktop.js') return 'entry';
+  if (file === 'ui/io-http.js' || file === 'ui/io-shell.js') return 'io';
+  if (file === 'ui/desktop.js' || file === 'ui/phone.js') return 'entry';
   if (file === 'core/core.js') return 'core';
   return null;
 };
@@ -249,15 +249,22 @@ const BANNED = [
   ['new Function', /\bnew\s+Function\b/],
   ['Function(', /\bFunction\s*\(/],
   ['動態 import(', /\bimport\s*\(/],
+  ['XMLHttpRequest', /XMLHttpRequest/],
+  ['WebSocket', /WebSocket/],
+  ['sendBeacon', /sendBeacon/],
+  ['localStorage', /localStorage/],
   ['innerHTML', /innerHTML/],
   ['insertAdjacentHTML', /insertAdjacentHTML/],
 ];
 const URL_RE = /https?:\/\/|wss?:\/\//;
 
-test('C-171 共用檔不含 fetch、eval、Function(（含 new）、動態 import(、innerHTML、insertAdjacentHTML、外部網址（http、https、ws、wss）', async () => {
+test('C-171 共用檔限制 fetch（io-shell.js 只准取 images/）、eval、Function(（含 new）、動態 import(、innerHTML、insertAdjacentHTML、外部網址（http、https、ws、wss）', async () => {
   for (const f of SHARED) {
     const src = await read(f);
-    for (const [name, re] of BANNED) assert.doesNotMatch(stripComments(src), re, `${f} 含 ${name}`);
+    for (const [name, re] of BANNED) {
+      if (name === 'fetch' && f === 'ui/io-shell.js') continue;
+      assert.doesNotMatch(stripComments(src), re, `${f} 含 ${name}`);
+    }
     assert.doesNotMatch(src, URL_RE, `${f} 含外部網址`);
   }
 });
@@ -658,4 +665,29 @@ test('C-275/C-276/C-278/C-279/C-280 logic：markSent、canSend、markUnavailable
   assert.equal(statusCode('').code, 'notice', 'notice 優先於 tile_loading');
   s.notice = null;
   s.tileLoading = false;
+});
+
+
+test('C-290 共用入口、安全通道與 CSP', async () => {
+  for (const f of ['ui/io-shell.js', 'ui/phone.js', 'ui/phone.html']) assert.ok(SHARED.includes(f), f);
+  const src = stripComments(await read('ui/io-shell.js'));
+  assert.equal((src.match(/\bfetchImpl\s*\(/g) || []).length, 1);
+  assert.match(src, /fetchImpl\(\s*['"]images\/['"]\s*\+/);
+  assert.equal((src.match(/\bfetch\b/g) || []).length, 1);
+  const html = await read('ui/phone.html');
+  assert.match(html, /default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'/);
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
+  assert.doesNotMatch(html, /(?:src|href)=["'](?:https?:|\/\/)/i);
+});
+test('C-291 殼接頭與入口依賴及行數', async () => {
+  assert.deepEqual(importsOf(await read('ui/io-shell.js')), []);
+  assert.deepEqual(importsOf(await read('ui/phone.js')).sort(), ['./app.js', './io-shell.js']);
+  for (const f of [...LOGIC, ...VIEW, 'ui/app.js']) for (const dep of importsOf(await read(f))) {
+    assert.ok(!['ui/io-shell.js', 'ui/phone.js'].includes(resolveFrom(f, dep)), f);
+  }
+  for (const f of ['ui/io-shell.js', 'ui/phone.js', 'ui/phone.html']) assert.ok((await read(f)).split('\n').length <= 300, f);
+});
+test('C-292 兩個入口的 body 一致', async () => {
+  const body = s => s.match(/<body>([\s\S]*?)<\/body>/i)[1].trim();
+  assert.equal(body(await read('ui/phone.html')), body(await read('ui/index.html')));
 });

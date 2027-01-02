@@ -25,6 +25,10 @@
 
 ## 2. 模組與依賴
 
+- `ui/io-shell.js`：訊息通道的 RedpenIo 接頭，不 import 其他模組。
+- `ui/phone.js`：組裝訊息通道和畫面，只依賴 app 與 io-shell。
+- `ui/phone.html`：手機入口，無 inline script，使用嚴格 CSP。
+
 ```
 redpen/
   redpen.mjs      進入點：參數、子指令、訊號、結束碼、發布點
@@ -614,8 +618,11 @@ HTML 的 `Item.id` 是 CSS 選擇器：id 在文件裡唯一就用 `#`＋`CSS.es
 
 **擋不到的**：同一帳號下的惡意程式；`PATH` 或 `REDPEN_*` 指到的假工具（視為使用者自己的設定）；Chrome、poppler、officecli 本身的漏洞；斷電時的草稿；`/tmp` 被清掉之後，別的帳號用同樣名稱重建資料夾再放假結果（讀舊結果前先確認資料夾是自己的）。
 
+共用清單只有 `io-shell.js` 能呼叫 fetch，且只能使用相對路徑 `images/`。手機入口的 CSP 為 `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'`。字串掃描不是安全邊界。
+
 ## 12. 已知限制
 
+- 訊息通道存草稿時僅允許一份存檔在途；若關閉前上一份草稿回執超過宿主等待上限（1 秒），最後尚未送出的一至兩秒打字可能來不及落盤，先前暫存內容不受影響。
 - 整份 HTML 超過 70 MiB 不收：主檔在開 Chrome 之前結束碼 1（C-159）；文字檔轉成的網頁超過 70 MiB 也結束碼 1（C-160）。網頁用到的素材（同資料夾的圖片、CSS、字型等）單一超過 70 MiB，拍圖時立刻結束碼 1，訊息指出是哪個檔；資料夾裡沒被網頁用到的大檔不影響（C-161）。整份 HTML 以 base64 放進一則 CDP 訊息，單則約 75 MiB 以上會斷線（實測 74 可、76 不行）。
 - 互動才出現的內容拍不到；JS 計時器驅動的內容不保證。
 - 很長的頁（`H > 2·hmax`）的整頁意見，截圖只有最上面一段。框本身高到接近整頁的意見，截圖仍會很窄（沒有處理）。
@@ -843,7 +850,7 @@ interface RedpenIo {
 - **C-168** logic 在沒有網頁的 Node 直接載入（測試前 `fetch` 換成會丟錯）：狀態代碼的次序、小框的字成為一則、撤銷、換頁的目標、還沒有意見的頁、開始位置、未存與能不能送。`test/layers.test.mjs` 的單元測試；改壞（例如 `statusCode` 把已存排在超限之前）會紅。
 - **C-169** 依賴方向：`logic` 只 import `logic`、`core`；`view` 只 import `logic`、`view`、`core`；`app.js` 只 import `logic`、`view`、`core`；`io-http.js` 不 import 畫面。掃描 import 語句（只允許相對路徑，認不得的檔也算錯）；`ui/logic/`、`ui/view/` 的檔用資料夾內容列出（資料夾裡多出的檔也檢查）；`from` 前後不必有空白（`import{$}from'…'`、`export … from` 都抓）。例如 logic 加一行 `import` 畫面的檔就紅。
 - **C-170** logic 沒有 `document`、`window`、`fetch`、`sessionStorage`、`location`、`visualViewport`、`addEventListener`、`requestAnimationFrame`、計時器（`setTimeout`、`clearTimeout`）、`getBoundingClientRect`、`dataset`、`client*`、`offset*`、`scroll*`、`inner*`。掃描時註解不算；中文字不查。
-- **C-171** 共用檔（`ui/shared-files.json` 列的檔）不含 `fetch`、`eval`、`new Function`、`Function(`（不帶 new）、動態 `import(`、`innerHTML`、`insertAdjacentHTML`、外部網址（`http`、`https`、`ws`、`wss`）。每一項各有改壞會紅的證據。
+- **C-171** 共用檔（`ui/shared-files.json` 列的檔）除 `io-shell.js` 限定取 `images/` 外不含 `fetch`，且不含 `eval`、`new Function`、`Function(`（不帶 new）、動態 `import(`、`innerHTML`、`insertAdjacentHTML`、外部網址（`http`、`https`、`ws`、`wss`）。每一項各有改壞會紅的證據。
 - **C-172** 共用清單：列的檔都存在；清單內的檔只 import 清單內的檔；`logic`、`view`、`app.js`、`core/core.js` 都在清單裡（手機才不會少拷）。
 - **C-173** 每則意見有穩定的 `id`：畫面新增時給、改的時候保留、載入時沒有的補上、有的不換；送出內容不變（伺服器的驗證不收 `id`，`validateMarks` 只取已知欄位）。
 - **C-174** 草稿存檔（`logic/sync.js`，傳輸與計時器用參數傳進來）：存成功標已存；存不到用計時器 1500 ms 重送；衝突代碼停下、不重試；`bad_request` 標被拒、不重試；送出前三次存不到就丟 `unsaved`。
@@ -949,6 +956,16 @@ interface RedpenIo {
 - **C-280** `deps.touch` 為真時，`io.tile` 尚未完成期間頂列 `#status` 顯示「載入中」、不可圈（獨立旗標 `s.tileLoading`，`tile_loading` 列入 `QUIET_CODES`，不寫進 `s.notice`、不顯示在提示列）；載前後 `#band` 高與倍率不變；已有「沒送出」的通知時換頁，通知還在。舊頁晚到的失敗（該塊不在 `keep`，或不是目前這頁的；換頁後到下一次重畫前也一樣）不影響目前這頁的 `tileLoading` 與 `notice`。電腦版（`deps.touch` 為假）不顯示「載入中」。失敗時（兩邊皆然）將 `s.tileLoading` 設回 `false`，顯示「圖片載入失敗」與「再試一次」鈕，點了清錯誤並重畫再取一次，成功後恢復可圈。
 - **C-281** 解碼後核對該塊尺寸（載到那塊時才知道）：`bitmap.width !== pg.width || bitmap.height !== pg.tiles[t].height` 時，記進 `mismatched` Set、`#page-unavailable` 顯示「尺寸對不上」（不寫進 `s.notice`，避免蓋掉送出失敗或被存檔清掉）、知道後整頁不可圈（`visibleReady()` 回 `false`）、`bitmap.close()` 不進快取，且重畫時不再重抓（`io.tile` 呼叫次數停在 1）；換到正常的頁時「尺寸對不上」消失、回到該頁時再出現；多塊長頁每塊與自己的 `tiles[t].height` 相符時照常可圈。
 - **C-282** 100 個單頁檔載入後，`io.tile` 只被呼叫於目前頁（縮圖不抓）；換頁才抓下一頁。電腦版（無 `overflow`、無 `left`、無 `notice`、無 `unavailable`）行為與改前一致。
+- **C-283** `load` 發 hello 並取得文件，缺通道、逾時或輸入不合會失敗；取圖走 `images/`，取消送空結果，close/resume 不送訊息。改壞 hello 旗標、逾時或取圖路徑應轉紅。
+- **C-284** state 帶全部圖片和明寫的 sent，只認同 rid 的回執，不自動重試；最新 state 未獲確認不能送結果。改壞整份、sent、舊回執或確認順序應轉紅。
+- **C-285** 有尺寸的頁面先取整框兩角並夾界，字串先去頭尾空白再依 code point 截斷；不合格式丟 bad_request。缺尺寸頁保留原意見內容，只補 sent。改壞截字、取整、空意見或缺尺寸頁夾界應轉紅。
+- **C-286** 依上限挑選未送意見；不可用頁留在 state、排除 result 並列入 left；相同內容逾時重送沿用 rid，不呼叫 renderShot。改壞過濾、上限、id 或重送 rid 應轉紅。
+- **C-287** back 回處理結果，close 等 flush 後回 true；未知詢問回 false，處理失敗仍回覆。改壞等待順序應轉紅。
+- **C-288** 資料文字不產生 HTML 元素或額外訊息。改用 innerHTML 應轉紅。
+- **C-289** 打字暫存並在取消時還原，已送標記保留。漏啟用打字暫存或轉背景提交應轉紅。
+- **C-290** 共用清單限制網路與危險 API；入口無 inline script、外部資源並有 CSP。改壞 fetch 限制、路徑或 CSP 應轉紅。
+- **C-291** 殼接頭零 import，入口只依賴 app 與 io-shell，內層不依賴入口，畫面檔不超過 300 行。跨層 import 應轉紅。
+- **C-292** 兩個入口的 body 結構相同。改其中一份應轉紅。
 
 ## 14. 測試
 
