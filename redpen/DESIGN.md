@@ -956,16 +956,18 @@ interface RedpenIo {
 - **C-280** `deps.touch` 為真時，`io.tile` 尚未完成期間頂列 `#status` 顯示「載入中」、不可圈（獨立旗標 `s.tileLoading`，`tile_loading` 列入 `QUIET_CODES`，不寫進 `s.notice`、不顯示在提示列）；載前後 `#band` 高與倍率不變；已有「沒送出」的通知時換頁，通知還在。舊頁晚到的失敗（該塊不在 `keep`，或不是目前這頁的；換頁後到下一次重畫前也一樣）不影響目前這頁的 `tileLoading` 與 `notice`。電腦版（`deps.touch` 為假）不顯示「載入中」。失敗時（兩邊皆然）將 `s.tileLoading` 設回 `false`，顯示「圖片載入失敗」與「再試一次」鈕，點了清錯誤並重畫再取一次，成功後恢復可圈。
 - **C-281** 解碼後核對該塊尺寸（載到那塊時才知道）：`bitmap.width !== pg.width || bitmap.height !== pg.tiles[t].height` 時，記進 `mismatched` Set、`#page-unavailable` 顯示「尺寸對不上」（不寫進 `s.notice`，避免蓋掉送出失敗或被存檔清掉）、知道後整頁不可圈（`visibleReady()` 回 `false`）、`bitmap.close()` 不進快取，且重畫時不再重抓（`io.tile` 呼叫次數停在 1）；換到正常的頁時「尺寸對不上」消失、回到該頁時再出現；多塊長頁每塊與自己的 `tiles[t].height` 相符時照常可圈。
 - **C-282** 100 個單頁檔載入後，`io.tile` 只被呼叫於目前頁（縮圖不抓）；換頁才抓下一頁。電腦版（無 `overflow`、無 `left`、無 `notice`、無 `unavailable`）行為與改前一致。
-- **C-283** `load` 發 hello 並取得文件，缺通道、逾時或輸入不合會失敗；取圖走 `images/`，取消送空結果，close/resume 不送訊息。改壞 hello 旗標、逾時或取圖路徑應轉紅。
+- **C-283** `load` 發 hello 並取得文件，缺通道、逾時或輸入不合會失敗；取圖走 `images/`，取消送空結果，close/resume 不送訊息。版本不為 1 的 receipt、ask 忽略。改壞 hello 旗標、逾時、取圖路徑或版本檢查應轉紅。
 - **C-284** state 帶全部圖片和明寫的 sent，只認同 rid 的回執，不自動重試；最新 state 未獲確認不能送結果。改壞整份、sent、舊回執或確認順序應轉紅。
 - **C-285** 有尺寸的頁面先取整框兩角並夾界，字串先去頭尾空白再依 code point 截斷；不合格式丟 bad_request。缺尺寸頁保留原意見內容，只補 sent。改壞截字、取整、空意見或缺尺寸頁夾界應轉紅。
-- **C-286** 依上限挑選未送意見；不可用頁留在 state、排除 result 並列入 left；相同內容逾時重送沿用 rid，不呼叫 renderShot。改壞過濾、上限、id 或重送 rid 應轉紅。
+- **C-286** 依上限挑選未送意見；不可用頁留在 state、排除 result 並列入 left；相同內容逾時重送沿用 rid，不呼叫 renderShot。result 恰好等於上限時全部送，少一字時留下超出的意見。改壞過濾、上限、id 或重送 rid 應轉紅。
 - **C-287** back 回處理結果，close 等 flush 後回 true；未知詢問回 false，處理失敗仍回覆。改壞等待順序應轉紅。
 - **C-288** 資料文字不產生 HTML 元素或額外訊息。改用 innerHTML 應轉紅。
 - **C-289** 打字暫存並在取消時還原，已送標記保留。漏啟用打字暫存或轉背景提交應轉紅。
 - **C-290** 共用清單限制網路與危險 API；入口無 inline script、外部資源並有 CSP。改壞 fetch 限制、路徑或 CSP 應轉紅。
 - **C-291** 殼接頭零 import，入口只依賴 app 與 io-shell，內層不依賴入口，畫面檔不超過 300 行。跨層 import 應轉紅。
 - **C-292** 兩個入口的 body 結構相同。改其中一份應轉紅。
+- **C-293** 窄版頁碼到 100 / 100 一行，文字在頁碼組內、可超出自己的鈕且與箭頭保持至少 2px；390 寬字級 15px；390、360、320 直拿與 844×390 橫拿下各控制鈕在畫面內且不重疊。
+- **C-294** 手機入口開 100 張只取目前圖片；延遲顯示載入中，失敗可重試，第 100 張意見存入完整 state。
 
 ## 14. 測試
 

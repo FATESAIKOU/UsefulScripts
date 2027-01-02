@@ -235,7 +235,7 @@ main {
   /* 底列：‹ 2／5 ›（一組外框）、整頁、撤銷、送出 n（紅、撐滿剩下的寬）；四組左右 16 */
   .pager { position: fixed; z-index: 4; left: 16px; bottom: 4px; width: 132px; margin: 0; gap: 0; height: 44px; display: flex; align-items: center; border-radius: 6px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
   .pager button { width: 44px; height: 44px; padding: 0; border: 0; background: none; font-size: 18px; }
-  .pager #page-number { flex: 1; min-width: 44px; font-size: 15px; text-align: center; color: var(--ink); }
+  .pager #page-number { flex: 1; min-width: 44px; display: flex; align-items: center; justify-content: center; white-space: nowrap; font-size: 15px; color: var(--ink); }
   #whole { position: fixed; z-index: 4; left: 156px; bottom: 4px; width: 51px; height: 44px; padding: 0; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
   #undo { display: block; position: fixed; z-index: 4; left: 215px; bottom: 4px; width: 51px; height: 44px; padding: 0; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
   #send { position: fixed; z-index: 4; left: 274px; right: 16px; bottom: 4px; height: 44px; margin: 0; padding: 0; border-radius: 6px; font-size: 16px; font-weight: 700; }

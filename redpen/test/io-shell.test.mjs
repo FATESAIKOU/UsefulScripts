@@ -87,3 +87,26 @@ test('C-283 取消逾時重按保留 rid', async () => {
   const x = setup(); await x.load(); const p = x.io.cancel(); const rid = x.messages.at(-1).rid; x.fire(10000); await assert.rejects(p);
   const q = x.io.cancel(); assert.equal(x.messages.at(-1).rid, rid); await x.reply(x.messages.at(-1)); await q;
 });
+
+test('C-286 result 恰好達上限全部送，少一字留下一則', async () => {
+  const m = mark('a', { sent: false });
+  const length = [...JSON.stringify({ cancelled: false, files: [{ n: 1, marks: [m] }] })].length;
+  for (const delta of [0, -1]) {
+    const x = setup([image(1)], length + delta); await x.load();
+    const save = x.io.saveDraft(0, [m], 0); await turn(); await x.reply(x.messages.at(-1)); await save;
+    const submit = x.io.submit(); await turn(); const result = x.messages.at(-1);
+    assert.equal(result.data.files[0].marks.length, delta === 0 ? 1 : 0);
+    await x.reply(result); assert.deepEqual((await submit).left, delta === 0 ? [] : [{ f: 0, i: 0 }]);
+  }
+});
+test('C-283 忽略版本不符的 receipt 與 ask', async () => {
+  const x = setup(); await x.load(); let called = 0;
+  x.io.attachHandle({ back() { called++; return true; } });
+  const save = x.io.saveDraft(0, [mark()], 0); await turn(); const pending = x.messages.at(-1);
+  let done = false; save.then(() => { done = true; });
+  await x.reply(pending, { v: 2 }); await turn(); assert.equal(done, false);
+  const count = x.messages.length;
+  await x.deliver({ v: 2, type: 'ask', rid: 'wrong-version', what: 'back' });
+  assert.equal(called, 0); assert.equal(x.messages.length, count);
+  await x.reply(pending); await save;
+});
