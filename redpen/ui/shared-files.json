@@ -15,5 +15,8 @@
   "ui/view/submit.js",
   "ui/view/drawer.js",
   "ui/view/layout.js",
-  "ui/style.css"
+  "ui/style.css",
+  "ui/io-shell.js",
+  "ui/phone.js",
+  "ui/phone.html"
 ]

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>圈選意見</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./phone.js"></script>
+</head>
+<body>
+  <header>
+    <b>圈選意見</b>
+    <span id="status" role="status">載入中</span>
+    <button id="retry" hidden>再試一次</button>
+    <button id="cancel">不送了</button>
+  </header>
+  <nav id="side">
+    <div id="files" aria-label="檔案"></div>
+    <div id="thumbs">
+      <div class="pager">
+        <button id="previous" aria-label="上一頁">←</button>
+        <button id="page-number"></button>
+        <button id="next" aria-label="下一頁">→</button>
+      </div>
+      <div id="pages" aria-label="頁面"></div>
+    </div>
+  </nav>
+  <main id="stage">
+    <div class="bar">
+      <strong id="title"></strong>
+      <button id="whole">整頁<span class="hint">意見（Enter）</span></button>
+    </div>
+    <div id="band">
+      <p id="notice" aria-hidden="true" hidden></p>
+      <div id="doc-notice" role="status" hidden></div>
+      <div id="page-unavailable" role="status" hidden></div>
+      <div id="warnings" role="status" hidden></div>
+      <div id="restored" hidden>這些是上次寫的，請看框的位置</div>
+      <div id="done" hidden>要接著圈，請 AI 用同樣的檔再開一次，會接在上次送出的意見之後（改過的檔不會記得）</div>
+      <div id="pan-hint" hidden></div>
+    </div>
+    <div id="sheet"><canvas id="canvas"></canvas></div>
+  </main>
+  <section id="page-notes" aria-label="這一頁的意見">
+    <div class="ph"><strong id="page-title"></strong><button id="open-notes"></button></div>
+    <div id="page-list"></div>
+  </section>
+  <aside id="notes">
+    <h2>意見<span class="cnt"></span><button id="drawer-close" aria-label="關閉">✕</button></h2>
+    <div id="list"></div>
+    <button id="resend">本檔全部再送</button>
+    <p class="keys">← → 換頁　點或拖框　⌘Z 撤銷</p>
+    <button id="undo">撤銷</button>
+    <button id="send">送出</button>
+  </aside>
+  <div id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-text" hidden>
+    <div class="box">
+      <p id="confirm-text"></p>
+      <p id="confirm-rest" hidden></p>
+      <ul id="confirm-list" hidden></ul>
+      <div class="actions">
+        <button id="confirm-back">再看看</button>
+        <button id="confirm-send">送出</button>
+      </div>
+    </div>
+  </div>
+  <section id="editor" hidden aria-label="編輯意見">
+    <div class="head">
+      <strong id="target"></strong>
+      <button id="parent">選大一塊</button>
+      <button id="nl">換行</button>
+      <button id="close">取消<span class="hint">（Esc）</span></button>
+    </div>
+    <textarea id="comment" rows="3" placeholder="打字按 Enter；空白時按 1–6 用短語"></textarea>
+    <p id="limit" hidden></p>
+    <div id="phrases"></div>
+  </section>
+</body>
+</html>
