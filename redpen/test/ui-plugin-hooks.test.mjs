@@ -625,3 +625,77 @@ t('C-281 多塊長頁只有最後一塊尺寸不符；未捲到前可圈，捲�
     assert.equal(await s.page.evaluate("document.querySelector('#editor').hidden"), true, '點畫布不開框');
   } finally { await s.done(); }
 });
+
+t('C-295 觸控模式 openEditor 在 focus 之後呼叫 requestKeyboard', async () => {
+  const s = await scene(`
+    import { mount } from '/app.js';
+    const blob = await fetch('/tile/100x100.png').then(r => r.blob());
+    const doc = {
+      files: [{ name: 'a.png', kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
+        pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }] }],
+    };
+    window.__kbCalls = [];
+    mount({
+      load: async () => doc,
+      tile: async () => blob,
+      saveDraft: async (_f, _m, rev) => ({ rev: rev + 1 }),
+      submit: async () => ({ state: 'sent' }), cancel: async () => {}, close() {}, resume() {},
+      requestKeyboard() { window.__kbCalls.push(document.activeElement?.id ?? null); },
+    }, { touch: true });
+    window.__ready = true;
+  `, { w: 390, h: 844, mobile: true });
+  try {
+    await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await s.page.evaluate("document.querySelector('#whole').click()");
+    await s.page.waitFor("document.querySelector('#editor').hidden === false");
+    const calls = await s.page.evaluate("window.__kbCalls");
+    assert.deepEqual(calls, ['comment']);
+  } finally { await s.done(); }
+});
+
+t('C-297 非觸控模式不呼叫 requestKeyboard；缺方法時觸控模式照常開框', async () => {
+  const s1 = await scene(`
+    import { mount } from '/app.js';
+    const blob = await fetch('/tile/100x100.png').then(r => r.blob());
+    const doc = {
+      files: [{ name: 'a.png', kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
+        pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }] }],
+    };
+    window.__kbCalls = 0;
+    mount({
+      load: async () => doc,
+      tile: async () => blob,
+      saveDraft: async (_f, _m, rev) => ({ rev: rev + 1 }),
+      submit: async () => ({ state: 'sent' }), cancel: async () => {}, close() {}, resume() {},
+      requestKeyboard() { window.__kbCalls++; },
+    }, { touch: false });
+    window.__ready = true;
+  `);
+  try {
+    await s1.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await s1.page.evaluate("document.querySelector('#whole').click()");
+    await s1.page.waitFor("document.querySelector('#editor').hidden === false");
+    assert.equal(await s1.page.evaluate("window.__kbCalls"), 0);
+  } finally { await s1.done(); }
+
+  const s2 = await scene(`
+    import { mount } from '/app.js';
+    const blob = await fetch('/tile/100x100.png').then(r => r.blob());
+    const doc = {
+      files: [{ name: 'a.png', kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
+        pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }] }],
+    };
+    mount({
+      load: async () => doc,
+      tile: async () => blob,
+      saveDraft: async (_f, _m, rev) => ({ rev: rev + 1 }),
+      submit: async () => ({ state: 'sent' }), cancel: async () => {}, close() {}, resume() {},
+    }, { touch: true });
+    window.__ready = true;
+  `, { w: 390, h: 844, mobile: true });
+  try {
+    await s2.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await s2.page.evaluate("document.querySelector('#whole').click()");
+    await s2.page.waitFor("document.querySelector('#editor').hidden === false");
+  } finally { await s2.done(); }
+});

@@ -141,5 +141,10 @@ export function createShellIo(host, opts = {}) {
       catch (error) { throw fail(error.code, `沒取消成功：${error.message}`); }
     },
     close() {}, resume() {},
+    requestKeyboard() {
+      if (!host || !session) return;
+      try { host.postMessage(JSON.stringify({ v: 1, type: 'keyboard', rid: makeRid(), session, action: 'show' })); }
+      catch { /* 叫出鍵盤失敗不擋小框開啟 */ }
+    },
   };
 }

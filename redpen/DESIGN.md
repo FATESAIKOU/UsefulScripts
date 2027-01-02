@@ -836,6 +836,7 @@ interface RedpenIo {
   cancel(): Promise<void>;
   close(): void;                            // 離頁：中止存活連線，不重連
   resume(): void;                           // 回頁：沒有連線時再連
+  requestKeyboard?(): void;                 // 觸控模式開小框取得焦點後呼叫；可省略
 }
 // saveDraft、submit、cancel 遇到服務回的錯誤都丟 {code, message}，code 是第 6 節的代碼
 ```
@@ -968,6 +969,9 @@ interface RedpenIo {
 - **C-292** 兩個入口的 body 結構相同。改其中一份應轉紅。
 - **C-293** 窄版頁碼到 100 / 100 一行，文字在頁碼組內、可超出自己的鈕且與箭頭保持至少 2px；390 寬字級 15px；390、360、320 直拿與 844×390 橫拿下各控制鈕在畫面內且不重疊。
 - **C-294** 手機入口開 100 張只取目前圖片；延遲顯示載入中，失敗可重試，第 100 張意見存入完整 state。
+- **C-295** 觸控模式（`deps.touch === true`）下 `openEditor` 在 `$('comment').focus()` 之後立即呼叫 `deps.io.requestKeyboard?.()`；`io-shell.js` 送出 `{ v: 1, type: 'keyboard', rid: <新 rid>, session: <最近一次 init.session>, action: 'show' }`，不放進 `pending`、不等回執、不擋小框開啟。*改壞：拿掉呼叫、移到 `focus()` 之前、少帶 `session` 或 `action: 'show'`、或放進 `pending` → 紅。*
+- **C-296** 收到 `keyboard` 的 `receipt`（`ok: true` 或舊版 App 的 `ok: false`）均靜默忽略，畫面不出錯、`s.notice` 不變；`host.postMessage` 拋錯或尚未拿到 `session` 時也不丟錯、不擋開框。*改壞：對 `ok: false` 丟錯／設 `s.notice`、漏 `try/catch`、或無 `session` 仍送 → 紅。*
+- **C-297** 非觸控模式（`deps.touch === false`，含電腦版）不呼叫 `requestKeyboard()`、不送出 `keyboard` 訊息；`io` 未實作 `requestKeyboard` 時 `openEditor` 照常運作。*改壞：拿掉 `if (deps.touch)` 或不用可選呼叫 `?.()` → 紅。*
 
 ## 14. 測試
 
