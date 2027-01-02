@@ -21,6 +21,7 @@ export const s = {
   finished: false,
   finishedKind: '',    // 'sent' | 'cancelled'
   notice: null,        // {code, …}：畫面上的通知，view 對照字句
+  panHintDone: false,  // 觸控長圖的「兩指可上下捲」提示：兩指移動過一次就不再顯示
   seq: 0,              // 意見 id 的流水號
 };
 

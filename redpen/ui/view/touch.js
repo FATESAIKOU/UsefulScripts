@@ -4,7 +4,8 @@ import { markFromArea, boundsOf } from '../../core/core.js';
 import { s, page, pageKey } from '../logic/state.js';
 import { live, point, visibleReady, scheduleDraw, stage, sheet, zoom, opening, keepInRange } from './canvas.js';
 import { closeEditor, openEditor, selectPoint, touchMoved } from './editor.js';
-let state = startGesture(), anchor = null, previous = null, key = '', frame = 0, queue = [];
+import { deps } from './deps.js';
+let state = startGesture(), anchor = null, previous = null, key = '', frame = 0, queue = [], panMovedPending = false;
 const eventPoint = e => ({ clientX: e[0], clientY: e[1] });
 const blocked = () => !s.files.length || s.busy || s.finished || s.confirming || s.drawer;
 
@@ -31,6 +32,11 @@ export function touch(e, type) {
   flush();   // 先套用排著的移動，再處理這一下
   if (type === 'down') stage.setPointerCapture(e.pointerId);
   act(step(ev));
+  if (panMovedPending && state.mode === 'idle') {
+    panMovedPending = false;
+    s.panHintDone = true;
+    deps.render();
+  }
 }
 
 // 一個畫格：依序處理排著的移動；縮放只留最後一次，畫一次
@@ -84,7 +90,10 @@ function act(a) {
 
 // 縮放：倍率改了就畫一次，讓錨點（兩指中點一開始指的那一點）留在兩指中點下；手動移動後夾回範圍
 function applyZoom(a) {
-  if (a.scale !== live.scale || a.to[0] !== a.from[0] || a.to[1] !== a.from[1]) touchMoved();
+  if (a.scale !== live.scale || a.to[0] !== a.from[0] || a.to[1] !== a.from[1]) {
+    touchMoved();
+    if (!s.panHintDone) panMovedPending = true;
+  }
   zoom(a.scale);
   const r = sheet.getBoundingClientRect();
   stage.scrollLeft += r.left + anchor[0] * live.scale - a.to[0];

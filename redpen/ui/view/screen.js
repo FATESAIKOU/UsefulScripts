@@ -1,8 +1,8 @@
 // 畫面的清單與頁（view）：檔案、頁縮圖、意見清單、狀態列；換頁、跳到某則意見。
-import { COMMENT_LIMIT, QUIET_CODES, s, current, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
+import { COMMENT_LIMIT, QUIET_CODES, s, current, page, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
-import { decodeTile, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
+import { decodeTile, isLong, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
 import { closeEditor, openEditor, commentText } from './editor.js';
 import { resetTouch } from './touch.js';
 import { syncLayout, syncBanner, narrow } from './layout.js';
@@ -33,6 +33,7 @@ const NOTICE = {
   unsaved: () => '沒送出：意見沒存好，請稍後再送',
   cancel_failed: n => `沒取消成功：${n.message}`,
 };
+const PAN_HINT = '兩指可上下捲';
 
 export function statusLine() {
   const st = statusCode(commentText());
@@ -67,6 +68,8 @@ export function refresh() {
   const text = commentText();
   showStatus();
   $('done').hidden = !s.sentDone;
+  $('pan-hint').textContent = PAN_HINT;
+  $('pan-hint').hidden = !(deps.touch && s.files.length && isLong(page()) && !s.panHintDone && !s.editor);
   $('send').disabled = !canSend(text);
   $('resend').hidden = !hasSent();
   for (const control of document.querySelectorAll('button:not(#send)')) {

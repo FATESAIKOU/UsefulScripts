@@ -27,7 +27,7 @@ let frameReq = 0;
 
 // ---- 畫面 ----
 
-const isLong = pg => ['html', 'text'].includes(current().kind) || (deps.touch ? pg.height >= 3 * pg.width : pg.height > 3 * pg.width);
+export const isLong = pg => ['html', 'text'].includes(current().kind) || (deps.touch ? pg.height >= 3 * pg.width : pg.height > 3 * pg.width);
 let openingScale = 1;
 // resetScale：開啟倍率待重算（換頁、換方向，或可用高度變高）；userScaled：使用者縮放過，重算時不丟掉他的倍率
 let resetScale = true, userScaled = false;

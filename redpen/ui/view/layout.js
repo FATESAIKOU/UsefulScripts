@@ -3,7 +3,7 @@ import { s } from '../logic/state.js';
 
 export const NARROW = '(max-width: 899px)';
 // 橫拿的媒體條件（字串和 style.css 的 @media 一樣，C-183 比對）
-export const PHONE_LANDSCAPE = '(max-width: 899px) and (max-height: 499px)';
+export const PHONE_LANDSCAPE = '(min-width: 500px) and (max-width: 899px) and (max-height: 499px)';
 export const SHORT_HEIGHT = 240;
 
 export const narrow = () => matchMedia(NARROW).matches;

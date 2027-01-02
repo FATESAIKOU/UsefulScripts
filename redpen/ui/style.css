@@ -209,7 +209,7 @@ main {
   /* 提示列（頂列下面）：沒字時不佔位；要看的說明整段排出來（可換行、不蓋按鈕）；圖區的頂端跟著它（--banner） */
   #band { display: block; position: fixed; top: 44px; left: 0; right: 0; z-index: 5; max-height: 30vh; overflow: auto; }
   #notice:not([hidden]) { display: block; margin: 0; padding: 8px 12px; font-size: 15px; line-height: 1.4; background: var(--warn); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-  #band #warnings, #band #restored, #band #done { padding: 8px 12px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+  #band #warnings, #band #restored, #band #done, #band #pan-hint { padding: 8px 12px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
   /* 只在視覺上收起：報讀軟體仍靠它的 role=status 唸出說明（#notice 是 aria-hidden） */
   html[data-banner] #status { position: absolute; width: 1px; height: 1px; margin: 0; clip-path: inset(50%); }
   html[data-banner] .bar { right: 100px; }
@@ -273,6 +273,11 @@ main {
   /* 小框：貼在看得到區域底端（bottom 由 view 依軟鍵盤算），左右各 8；下列與清單收起，不從小框後面露出來 */
   html[data-editing] :is(.pager, #whole, #undo, #send) { display: none; }
   html[data-editing] body::after { display: none; }
+  /* 直拿高鍵盤（寬 < 500、高 < 500）：小框高約 234px（head 44 + textarea 52 + nl 44 + phrases 2 列 94 等）加 bottom 8px ≈ 242px；超字提示 #limit 約 24px 再讓開 */
+  @media (max-width: 499px) and (max-height: 499px) {
+    html[data-editing] main#stage { height: auto; bottom: 242px; }
+    html[data-editing]:has(#limit:not([hidden])) main#stage { bottom: 266px; }
+  }
   #editor { left: 8px; right: 8px; width: auto; bottom: 8px; padding: 8px; }
   #editor .head { display: flex; align-items: center; gap: 6px; height: 44px; }
   #target { flex: 1; min-width: 0; font-size: 15px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -288,7 +293,7 @@ main {
 }
 
 /* 橫拿（寬 < 900、高 < 500）：左邊圖置中放到最大；右欄 256 是頂列、檔名、清單、一排「‹ 2／5 › 整頁 撤銷」、滿寬「送出 n」 */
-@media (max-width: 899px) and (max-height: 499px) {
+@media (min-width: 500px) and (max-width: 899px) and (max-height: 499px) {
   body::after { left: auto; width: 256px; height: 100px; }
   header { left: auto; width: 256px; }
   /* 頂列：狀態在檔名的下一行（同一個 44 高的頂列）；檔名拿到「不送了」左邊全部的寬 */
@@ -311,7 +316,7 @@ main {
 }
 
 /* 很矮的橫拿（高 < 300，例如鍵盤出來的時候）：右欄不超過一半；清單進抽屜；只留一排頁碼、撤銷、送出 */
-@media (max-width: 899px) and (max-height: 299px) {
+@media (min-width: 500px) and (max-width: 899px) and (max-height: 299px) {
   header, body::after, #notes { width: 49vw; }
   main#stage { right: 49vw; }
   .bar { display: flex; top: 44px; left: auto; right: 0; width: 49vw; height: 44px; padding: 0 8px; }
