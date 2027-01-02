@@ -32,6 +32,8 @@
     </div>
     <div id="band">
       <p id="notice" aria-hidden="true" hidden></p>
+      <div id="doc-notice" role="status" hidden></div>
+      <div id="page-unavailable" role="status" hidden></div>
       <div id="warnings" role="status" hidden></div>
       <div id="restored" hidden>這些是上次寫的，請看框的位置</div>
       <div id="done" hidden>要接著圈，請 AI 用同樣的檔再開一次，會接在上次送出的意見之後（改過的檔不會記得）</div>
@@ -55,6 +57,7 @@
     <div class="box">
       <p id="confirm-text"></p>
       <p id="confirm-rest" hidden></p>
+      <ul id="confirm-list" hidden></ul>
       <div class="actions">
         <button id="confirm-back">再看看</button>
         <button id="confirm-send">送出</button>

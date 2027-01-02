@@ -89,7 +89,7 @@ main {
 .bar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; }
 .bar strong { flex: 1; overflow-wrap: anywhere; }
 .bar button, #whole { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: var(--paper); }
-#restored, #warnings { padding: 6px 16px; background: var(--warn); }
+#restored, #warnings, #doc-notice, #page-unavailable { padding: 6px 16px; background: var(--warn); }
 /* 提示列：電腦寬度不佔位（子元素照舊排在圖區裡）；窄版見下面的 @media */
 :root { --banner: 0px; }
 #band { display: contents; }
@@ -180,13 +180,17 @@ main {
 }
 #confirm .box {
   width: min(380px, 90vw);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
   padding: 18px;
   background: var(--paper);
   border: 1px solid var(--ink);
   box-shadow: 4px 4px 0 #0003;
 }
 #confirm p { margin-bottom: 10px; font-size: 15px; }
-#confirm .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+#confirm-list { list-style: none; padding: 0; margin: 0 0 10px; font-size: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+#confirm .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
 #confirm .actions button { border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; }
 #confirm #confirm-send { background: var(--red); color: #fff; border-color: var(--red); font-weight: 700; }
 
@@ -209,7 +213,7 @@ main {
   /* 提示列（頂列下面）：沒字時不佔位；要看的說明整段排出來（可換行、不蓋按鈕）；圖區的頂端跟著它（--banner） */
   #band { display: block; position: fixed; top: 44px; left: 0; right: 0; z-index: 5; max-height: 30vh; overflow: auto; }
   #notice:not([hidden]) { display: block; margin: 0; padding: 8px 12px; font-size: 15px; line-height: 1.4; background: var(--warn); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-  #band #warnings, #band #restored, #band #done, #band #pan-hint { padding: 8px 12px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+  #band #warnings, #band #restored, #band #done, #band #pan-hint, #band #doc-notice, #band #page-unavailable { padding: 8px 12px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
   /* 只在視覺上收起：報讀軟體仍靠它的 role=status 唸出說明（#notice 是 aria-hidden） */
   html[data-banner] #status { position: absolute; width: 1px; height: 1px; margin: 0; clip-path: inset(50%); }
   html[data-banner] .bar { right: 100px; }

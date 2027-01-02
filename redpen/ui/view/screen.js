@@ -1,8 +1,9 @@
 // 畫面的清單與頁（view）：檔案、頁縮圖、意見清單、狀態列；換頁、跳到某則意見。
-import { COMMENT_LIMIT, QUIET_CODES, s, current, page, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark } from '../logic/state.js';
+import { COMMENT_LIMIT, QUIET_CODES, s, current, page, pagesBefore, hasSent, canSend, canUndo, overLimit, lengthOf, unsentCount, statusCode, moveTo, stepTarget, removeMark, markUnavailable } from '../logic/state.js';
 import { $, button } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile, isLong, live, scheduleDraw, scrollToBox, stage } from './canvas.js';
+import { pageMismatched } from './tiles.js';
 import { closeEditor, openEditor, commentText } from './editor.js';
 import { resetTouch } from './touch.js';
 import { syncLayout, syncBanner, narrow } from './layout.js';
@@ -23,6 +24,7 @@ const TEXT = {
   typed: '小框裡的字還沒存：按 Enter 成一則',
   saving: '儲存中',
   saved: '已存',
+  tile_loading: '載入中',
 };
 // 窄版頂列只用短句（不會被截成「…」）；電腦寬度的字不變
 const SHORT = { typed: '打字中', saving: '存檔中', saved: '已存' };
@@ -37,6 +39,7 @@ const PAN_HINT = '兩指可上下捲';
 
 export function statusLine() {
   const st = statusCode(commentText());
+  if (st.code === 'locked') return st.message;
   if (st.code === 'notice') return NOTICE[st.notice.code]?.(st.notice) ?? CONFLICT[st.notice.code];
   if (st.code === 'over_limit') return `小框裡的字超過 ${COMMENT_LIMIT} 字（目前 ${st.count} 字），請縮短；字沒有被動過`;
   if (narrow() && SHORT[st.code]) return SHORT[st.code];
@@ -67,13 +70,25 @@ const KEEP_ENABLED = new Set(['drawer-close', 'page-number', 'open-notes']);
 export function refresh() {
   const text = commentText();
   showStatus();
+  $('doc-notice').textContent = s.docNotice;
+  $('doc-notice').hidden = !s.docNotice;
+  const unavail = s.files.length ? (page().unavailable || (pageMismatched(s.fileIndex, s.pageIndex) ? '尺寸對不上' : '')) : '';
+  $('page-unavailable').textContent = unavail;
+  $('page-unavailable').hidden = !unavail;
+  if (s.sentDone && s.sentLeft > 0) {
+    $('done').textContent = `已送出 ${s.sentCount} 則，剩 ${s.sentLeft} 則。按 ✕ 關掉，重新打開再送`;
+  }
   $('done').hidden = !s.sentDone;
   $('pan-hint').textContent = PAN_HINT;
   $('pan-hint').hidden = !(deps.touch && s.files.length && isLong(page()) && !s.panHintDone && !s.editor);
   $('send').disabled = !canSend(text);
   $('resend').hidden = !hasSent();
   for (const control of document.querySelectorAll('button:not(#send)')) {
-    if (!KEEP_ENABLED.has(control.id)) control.disabled = s.busy || s.finished;
+    if (KEEP_ENABLED.has(control.id)) continue;
+    if (control.id === 'confirm-send') control.disabled = s.busy || s.finished || s.confirmDisabled;
+    else if (control.id === 'whole') control.disabled = s.busy || s.finished || Boolean(unavail);
+    else if (control.dataset.ro === '1') control.disabled = true;
+    else control.disabled = s.busy || s.finished;
   }
   $('undo').disabled = s.busy || s.finished || !canUndo();
   // 這一頁的標題與抽屜的標題（電腦寬度不顯示）；送出鈕的則數用 data-n 由 CSS 接在字後面
@@ -122,6 +137,7 @@ function pageButton(i) {
 
 function drawThumb(thumb, f, p) {
   const pg = s.files[f].pages[p];
+  if (pg.unavailable || pageMismatched(f, p)) return;
   const scaleDown = thumb.width / pg.width;
   const done = `${f}/${p}`;
   if (thumb.dataset.done === done || thumb.dataset.busy === done) return;
@@ -140,6 +156,7 @@ function drawThumb(thumb, f, p) {
 
 // 一則意見的列：清單（抽屜）與這一頁的意見（strip）共用；strip 沒有「刪」，小字只有名稱
 function noteRow(mark, i, number, strip = false) {
+  const ro = markUnavailable(current(), mark);
   const row = document.createElement('div');
   row.className = mark.sent ? 'note sent' : 'note';
   const dot = document.createElement('i');
@@ -152,6 +169,7 @@ function noteRow(mark, i, number, strip = false) {
     render();
   }, 'del');
   const say = button(mark.comment, () => {
+    if (ro) return;
     if (s.editor?.index === i) {
       if (s.editor.target.box) scrollToBox(s.editor.target.box);   // 小框已開著：有框就把框捲回可視範圍，打到一半的字不動；整頁沒有框
       return $('comment').focus();
@@ -162,10 +180,11 @@ function noteRow(mark, i, number, strip = false) {
     if (m.box) live.pendingJump = m.box;   // 捲到框，小框開在框旁（畫好之後才捲，同清單的跳轉）
     openEditor(m, i, m.comment);
   }, 'say');
+  if (ro) { say.dataset.ro = '1'; say.disabled = true; }
   // 手機的列把名稱接在意見文字下面（CSS 讀 data-name），所以那顆名稱鈕在手機不顯示；點文字一樣會跳到框
   say.dataset.name = where.textContent;
-  row.append(dot, where, ...(strip ? [] : [del]), say);
-  if (mark.sent && !strip) {
+  row.append(dot, where, ...(strip || ro ? [] : [del]), say);
+  if (mark.sent && !strip && !ro) {
     row.append(button('再送', () => {
       delete mark.sent;
       deps.sync.dirty(current());

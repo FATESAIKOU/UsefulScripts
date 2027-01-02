@@ -1,6 +1,6 @@
 // 送出（view）：確認框、送出、不送了。送出的截圖由畫面畫（renderShot，畫法同 core）；上傳與 plan 由 io 做。
 import { drawShot } from '../../core/core.js';
-import { s, unsentAny, unsentCount, restRange, markAllSent, isConflict } from '../logic/state.js';
+import { s, unsentAny, unsentCount, restRange, markSent, markUnavailable, pagesBefore, isConflict } from '../logic/state.js';
 import { $ } from './dom.js';
 import { deps } from './deps.js';
 import { decodeTile } from './canvas.js';
@@ -23,12 +23,21 @@ function restWords() {
 let focusBack = null;
 
 // 共用的確認框：kind 是 'send' 或 'cancel'（窄版的「不送了」先再問一次）；鈕的字跟著 kind
-function ask(kind, text, rest = '') {
+function ask(kind, text, rest = '', items = [], sendDisabled = false) {
   focusBack = document.activeElement;
   $('confirm-text').textContent = text;
   $('confirm-rest').textContent = rest;
   $('confirm-rest').hidden = !rest;
+  const list = $('confirm-list');
+  list.replaceChildren(...items.map(label => {
+    const li = document.createElement('li');
+    li.textContent = label;
+    return li;
+  }));
+  list.hidden = !items.length;
   $('confirm-send').textContent = kind === 'cancel' ? '不送了' : '送出';
+  s.confirmDisabled = sendDisabled;
+  $('confirm-send').disabled = sendDisabled;
   s.confirming = kind;
   setBackgroundInert(true);
   $('confirm').hidden = false;
@@ -37,9 +46,28 @@ function ask(kind, text, rest = '') {
 
 export function requestSubmit() {
   s.wholePending = '';
-  if (s.busy || s.finished || s.confirming || !closeEditor(true)) return;
+  if (s.busy || s.finished || s.sentLocked || s.confirming || !closeEditor(true)) return;
   if (!unsentAny()) return;
-  ask('send', `送出 ${unsentCount()} 則意見？`, restWords());
+  const left = deps.io.overflow ? deps.io.overflow(s.files.map(f => f.marks)) : [];
+  if (!left.length) {
+    ask('send', `送出 ${unsentCount()} 則意見？`, restWords());
+    return;
+  }
+  const items = left.map(({ f: fi, i }) => {
+    const file = s.files[fi];
+    const m = file.marks[i];
+    const num = pagesBefore(fi) + m.page;
+    const chars = [...m.comment];
+    const head = chars.length > 20 ? `${chars.slice(0, 20).join('')}…` : m.comment;
+    const reason = file.pages[m.page - 1]?.unavailable;
+    return reason ? `第 ${num} 張 ${m.label}「${head}」（${reason}）` : `第 ${num} 張 ${m.label}「${head}」`;
+  });
+  const overflowOnlyCount = left.filter(({ f: fi, i }) => !markUnavailable(s.files[fi], s.files[fi].marks[i])).length;
+  const sendCount = Math.max(0, unsentCount() - overflowOnlyCount);
+  const text = overflowOnlyCount > 0
+    ? `這次送 ${sendCount} 則；下面 ${overflowOnlyCount} 則超過一次的上限，留著，重新打開再送`
+    : `這次送 ${sendCount} 則`;
+  ask('send', text, restWords(), items, sendCount === 0);
 }
 
 // 電腦寬度照舊直接取消；窄版先再問一次
@@ -60,6 +88,7 @@ export function confirmSend() {
 
 export function closeConfirm() {
   s.confirming = '';
+  s.confirmDisabled = false;
   setBackgroundInert(false);
   $('confirm').hidden = true;
   restoreFocus();
@@ -91,8 +120,10 @@ async function renderShot(fi, shot, marks) {
   return new Promise(resolve => out.toBlob(resolve, 'image/png'));
 }
 
+const totalUnsent = () => s.files.reduce((n, f) => n + f.marks.filter(m => !m.sent).length, 0);
+
 export async function submit() {
-  if (s.busy || s.finished || !closeEditor(true)) return;
+  if (s.busy || s.finished || s.sentLocked || !closeEditor(true)) return;
   if (!unsentAny()) return;
   s.drawer = '';   // 完成後抽屜不能還開著（關不掉）
   s.notice = null;
@@ -100,15 +131,24 @@ export async function submit() {
   deps.refresh();
   try {
     for (const f of s.files) await deps.sync.settle(f);
-    await deps.io.submit(s.files.map(f => f.rev), renderShot);
-    markAllSent();
+    const res = await deps.io.submit(s.files.map(f => f.rev), renderShot);
+    const left = res?.left ?? [];
+    const prevUnsent = totalUnsent();
+    markSent(left);
+    const nextUnsent = totalUnsent();
+    s.sentCount = prevUnsent - nextUnsent;
+    s.sentLeft = nextUnsent;
     s.finished = true;
     s.sentDone = true;
     s.finishedKind = 'sent';
   } catch (error) {
-    s.notice = isConflict(error.code) ? { code: error.code }
-      : error.code === 'unsaved' ? { code: 'unsaved' }
-        : { code: 'submit_failed', message: error.message };
+    if (error.code === 'locked') {
+      s.sentLocked = error.message || '這次已經送過，重新打開再送';
+    } else {
+      s.notice = isConflict(error.code) ? { code: error.code }
+        : error.code === 'unsaved' ? { code: 'unsaved' }
+          : { code: 'submit_failed', message: error.message };
+    }
   } finally {
     s.busy = false;
     deps.render();

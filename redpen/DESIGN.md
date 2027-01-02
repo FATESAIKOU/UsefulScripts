@@ -940,6 +940,15 @@ interface RedpenIo {
 - **C-272** 橫拿條件（`style.css` 的兩個 `@media` 與 `ui/view/layout.js` 的 `PHONE_LANDSCAPE`）都含 `min-width: 500px`：直拿手機寬不到 500 時不論可用高多矮（如高鍵盤 390×484、412×440）都維持直拿版面，不分欄（`phone-layout.test.mjs`）。
 - **C-273** 390 寬、高 240～499（如 390×484、412×440）小框開著：頂列＋圖＋小框直排，小框上緣不高於圖區下緣（超字提示出現時也不蓋住圖區），圈的框左右看得到、上緣在圖區內且在圖區上緣下方 16（含 390×484 長圖）（`phone-layout.test.mjs`、`touch-extra.test.mjs`）。
 - **C-274** 觸控＋長圖時，頂列下的 `#band` 顯示「兩指可上下捲」（字只在 `screen.js`）；兩指移動途中提示與圖區上緣都不變，**手指全部離開後**才收起、之後這次開啟不再出現；小框開著時不顯示（關框後若還沒兩指移動過就再出現）；非觸控或一般頁不顯示（`touch-extra.test.mjs`）。
+- **`RedpenIo` 擴充**：`Doc` 可帶 `notice?: string`（載入時顯示的一句說明，不被後續存檔清掉，純文字顯示）；`Page` 可帶 `unavailable?: string`（該頁無法圈選的原因；不抓圖、不開小框，該頁既有意見唯讀且不計入可送則數）；`RedpenIo` 可選實作 `overflow?(marksByFile: Mark[][]): { f: number; i: number }[]`，`submit` 回傳可帶 `left?: { f: number; i: number }[]`。分塊尺寸位於 `DocPage.tiles`。
+- **C-275** 有 `io.overflow` 且回傳非空 `left`：按「送出」時確認框顯示「這次送 N 則；下面 M 則超過一次的上限，留著，重新打開再送」（不可圈頁的寫該頁原因，不是「超過上限」），並於 `#confirm-list` 逐則列出第幾張、名稱、意見開頭；`N === 0` 時 `#confirm-send` 停用；確認框的高不超過可視高，明細多時只有 `#confirm-list` 捲動，兩顆鈕一直在畫面內；送出後 `left` 的意見仍在且未標 `sent`。
+- **C-276** `io.submit` 回 `{ state, left? }`：畫面只把不在 `left` 的標 `sent`；送出成功後 `#send` 停用；`left` 非空時 `#done` 一直顯示「已送出 N 則，剩 M 則。按 ✕ 關掉，重新打開再送」。`io.submit` 丟 `{ code: 'locked', message }` 時，`s.sentLocked` 存訊息字串（無 message 則預設「這次已經送過，重新打開再送」），`#send` 停用，且 `statusCode` 優先於 `notice` 回 `{ code: 'locked', message }`，不被存檔成功或抓圖失敗清掉。
+- **C-277** 送出成功的狀態字句為「已送出，可以關掉」；畫面文字與 `screen.js` 不將「已送達」當作已寄到（既有的「還沒送達」不動）。
+- **C-278** `Page.unavailable` 非空：該頁不呼叫 `io.tile`、不畫畫布、`#page-unavailable` 顯示原因字串（`textContent`）；點、拖、整頁 Enter 不開小框，「整頁」鈕停用；該頁既有意見唯讀（無「刪」、「再送」、點文字不開小框，`resendAll` 跳過）；只剩不可圈頁有未送意見時 `unsentCount() === 0` 且 `#send` 停用。其他頁照常圈、照常送。
+- **C-279** `Doc.notice` 非空：`#doc-notice` 照字顯示（`textContent`，不解析 HTML），且之後 `saveDraft` 成功也不被清掉；沒有 `Doc.notice` 時隱藏。
+- **C-280** `deps.touch` 為真時，`io.tile` 尚未完成期間頂列 `#status` 顯示「載入中」、不可圈（獨立旗標 `s.tileLoading`，`tile_loading` 列入 `QUIET_CODES`，不寫進 `s.notice`、不顯示在提示列）；載前後 `#band` 高與倍率不變；已有「沒送出」的通知時換頁，通知還在。舊頁晚到的失敗（該塊不在 `keep`，或不是目前這頁的；換頁後到下一次重畫前也一樣）不影響目前這頁的 `tileLoading` 與 `notice`。電腦版（`deps.touch` 為假）不顯示「載入中」。失敗時（兩邊皆然）將 `s.tileLoading` 設回 `false`，顯示「圖片載入失敗」與「再試一次」鈕，點了清錯誤並重畫再取一次，成功後恢復可圈。
+- **C-281** 解碼後核對該塊尺寸（載到那塊時才知道）：`bitmap.width !== pg.width || bitmap.height !== pg.tiles[t].height` 時，記進 `mismatched` Set、`#page-unavailable` 顯示「尺寸對不上」（不寫進 `s.notice`，避免蓋掉送出失敗或被存檔清掉）、知道後整頁不可圈（`visibleReady()` 回 `false`）、`bitmap.close()` 不進快取，且重畫時不再重抓（`io.tile` 呼叫次數停在 1）；換到正常的頁時「尺寸對不上」消失、回到該頁時再出現；多塊長頁每塊與自己的 `tiles[t].height` 相符時照常可圈。
+- **C-282** 100 個單頁檔載入後，`io.tile` 只被呼叫於目前頁（縮圖不抓）；換頁才抓下一頁。電腦版（無 `overflow`、無 `left`、無 `notice`、無 `unavailable`）行為與改前一致。
 
 ## 14. 測試
 

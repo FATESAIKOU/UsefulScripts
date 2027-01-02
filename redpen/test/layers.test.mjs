@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 // 網路在這個檔裡一律是錯的：logic 不該碰 fetch（測試前就換掉，之後任何呼叫都會丟錯）
 globalThis.fetch = () => { throw new Error('logic 不該呼叫 fetch'); };
-const { s, statusCode, commitEditor, undoLast, stepTarget, restRange, startPosition, giveIds, unsaved, canSend, draftMarks, snapshotOf } = await import('../ui/logic/state.js');
+const { s, statusCode, commitEditor, undoLast, stepTarget, restRange, startPosition, giveIds, unsaved, canSend, draftMarks, snapshotOf, markSent, markUnavailable, resendAll, unsentCount, QUIET_CODES } = await import('../ui/logic/state.js');
 const { createSync } = await import('../ui/logic/sync.js');
 
 // redpen/ 的路徑：測試在副本裡跑也照副本的檔案
@@ -604,4 +604,58 @@ test('C-231 清空：第一次暫存前不存、沒有待觸發的計時器；�
   release[1]();
   await f.saving;
   assert.deepEqual(sent, [1, 0], '最後送的是原清單');
+});
+
+test('C-275/C-276/C-278/C-279/C-280 logic：markSent、canSend、markUnavailable、resendAll、tileLoading', async () => {
+  const f1 = file('a.html', 2, [
+    { page: 1, box: null, itemId: null, label: '整頁', comment: '一', input: 'typed' },
+    { page: 2, box: null, itemId: null, label: '整頁', comment: '二', input: 'typed' },
+  ]);
+  f1.pages[0].unavailable = '這頁不能圈';
+  const f2 = file('b.html', 1, [
+    { page: 1, box: null, itemId: null, label: '整頁', comment: '三', input: 'typed' },
+  ]);
+  reset([f1, f2]);
+
+  assert.equal(markUnavailable(f1, f1.marks[0]), true);
+  assert.equal(markUnavailable(f1, f1.marks[1]), false);
+  assert.equal(unsentCount(), 2, '不可圈頁不計入 unsentCount');
+
+  markSent([{ f: 0, i: 1 }]);
+  assert.equal(f1.marks[0].sent, undefined, '不可圈頁就算不在 left 也不標 sent');
+  assert.equal(f1.marks[1].sent, undefined, '在 left 的不標 sent');
+  assert.equal(f2.marks[0].sent, true, '不在 left 的標 sent');
+
+  reset([f1]);
+  f1.marks[0].sent = true;
+  f1.marks[1].sent = true;
+  resendAll();
+  assert.equal(f1.marks[0].sent, true, '不可圈頁的 resendAll 要跳過');
+  assert.equal(f1.marks[1].sent, undefined, '可圈頁的 resendAll 要清掉 sent');
+
+  f1.marks[1].sent = true;
+  assert.equal(unsentCount(), 0);
+  assert.equal(canSend(''), false, '只剩不可圈頁有未送意見時不能送');
+
+  delete f1.marks[1].sent;
+  s.sentLocked = '已鎖';
+  assert.equal(canSend(''), false, 'sentLocked 時不能送');
+  assert.deepEqual(statusCode(''), { code: 'locked', message: '已鎖' });
+  s.sentLocked = '';
+
+  s.docNotice = '測試說明';
+  const sync = createSync({
+    saveDraft: async (_i, _m, rev) => ({ rev: rev + 1 }),
+    notify: () => {}, timer: fakeTimer(), snapshot: g => g.marks, saveWhileTyping: false,
+  });
+  await sync.save(f1);
+  assert.equal(s.docNotice, '測試說明', 'saveDraft 成功不清掉 docNotice');
+
+  assert.ok(QUIET_CODES.includes('tile_loading'), 'tile_loading 在 QUIET_CODES');
+  s.tileLoading = true;
+  assert.deepEqual(statusCode(''), { code: 'tile_loading' });
+  s.notice = { code: 'submit_failed', message: 'fail' };
+  assert.equal(statusCode('').code, 'notice', 'notice 優先於 tile_loading');
+  s.notice = null;
+  s.tileLoading = false;
 });
