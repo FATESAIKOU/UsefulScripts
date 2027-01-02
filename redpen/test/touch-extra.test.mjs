@@ -6,11 +6,18 @@ const browser = await openBrowser();
 after(() => browser.close());
 async function scene(query = 'touch&wide&multi') {
   const server = await fakeServer({ count: 1 });
-  const p = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?${query}`);
-  await p.send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await p.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:3});
-  await p.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
-  await p.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  let p;
+  try {
+    p = await openPage(browser, `${server.url.split('#')[0]}fake-io.html?${query}`);
+    await p.send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await p.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:3});
+    await p.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined");
+    await p.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  } catch (error) {
+    await p?.close();
+    await server.close();   // 開頁失敗也要收，不然整檔結束不了
+    throw error;
+  }
   return {p, async close() {await p.close(); await server.close();}};
 }
 const tp = (id,x,y) => ({id,x,y,radiusX:1,radiusY:1,force:1});
@@ -228,4 +235,71 @@ test('C-271 放手前排著的移動先套用：第二指放手當下倍率已�
     const after=(await rects(p)).c.w;
     assert.ok(after>before*1.8,JSON.stringify({before,after}));
   } finally {await s.close();}
+});
+
+
+test('C-274 觸控＋長圖顯示「兩指可上下捲」，移動途中不收、全部放開後才收；小框開著隱藏、關框再出現；非觸控不顯示', async () => {
+  const s = await scene('touch&long');
+  const p = s.p;
+  try {
+    const hint = () => p.evaluate("({ hidden: document.querySelector('#pan-hint').hidden, text: document.querySelector('#pan-hint').textContent, stageTop: document.querySelector('main#stage').getBoundingClientRect().top })");
+    const first = await hint();
+    assert.equal(first.hidden, false, '觸控＋長圖應顯示提示');
+    assert.equal(first.text, '兩指可上下捲');
+    // 小框開著時不顯示，關框後再出現
+    await p.evaluate("document.querySelector('#whole').click()");
+    await p.waitFor("!document.querySelector('#editor').hidden");
+    assert.equal((await hint()).hidden, true, '小框開著時應隱藏提示');
+    await p.evaluate("document.querySelector('#close').click()");
+    await p.waitFor("document.querySelector('#editor').hidden");
+    assert.equal((await hint()).hidden, false, '還沒兩指移動過，關框後應再出現');
+    // 兩指移動途中：提示與圖區上緣都沒變
+    const a = await rects(p);
+    const x = a.s.x + a.s.w / 2, y = a.s.y + a.s.h / 2;
+    await send(p, 'touchStart', [tp(1, x - 30, y)]);
+    await send(p, 'touchStart', [tp(1, x - 30, y), tp(2, x + 30, y)]);
+    await send(p, 'touchMove', [tp(1, x - 30, y - 20), tp(2, x + 30, y - 20)]);
+    await frames(p);
+    const mid = await hint();
+    assert.equal(mid.hidden, false, '兩指移動途中不該收起提示');
+    assert.equal(mid.stageTop, first.stageTop, '兩指移動途中圖區上緣不該跳動');
+    // 只放開一指仍不收，全部離開後才收起
+    await send(p, 'touchEnd', [tp(2, x + 30, y - 20)]);
+    await frames(p);
+    assert.equal((await hint()).hidden, false, '只放開一指時不該收起提示');
+    await send(p, 'touchEnd', []);
+    await frames(p);
+    assert.equal((await hint()).hidden, true, '全部手指離開後應收起提示');
+    assert.equal(p.errors.length, 0, p.errors.join('\n'));
+  } finally { await s.close(); }
+
+  // 非觸控不顯示
+  const s2 = await scene('long');
+  const p2 = s2.p;
+  try {
+    assert.equal(await p2.evaluate("document.querySelector('#pan-hint').hidden"), true, '非觸控不應顯示提示');
+  } finally { await s2.close(); }
+
+  // 兩指移動途中被打斷（開抽屜），全部放開後再單指點一下：提示仍留著（不會在此時收起）
+  const s3 = await scene('touch&long');
+  const p3 = s3.p;
+  try {
+    const a = await rects(p3);
+    const x = a.s.x + a.s.w / 2, y = a.s.y + a.s.h / 2;
+    await send(p3, 'touchStart', [tp(1, x - 30, y)]);
+    await send(p3, 'touchStart', [tp(1, x - 30, y), tp(2, x + 30, y)]);
+    await send(p3, 'touchMove', [tp(1, x - 30, y - 20), tp(2, x + 30, y - 20)]);
+    await frames(p3);
+    await p3.evaluate("document.querySelector('#open-notes').click()");
+    await p3.waitFor("document.documentElement.dataset.drawer === 'notes'");
+    await send(p3, 'touchEnd', []);
+    await frames(p3);
+    await p3.evaluate("document.querySelector('#drawer-close').click()");
+    await p3.waitFor("document.documentElement.dataset.drawer === ''");
+    // 再單指點圖區灰底一下（不開小框、不移動），提示仍不該收起
+    await send(p3, 'touchStart', [tp(3, a.s.x + 5, a.s.y + 5)]);
+    await send(p3, 'touchEnd', []);
+    await frames(p3);
+    assert.equal(await p3.evaluate("document.querySelector('#pan-hint').hidden"), false, '兩指移動被打斷後，單指點一下不該收起提示');
+  } finally { await s3.close(); }
 });

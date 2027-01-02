@@ -713,3 +713,63 @@ t('C-185 橫拿：圖左右各留 16；頂列檔名在上、狀態在下（同�
   } finally { await s.done(); }
 });
 
+// ---- C-272 & C-273：直拿高鍵盤（390×484、412×440）維持直拿版面、不分欄 ----
+
+t('C-272 橫拿條件含 min-width: 500px：390×484 與 412×440 維持直拿版面不分欄', async () => {
+  for (const [w, h] of [[390, 484], [412, 440]]) {
+    const s = await phone(w, h);
+    try {
+      const r = await s.page.evaluate(`(() => {
+        const m = document.querySelector('main#stage').getBoundingClientRect();
+        const hd = document.querySelector('header').getBoundingClientRect();
+        const notes = document.querySelector('#notes').getBoundingClientRect();
+        return { stageW: m.width, headerW: hd.width, headerLeft: hd.left, notesW: notes.width, winW: innerWidth };
+      })()`);
+      assert.equal(r.stageW, r.winW, `${w}×${h}：圖區應滿寬（沒切成左右兩欄），實為 ${r.stageW}`);
+      assert.equal(r.headerW, r.winW, `${w}×${h}：頂列應滿寬，實為 ${r.headerW}`);
+      assert.equal(r.headerLeft, 0, `${w}×${h}：頂列應從左緣開始`);
+      assert.equal(r.notesW, 0, `${w}×${h}：直拿不該有右欄意見清單`);
+    } finally { await s.done(); }
+  }
+});
+
+t('C-273 390×484 與 412×440 小框開著：頂列＋圖＋小框直排，圈的框左右看得到、上緣在圖區內', async () => {
+  for (const [w, h] of [[390, 484], [412, 440]]) {
+    const s = await phone(w, h);
+    try {
+      await openBox(s.page);
+      const r = await s.page.evaluate(`(() => {
+        const hd = document.querySelector('header').getBoundingClientRect();
+        const m = document.querySelector('main#stage').getBoundingClientRect();
+        const ed = document.querySelector('#editor').getBoundingClientRect();
+        return { hdBottom: hd.bottom, mTop: m.top, mLeft: m.left, mRight: m.right, mBottom: m.bottom, edTop: ed.top, winW: innerWidth };
+      })()`);
+      assert.ok(r.mTop >= r.hdBottom - 1, `${w}×${h}：圖區應在頂列下面`);
+      assert.ok(r.edTop >= r.mBottom - 1, `${w}×${h}：小框不該蓋住圖區`);
+      assert.equal(r.mLeft, 0, `${w}×${h}：圖區應靠左滿寬`);
+      assert.equal(r.mRight, r.winW, `${w}×${h}：圖區應到右緣滿寬`);
+      // 超字提示出現時也不蓋住圖區
+      await s.page.evaluate("const c = document.querySelector('#comment'); c.value = 'a'.repeat(2005); c.dispatchEvent(new Event('input', { bubbles: true }));");
+      await s.page.waitFor("!document.querySelector('#limit').hidden");
+      const r2 = await s.page.evaluate("({ mBottom: document.querySelector('main#stage').getBoundingClientRect().bottom, edTop: document.querySelector('#editor').getBoundingClientRect().top })");
+      assert.ok(r2.edTop >= r2.mBottom - 1, `${w}×${h}：超字提示出現時小框不該蓋住圖區（edTop=${r2.edTop}, mBottom=${r2.mBottom}）`);
+    } finally { await s.done(); }
+  }
+});
+
+t('C-273 短版 390×230 小框開著且超字：圖區仍滿寬、高度大於 0、與沒超字時相同', async () => {
+  const s = await phone(390, 230);
+  try {
+    await openBox(s.page);
+    const before = await s.page.evaluate("(() => { const m = document.querySelector('main#stage').getBoundingClientRect(); return { w: m.width, h: m.height, winW: innerWidth }; })()");
+    assert.equal(before.w, before.winW, '沒超字時圖區應滿寬');
+    assert.ok(before.h > 0, '沒超字時圖區高度應 > 0');
+    await s.page.evaluate("const c = document.querySelector('#comment'); c.value = 'a'.repeat(2005); c.dispatchEvent(new Event('input', { bubbles: true }));");
+    await s.page.waitFor("!document.querySelector('#limit').hidden");
+    const after = await s.page.evaluate("(() => { const m = document.querySelector('main#stage').getBoundingClientRect(); return { w: m.width, h: m.height, winW: innerWidth }; })()");
+    assert.equal(after.w, after.winW, '超字時圖區應滿寬');
+    assert.ok(after.h > 0, `超字時圖區高度應 > 0，實為 ${after.h}`);
+    assert.equal(after.h, before.h, `超字時圖區高度應與沒超字時相同（${before.h} vs ${after.h}）`);
+  } finally { await s.done(); }
+});
+
