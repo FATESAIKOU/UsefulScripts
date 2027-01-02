@@ -185,7 +185,8 @@ export function drawTiles() {
         if (isMismatched(s.fileIndex, s.pageIndex, i)) deps.refresh();
         scheduleDraw();
       }, () => {
-        if (!keep.has(key)) return;
+        // 舊頁晚到的失敗不算：換頁後到下一次重畫前 keep 還是舊頁的，所以也要比目前頁
+        if (!keep.has(key) || !key.startsWith(`${pageKey()}/`)) return;
         s.tileLoading = false;
         s.notice = { code: 'tile_failed' };
         deps.refresh();

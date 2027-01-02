@@ -946,7 +946,7 @@ interface RedpenIo {
 - **C-277** 送出成功的狀態字句為「已送出，可以關掉」；畫面文字與 `screen.js` 不將「已送達」當作已寄到（既有的「還沒送達」不動）。
 - **C-278** `Page.unavailable` 非空：該頁不呼叫 `io.tile`、不畫畫布、`#page-unavailable` 顯示原因字串（`textContent`）；點、拖、整頁 Enter 不開小框，「整頁」鈕停用；該頁既有意見唯讀（無「刪」、「再送」、點文字不開小框，`resendAll` 跳過）；只剩不可圈頁有未送意見時 `unsentCount() === 0` 且 `#send` 停用。其他頁照常圈、照常送。
 - **C-279** `Doc.notice` 非空：`#doc-notice` 照字顯示（`textContent`，不解析 HTML），且之後 `saveDraft` 成功也不被清掉；沒有 `Doc.notice` 時隱藏。
-- **C-280** `deps.touch` 為真時，`io.tile` 尚未完成期間頂列 `#status` 顯示「載入中」、不可圈（獨立旗標 `s.tileLoading`，`tile_loading` 列入 `QUIET_CODES`，不寫進 `s.notice`、不顯示在提示列）；載前後 `#band` 高與倍率不變；已有「沒送出」的通知時換頁，通知還在。舊頁晚到的失敗（該塊已不在 `keep`）不影響目前這頁的 `tileLoading` 與 `notice`。電腦版（`deps.touch` 為假）不顯示「載入中」。失敗時（兩邊皆然）將 `s.tileLoading` 設回 `false`，顯示「圖片載入失敗」與「再試一次」鈕，點了清錯誤並重畫再取一次，成功後恢復可圈。
+- **C-280** `deps.touch` 為真時，`io.tile` 尚未完成期間頂列 `#status` 顯示「載入中」、不可圈（獨立旗標 `s.tileLoading`，`tile_loading` 列入 `QUIET_CODES`，不寫進 `s.notice`、不顯示在提示列）；載前後 `#band` 高與倍率不變；已有「沒送出」的通知時換頁，通知還在。舊頁晚到的失敗（該塊不在 `keep`，或不是目前這頁的；換頁後到下一次重畫前也一樣）不影響目前這頁的 `tileLoading` 與 `notice`。電腦版（`deps.touch` 為假）不顯示「載入中」。失敗時（兩邊皆然）將 `s.tileLoading` 設回 `false`，顯示「圖片載入失敗」與「再試一次」鈕，點了清錯誤並重畫再取一次，成功後恢復可圈。
 - **C-281** 解碼後核對該塊尺寸（載到那塊時才知道）：`bitmap.width !== pg.width || bitmap.height !== pg.tiles[t].height` 時，記進 `mismatched` Set、`#page-unavailable` 顯示「尺寸對不上」（不寫進 `s.notice`，避免蓋掉送出失敗或被存檔清掉）、知道後整頁不可圈（`visibleReady()` 回 `false`）、`bitmap.close()` 不進快取，且重畫時不再重抓（`io.tile` 呼叫次數停在 1）；換到正常的頁時「尺寸對不上」消失、回到該頁時再出現；多塊長頁每塊與自己的 `tiles[t].height` 相符時照常可圈。
 - **C-282** 100 個單頁檔載入後，`io.tile` 只被呼叫於目前頁（縮圖不抓）；換頁才抓下一頁。電腦版（無 `overflow`、無 `left`、無 `notice`、無 `unavailable`）行為與改前一致。
 

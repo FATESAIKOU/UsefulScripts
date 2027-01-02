@@ -557,17 +557,15 @@ t('C-280 舊頁圖晚到失敗不影響現在這頁（touch:true）', async () =
     import { visibleReady } from '/view/canvas.js';
     window.__visibleReady = visibleReady;
     const blob = await fetch('/tile/100x100.png').then(r => r.blob());
-    window.__p = [{}, {}];
+    window.__p = [{}, {}, {}];
     const doc = {
-      files: [{ name: 'a.png', kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
-        pages: [
-          { width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] },
-          { width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] },
-        ] }],
+      // 三個單頁檔：沒有縮圖，每次 tile 都是主圖
+      files: ['a.png', 'b.png', 'c.png'].map(name => ({ name, kind: 'image', warnings: [], rev: 1, restored: false, marks: [],
+        pages: [{ width: 100, height: 100, items: [], tiles: [{ y: 0, height: 100 }] }] })),
     };
     mount({
       load: async () => doc,
-      tile: (_f, p) => new Promise((res, rej) => { window.__p[p] = { res: () => res(blob), rej }; }),
+      tile: f => new Promise((res, rej) => { window.__p[f] = { res: () => res(blob), rej }; }),
       saveDraft: async (_f, _m, rev) => ({ rev: rev + 1 }),
       submit: async () => ({ state: 'sent' }), cancel: async () => {}, close() {}, resume() {},
     }, { touch: true });
@@ -575,13 +573,20 @@ t('C-280 舊頁圖晚到失敗不影響現在這頁（touch:true）', async () =
   `, { w: 390, h: 844, mobile: true });
   try {
     await s.page.waitFor("document.querySelector('#status').textContent === '載入中'");
+    const still = async when => {
+      await s.page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+      assert.equal(await s.page.evaluate("document.querySelector('#status').textContent"), '載入中', `${when}：仍顯示載入中`);
+      assert.equal(await s.page.evaluate("document.querySelector('#retry').hidden"), true, `${when}：沒有圖片載入失敗`);
+    };
+    // 換頁後、下一次重畫前就失敗（同一段程式裡做，一定踩到這個時刻）
+    await s.page.evaluate("document.querySelector('#next').click(); window.__p[0].rej(new Error('late fail'))");
+    await still('重畫前失敗');
+    // 換頁並重畫之後才失敗
     await s.page.evaluate("document.querySelector('#next').click()");
-    await s.page.waitFor("typeof window.__p[1].res === 'function'");
-    await s.page.evaluate("window.__p[0].rej(new Error('late fail'))");
-    await s.page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-    assert.equal(await s.page.evaluate("document.querySelector('#status').textContent"), '載入中', '仍顯示載入中');
-    assert.equal(await s.page.evaluate("document.querySelector('#retry').hidden"), true, '無圖片載入失敗');
-    await s.page.evaluate("window.__p[1].res()");
+    await s.page.waitFor("typeof window.__p[2].res === 'function'");
+    await s.page.evaluate("window.__p[1].rej(new Error('late fail'))");
+    await still('重畫後失敗');
+    await s.page.evaluate("window.__p[2].res()");
     await s.page.waitFor("document.querySelector('#canvas').dataset.drawn !== undefined && window.__visibleReady() === true");
   } finally { await s.done(); }
 });
